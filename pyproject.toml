@@ -1,0 +1,135 @@
+[project]
+name = "glimta"
+version = "0.1.0"
+description = "Simple, honest WiFi scanning and analysis for Linux"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{name = "Glimta", email = "maintainer@glimta.app"}]
+# The legacy table form, not the PEP 639 SPDX string: `license = "Apache-2.0"`
+# needs setuptools>=77, and the distribution build targets Ubuntu 24.04, whose
+# python3-setuptools is 68.1.2.
+license = {text = "Apache-2.0"}
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Environment :: Web Environment",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: System :: Networking :: Monitoring",
+]
+# Lower bounds, and only lower bounds. They are the versions Ubuntu 24.04
+# packages, measured rather than guessed: the whole suite passes against
+# fastapi 0.101.0 / starlette 0.31.1 / uvicorn 0.27.1, so a distribution build
+# can satisfy these from the archive instead of vendoring wheels. No upper
+# bound - nothing here pins behaviour we would notice breaking.
+#
+# Bare "uvicorn", not "uvicorn[standard]". The extra names six packages -
+# httptools, python-dotenv, pyyaml, uvloop, watchfiles, websockets - and this
+# application calls none of them: uvicorn.Config gets app/host/port/log_level
+# and nothing else, and there is no websocket route. On Fedora the extra is not
+# free, because RPM can express it: the generated
+# Requires: python3.14dist(uvicorn[standard]) made all six mandatory and made
+# the spec's hand-written Recommends: python3-watchfiles a dead letter. Only
+# watchfiles is ever wanted, only for --reload, and it is below in [reload].
+dependencies = [
+    "fastapi>=0.101",
+    "uvicorn>=0.27",
+]
+
+[project.urls]
+Homepage = "https://glimta.app"
+Source = "https://github.com/ardadonmezer/glimta"
+Issues = "https://github.com/ardadonmezer/glimta/issues"
+Changelog = "https://github.com/ardadonmezer/glimta/blob/main/CHANGELOG.md"
+Security = "https://github.com/ardadonmezer/glimta/security/policy"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4",
+    "httpx>=0.26",  # required by fastapi.testclient
+    "watchfiles>=0.20",  # as [reload]: the suite starts --reload for real
+]
+# --reload only, and the application already runs without it: the import is
+# inside watch_and_restart and its ImportError is handled. The floor is
+# uvicorn's own for this package (watchfiles>=0.20), not a distribution
+# measurement - what is being tracked is the version uvicorn[standard] used to
+# supply, so that `pip install -e '.[reload]'` gives what the extra gave.
+reload = [
+    "watchfiles>=0.20",
+]
+# The static checks of the code review: `pip install -e '.[audit]'`, then
+#     ruff check --isolated --select E9 --target-version py311 glimta tests
+#     ruff check glimta --select B,S
+#     bandit -r glimta
+#     pip-audit
+# semgrep is left out on purpose: it is heavy (about 75 packages) and its
+# pins downgraded click in the development venv. It is installed separately
+# when a run is wanted. The dev extra is unchanged - these are not what the
+# suite needs.
+audit = [
+    "ruff>=0.16",
+    "bandit>=1.9",
+    "pip-audit>=2.10",
+]
+
+[project.scripts]
+glimta-scan = "glimta.cli:main"
+glimta-scan-authorize = "glimta.cli_authorize:main"
+glimta = "glimta.web.serve:main"
+# The GTK4 desktop window. It bundles nothing: it starts the `glimta`
+# server above as a child process and points a WebKitGTK view at it. Shipped in
+# its own binary package (glimta-desktop / %package desktop) so the GUI stack -
+# python3-gi, WebKitGTK, GTK - never lands on a headless server that only needs
+# the web command.
+glimta-desktop = "glimta.desktop.main:main"
+# The privileged half, as a console script for manual and development testing
+# only. It is NOT what a system installation runs: the packaged helper is a
+# generated shim, written by packaging/build-helper.sh and installed to
+# /usr/libexec, where polkit expects a helper and where pkexec will accept it
+# (root-owned, not writable by others). This entry point lands in a virtualenv's
+# bin/, which pkexec refuses on both counts.
+glimta-scan-helper = "glimta.core.scanner.helper:main"
+# The second privileged half - see glimta/core/authorize.py. Same rule as
+# glimta-scan-helper above: this entry point is for manual and development
+# testing only, lands in a virtualenv's bin/, and is not what a system
+# installation runs. The packaged helper is a generated shim at
+# /usr/libexec/glimta-scan-authorize-helper, where polkit's net.glimta.authorize
+# action names it and where pkexec will accept it.
+glimta-scan-authorize-helper = "glimta.core.authorize:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["glimta*"]
+
+[tool.setuptools.package-data]
+"glimta.web" = ["static/*"]
+"glimta" = ["locales/*.json"]
+# The reduced IEEE OUI snapshot for the vendor table. Regenerated by
+# tools/refresh_vendor_data.py; the raw registries it comes from stay in
+# vendor-data/ at the repo root and are not packaged (outside glimta/, like
+# fixtures/). README.md in that directory is not matched and does not ship.
+"glimta.core" = ["data/*.tsv", "data/*.json"]
+
+[tool.pytest.ini_options]
+# The default run leaves out the one test that builds the .deb for real
+# (tests/test_packaging.py::test_the_package_actually_builds): measured on
+# 2026-09-18, it was 700 s of a 895 s suite. It is not gone - `pytest -m
+# packaging` runs it, and it has to be run before any release or packaging
+# work. A `-m` on the command line replaces this one rather than adding to it.
+addopts = "-m 'not packaging'"
+# Only tests/: a plain `pytest` does not wander into build output or other
+# directories at the root. Subdirectories of tests/ are collected too.
+testpaths = ["tests"]
+# The repository root, so tests can import the desk tools under tools/
+# (e.g. tools.ui_names), which live outside the package and are not installed.
+pythonpath = ["."]
+markers = [
+    "packaging: builds the Debian package with dpkg-buildpackage (minutes); left out of the default run, selected with `pytest -m packaging`",
+    "real_privileged: the test means to start pkexec, sudo or a /usr/libexec/glimta-* helper for real; without it tests/conftest.py fails the test at the attempt",
+]

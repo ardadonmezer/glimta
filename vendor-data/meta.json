@@ -1,0 +1,30 @@
+{
+  "fetched_utc": "2026-09-02T11:00:31+00:00",
+  "note": "Regenerate with tools/refresh_vendor_data.py. Dev data - not shipped in any package; the reduced glimta/core/data/oui.tsv is.",
+  "sources": {
+    "MA-L": {
+      "url": "https://standards-oui.ieee.org/oui/oui.csv",
+      "file": "oui.csv",
+      "prefix_bits": 24,
+      "bytes": 3827486,
+      "sha256": "66ddb3dd80d595876a711c987a72adaa175c2e3178b194bbf9b1918074571714",
+      "rows": 40049
+    },
+    "MA-M": {
+      "url": "https://standards-oui.ieee.org/oui28/mam.csv",
+      "file": "mam.csv",
+      "prefix_bits": 28,
+      "bytes": 750168,
+      "sha256": "2152327522287515beadec7c6c1b27867daa052c676d7c55dbefb39c18474c81",
+      "rows": 6573
+    },
+    "MA-S": {
+      "url": "https://standards-oui.ieee.org/oui36/oui36.csv",
+      "file": "oui36.csv",
+      "prefix_bits": 36,
+      "bytes": 665137,
+      "sha256": "f970739cc98f96cd0b7761022830db99249c39dee118a864bb0a05c624eb828c",
+      "rows": 7165
+    }
+  }
+}

@@ -1,0 +1,203 @@
+"""The capability object: what this device can do for Hedy right now, built
+at run time from the device itself.
+
+Hedy asks; the client measures. Before it asks for a new measurement, Hedy
+needs to know whether one can happen at all, and if not, why - in a closed
+vocabulary, the same for every platform. The server keeps no "platform/version
+-> abilities" table: two cards in one Glimta build differ (an AX210 hears 6 GHz,
+the AX56 dongle does not), so the object describes the cards in front of
+it.
+
+**A pure builder.** Every input is passed in - the interface list, the parsed
+`iw phy`, the radio state, the authorisation answer, the activity flag - and
+nothing here reads a file or runs a command. The web layer gathers the inputs
+(GET /api/capabilities); the tests feed tables.
+
+**Private by construction.** Cards are ``card_1``, ``card_2``... in a
+stable order (ifindex, then name). No interface name, MAC address, phy name
+or SSID is written: the object goes to the server, and the server has no use
+for which machine it came from. Channel numbers and bands only.
+
+**Never raises.** A builder that fails returns the minimal object with both
+tools unavailable and reason ``failed`` - a request to Hedy must not be lost
+because the client could not describe itself.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Callable, Iterable
+
+from glimta.core.scanner.phy_parser import PhyBands, phy_index
+from glimta.core.scanner.radio import RADIO_OFF_HARD, RADIO_OFF_SOFT, RADIO_STATES, RADIO_UNKNOWN
+
+log = logging.getLogger(__name__)
+
+CAPABILITY_VERSION = 1
+
+#: Why a tool is not available (a closed list). Unknown values are shown as
+#: "unknown" by the reader, never refused.
+REASON_CODES = (
+    "permission_missing",
+    "permission_insufficient",
+    "location_off",
+    "wifi_off",
+    "throttled",
+    "not_foreground",
+    "device_busy",
+    "no_adapter",
+    "failed",
+    # past_scan with nothing recorded yet (contract v1.3, 5.7.4).
+    "no_data",
+)
+
+#: How a requested measurement ended. Defined here so the list lives with the
+#: reasons.
+RESULT_CODES = ("completed", "partial", "user_declined", "failed")
+
+#: The longest measurement series this client runs, in seconds (one hour).
+#: Said in new_measurement while a series is possible, null when it is not.
+MAX_SERIES_S = 3600
+
+#: The record kinds past_scan can offer on Linux (contract v1.3, 5.7.4): all
+#: four exist here, whether or not one has been recorded yet - "none recorded"
+#: is the tool's reason `no_data`, not a shorter list.
+PAST_SCAN_SUPPORTS = ("scan", "session", "snapshot", "walktest")
+
+#: The ScanActivity owners that make a new measurement wait.
+ACTIVITIES = ("autoscan", "snapshot", "walktest")
+
+
+class UnknownCard(ValueError):
+    """A card was named that is not on this computer. Carries no name: the
+    caller already has it, and nothing built from this may echo it."""
+
+
+def _channels(phy: PhyBands | None) -> dict | None:
+    """Per band: the channels this card may use (not disabled), and which of
+    those are radar (DFS) and no-IR. Numbers only."""
+    if phy is None:
+        return None
+    out = {}
+    for band, channels in phy.channels.items():
+        allowed = [c for c in channels if not c.disabled]
+        out[band] = {
+            "allowed": [c.channel for c in allowed],
+            "radar": [c.channel for c in allowed if c.radar],
+            "no_ir": [c.channel for c in allowed if c.no_ir],
+        }
+    return out
+
+
+def _order(interfaces: Iterable) -> list:
+    return sorted(
+        interfaces,
+        key=lambda i: (i.ifindex is None, i.ifindex if i.ifindex is not None else 0, i.name),
+    )
+
+
+def card_tokens(interfaces: Iterable) -> dict[str, str]:
+    """Interface name -> its card token, in the object's own order: the one
+    numbering a user's "wlp2s0" and the object's ``card_1`` share."""
+    return {iface.name: f"card_{number}" for number, iface in enumerate(_order(list(interfaces)), start=1)}
+
+
+def _tool(available: bool, reason: str | None) -> dict:
+    return {"available": available, "reason": None if available else reason}
+
+
+def _past_scan(available: bool, reason: str | None) -> dict:
+    return {**_tool(available, reason), "supports": list(PAST_SCAN_SUPPORTS)}
+
+
+def failed_capabilities() -> dict:
+    """The minimal object: nothing could be described, nothing is offered."""
+    return {
+        "capability_version": CAPABILITY_VERSION,
+        "adapters": [],
+        "tools": {
+            "new_measurement": {
+                **_tool(False, "failed"),
+                "retry_after_s": None,
+                "needs_authorisation": None,
+                "series": False,
+                "max_series_s": None,
+            },
+            "past_scan": _past_scan(False, "failed"),
+        },
+    }
+
+
+def build_capabilities(
+    *,
+    interfaces: Iterable,
+    scan_interface: str | None,
+    phys: dict,
+    radio: Callable[[str], str],
+    authorised: bool | None,
+    scan_via: str | None,
+    running_as_root: bool,
+    activity: str | None,
+    has_records: bool,
+) -> dict:
+    """The capability object. Never raises: see failed_capabilities()."""
+    try:
+        return _build(
+            interfaces=interfaces, scan_interface=scan_interface, phys=phys, radio=radio,
+            authorised=authorised, scan_via=scan_via, running_as_root=running_as_root,
+            activity=activity, has_records=has_records,
+        )
+    except Exception:  # noqa: BLE001 - the docstring's promise
+        log.warning("capability object could not be built", exc_info=True)
+        return failed_capabilities()
+
+
+def _build(*, interfaces, scan_interface, phys, radio, authorised, scan_via,
+           running_as_root, activity, has_records) -> dict:
+    cards = _order(list(interfaces))
+    tokens = card_tokens(cards)
+    adapters = []
+    radios = {}
+    for iface in cards:
+        state = radio(iface.name)
+        radios[iface.name] = state if state in RADIO_STATES else RADIO_UNKNOWN
+        adapters.append({
+            "card": tokens[iface.name],
+            "in_use": iface.name == scan_interface,
+            "bands": list(iface.bands) if iface.bands is not None else None,
+            "connected": bool(iface.connected),
+            "radio": radios[iface.name],
+            "channels": _channels(phys.get(phy_index(iface.phy))),
+        })
+
+    off = (RADIO_OFF_SOFT, RADIO_OFF_HARD)
+    if not cards:
+        reason = "no_adapter"
+    elif scan_interface in radios and radios[scan_interface] in off:
+        reason = "wifi_off"
+    elif scan_interface not in radios and all(state in off for state in radios.values()):
+        # No card picked for scanning yet: off only if every card is.
+        reason = "wifi_off"
+    elif activity is not None:
+        reason = "device_busy"
+    elif scan_via == "direct" and not running_as_root:
+        reason = "permission_insufficient"
+    else:
+        reason = None
+    available = reason is None
+
+    return {
+        "capability_version": CAPABILITY_VERSION,
+        "adapters": adapters,
+        "tools": {
+            "new_measurement": {
+                **_tool(available, reason),
+                "retry_after_s": None,
+                "needs_authorisation": None if authorised is None else authorised is False,
+                # Linux can measure in series (auto-scan exists) whenever it can measure.
+                "series": available,
+                "max_series_s": MAX_SERIES_S if available else None,
+            },
+            "past_scan": _past_scan(bool(has_records), "no_data"),
+        },
+    }

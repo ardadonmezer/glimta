@@ -1,0 +1,33 @@
+Station 36:c5:99:e1:4a:a6 (on wlp2s0)
+	authorized:	yes
+	authenticated:	yes
+	associated:	yes
+	preamble:	long
+	WMM/WME:	yes
+	MFP:		yes
+	TDLS peer:	no
+	inactive time:	29 ms
+	rx bytes:	883297035
+	rx packets:	757442
+	tx bytes:	11199677
+	tx packets:	57025
+	tx retries:	12356
+	tx failed:	29
+	beacon loss:	0
+		beacon rx:	96101
+	rx drop misc:	49742
+	signal:  	-76 [-88, -76] dBm
+	signal avg:	-80 dBm
+	beacon signal avg:	-80 dBm
+	tx bitrate:	48.7 MBit/s HE-MCS 4 HE-NSS 1 HE-GI 1 HE-DCM 0
+	tx duration:	0 us
+	rx bitrate:	144.1 MBit/s 160MHz HE-MCS 0 HE-NSS 2 HE-GI 0 HE-DCM 0
+	rx duration:	0 us
+	DTIM period:	1
+	beacon interval:100
+	short slot time:yes
+	connected time:	18298 seconds
+	associated at [boottime]:	5210.806s
+	associated at:	1700000000000 ms
+	current time:	1700018297698 ms
+

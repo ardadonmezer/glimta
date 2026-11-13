@@ -1,0 +1,12 @@
+Connected to 04:d9:f5:83:7a:50 (on wlp7s0)
+	SSID: bvj
+	freq: 2437
+	RX: 1669255545 bytes (1142284 packets)
+	TX: 57692664 bytes (538174 packets)
+	signal: -62 dBm
+	rx bitrate: 65.0 MBit/s MCS 6 short GI
+	tx bitrate: 57.8 MBit/s MCS 5 short GI
+
+	bss flags:	short-slot-time
+	dtim period:	3
+	beacon int:	100

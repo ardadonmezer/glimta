@@ -1,0 +1,7 @@
+phy#0
+	Interface wlp7s0
+		ifindex 4
+		wdev 0x1
+		addr 74:e5:0b:6c:cd:a8
+		type managed
+		txpower 14.00 dBm

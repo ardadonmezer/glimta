@@ -1,0 +1,37 @@
+# The fixtures recorded with iw, one file name per line; every other file in
+# fixtures/ was written by hand.
+wifi7-ap-scan-6ghz-with-neighbours.txt
+wifi7-ap-scan-6ghz-single-bss.txt
+wifi7-ap-scan-all-radios.txt
+ax210-scan-2.4-5ghz.txt
+ax56-link-ht-2.4ghz.txt
+wifi7-router-scan-6ghz-160mhz.txt
+wifi7-router-scan-6ghz-20mhz.txt
+wifi7-router-scan-6ghz-320mhz.txt
+wifi7-router-scan-6ghz-40mhz.txt
+wifi7-router-scan-6ghz-80mhz.txt
+ax210-ax56-iw-dev-paired.txt
+ax210-ax56-iw-phy-paired.txt
+ax210-link-paired.txt
+ax56-link-paired.txt
+ax210-scan-paired.txt
+ax56-scan-paired.txt
+ax210-station-dump-paired.txt
+ax56-station-dump-paired.txt
+ax210-ax56-iw-dev-dongle-idle.txt
+ax210-ax56-sysfs-net-dongle-idle.txt
+intel-ax56-iw-phy.txt
+intel-scan-2.4ghz.txt
+intel-link-mcs-both.txt
+intel-link-mcs-no-gi.txt
+intel-link-legacy-tx.txt
+ax210-station-dump.txt
+intel-scan-single-band.txt
+intel-ax56-iw-dev.txt
+liteon-ax56-iw-dev.txt
+ax56-link-he-5ghz.txt
+liteon-ax56-iw-phy.txt
+ax56-scan-wpa3.txt
+ax56-scan-2.4-5ghz.txt
+ax56-scan-null-ssid.txt
+ax210-ax56-iw-dev-dongle-connected.txt

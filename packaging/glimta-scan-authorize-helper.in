@@ -1,0 +1,6 @@
+#!@PYTHON@
+import sys
+
+from glimta.core.authorize import main
+
+sys.exit(main())

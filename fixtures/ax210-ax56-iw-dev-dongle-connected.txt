@@ -1,0 +1,27 @@
+phy#1
+	Interface wlx025a563e91c4
+		ifindex 4
+		wdev 0x100000001
+		addr 02:5a:56:3e:91:c4
+		ssid Esqioa
+		type managed
+		channel 6 (2437 MHz), width: 20 MHz, center1: 2437 MHz
+		txpower 0.00 dBm
+		multicast TXQ:
+			qsz-byt	qsz-pkt	flows	drops	marks	overlmt	hashcol	tx-bytes	tx-packets
+			0	0	0	0	0	0	0	0		0
+phy#0
+	Unnamed/non-netdev interface
+		wdev 0x4
+		addr ac:45:ef:31:3d:58
+		type P2P-device
+	Interface wlp2s0
+		ifindex 3
+		wdev 0x1
+		addr ac:45:ef:31:3d:57
+		type managed
+		channel 6 (2437 MHz), width: 20 MHz, center1: 2437 MHz
+		txpower 22.00 dBm
+		multicast TXQ:
+			qsz-byt	qsz-pkt	flows	drops	marks	overlmt	hashcol	tx-bytes	tx-packets
+			0	0	0	0	0	0	0	0		0

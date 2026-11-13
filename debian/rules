@@ -1,0 +1,130 @@
+#!/usr/bin/make -f
+
+export PYBUILD_NAME=glimta
+
+# The hicolor sizes shipped, and the only ones: these are exactly the PNG
+# renders that exist under packaging/icons/png/. hicolor's index.theme also
+# defines 36, 72, 96 and 192, and nothing is put there - a Threshold theme
+# scales the nearest size, so an absent directory costs a rescale and not an
+# icon. Adding a size here without adding the PNG breaks the build loudly,
+# which is the intent.
+ICON_SIZES = 16 22 24 32 48 64 128 256 512
+
+
+%:
+	dh $@ --with python3 --buildsystem=pybuild
+
+# The helpers' shims are generated here, from the same scripts the development
+# installer uses, so the packaged files and the hand-installed ones are the
+# same files. Their shebang is the system interpreter, which both scripts
+# default to - the package installs into /usr/lib/python3/dist-packages, not a
+# virtualenv.
+override_dh_auto_build:
+	dh_auto_build
+	mkdir -p debian/generated
+	sh packaging/build-helper.sh debian/generated/glimta-scan-helper
+	sh packaging/build-authorize-helper.sh debian/generated/glimta-scan-authorize-helper
+
+# The icons are staged here rather than listed in debian/glimta.install,
+# because dh_install cannot do what this needs: it copies a file under its
+# own basename, and every one of these has to arrive as net.glimta.Glimta.png
+# in a directory named after its size. A glob in the .install file would
+# install nine differently-named files into one directory - nine wrong names
+# in one wrong place. Staging the finished tree and installing that in a
+# single line is the way round it, and it is the same shape as the helper
+# shim above: build/ assembles, .install copies.
+#
+# Unlike the shim, nothing here is generated - these are byte-for-byte the
+# files in packaging/icons/. The renaming is the whole job, so this loop and
+# the one in packaging/rpm/glimta.spec say the same thing twice, deliberately
+# and with a test each, exactly as the two copies of the /usr/bin helper
+# removal below do.
+#
+# !!! UNVERIFIED !!! Written without a build: WSL2 has no debhelper, so what
+# has been checked here is that the source files exist at these names and
+# that install -D creates the directories. The Ubuntu test machine has to
+# confirm the icons actually land in the .deb.
+	set -e; for size in $(ICON_SIZES); do \
+		install -D -m 0644 packaging/icons/png/icon-teal-$$size.png \
+			debian/generated/icons/hicolor/$${size}x$${size}/apps/net.glimta.Glimta.png; \
+	done
+	install -D -m 0644 packaging/icons/svg/icon-teal.svg \
+		debian/generated/icons/hicolor/scalable/apps/net.glimta.Glimta.svg
+
+# pybuild installs a console script for every entry in [project.scripts] into
+# the one package it targets. --destdir pins that to debian/glimta: with a
+# second binary package in debian/control, pybuild's default flips to
+# debian/tmp plus a phantom debian/python3-glimta, and both the move below and
+# debian/glimta.install (which lists only extras) would then miss everything.
+# Two of the installed scripts do not belong in debian/glimta.
+#
+# glimta-scan-helper and glimta-scan-authorize-helper: both deleted outright.
+# Each one's polkit action names its own /usr/libexec path and pkexec runs the
+# path it is given, so a second, unprivileged copy under a runnable-looking
+# name is exactly what must not ship.
+#
+# glimta-desktop: moved into its own binary package. It pulls the GUI stack and
+# has no place on a headless install of glimta. The move is `mv`, not a copy
+# plus delete, so a renamed or vanished script fails the build here rather than
+# shipping in the wrong package; the two `test` lines then confirm both ends.
+# dh_missing --fail-missing below is the general net; this is the specific one.
+override_dh_auto_install:
+	dh_auto_install --destdir=debian/glimta
+	rm -f debian/glimta/usr/bin/glimta-scan-helper
+	rm -f debian/glimta/usr/bin/glimta-scan-authorize-helper
+	mkdir -p debian/glimta-desktop/usr/bin
+	mv debian/glimta/usr/bin/glimta-desktop debian/glimta-desktop/usr/bin/glimta-desktop
+	test -x debian/glimta-desktop/usr/bin/glimta-desktop
+	test ! -e debian/glimta/usr/bin/glimta-desktop
+
+# No file that dh_auto_install produced may go unclaimed by a package. Without
+# this dh_missing only warns, and a script left in the wrong place - see the
+# glimta-desktop move above - would ship silently. "No silent failures" applies
+# to packaging too.
+override_dh_missing:
+	dh_missing --fail-missing
+
+# pybuild copies only "test and tests directories" into the build directory
+# and runs the suite from there. Ours cannot run there: every test that reaches
+# outside its own file finds it through Path(__file__).parents[1], which under
+# the build directory points at a tree with no fixtures/, no packaging/ and no
+# debian/. Pointing pytest at the source copy of tests/ makes that path resolve
+# to the source root again, and cd puts the working directory there too.
+#
+# --system=custom, NOT --test-custom. This was wrong once and the difference is
+# not obvious: --test-custom is a test-RUNNER flag, and with the pyproject
+# plugin it appended our string to pybuild's own pytest invocation instead of
+# replacing it, so the shell built
+#     python3.14 -m pytest cd <source dir> && python3.14 -m pytest ...
+# and pytest reported "file or directory not found: cd". --system=custom
+# selects the custom build-system plugin, which the manual describes as
+# requiring "complete command in --foo-args parameters" - that is the mode
+# where the command is run as given, through a shell, so && works.
+#
+# The cost is the one pybuild is avoiding: pytest imports glimta from the
+# source tree rather than the built copy. For a pure-Python package with no
+# generated modules those are the same files, which is why the trade is worth
+# making here and would not be elsewhere.
+#
+# VERIFIED on the Ubuntu 26 test machine: dpkg-buildpackage completed and the
+# test step really did run from the source root - 725 passed, 3 skipped, which
+# it could not have reported from the build directory, where the files those
+# tests read are absent. The
+# earlier form of this line is what produced the error quoted above; this one
+# has now finished a build. Still not reproducible on the development machine
+# (WSL2 has no debhelper), so changes here need the test machine to confirm.
+#
+# -rs: the build log names the reason of every skipped test, not only how
+# many there were - a skip is a test that did not run, and the
+# count alone does not say whether it was the expected one.
+override_dh_auto_test:
+	dh_auto_test -- --system=custom \
+		--test-args="cd {dir} && {interpreter} -m pytest -rs {dir}/tests"
+
+# pkexec refuses a program that others can write to, so this mode is a
+# functional requirement rather than tidiness. dh_fixperms is conservative and
+# should leave it alone; this makes sure of it.
+override_dh_fixperms:
+	dh_fixperms
+	chmod 0755 debian/glimta/usr/libexec/glimta-scan-helper
+	chmod 0755 debian/glimta/usr/libexec/glimta-scan-authorize-helper

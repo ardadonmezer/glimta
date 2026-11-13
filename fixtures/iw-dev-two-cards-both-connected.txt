@@ -1,0 +1,18 @@
+phy#1
+	Interface wlx025a563e91c4
+		ifindex 5
+		wdev 0x100000001
+		addr 02:5a:56:3e:91:c4
+		ssid xajglgv
+		type managed
+		channel 36 (5180 MHz), width: 80 MHz, center1: 5210 MHz
+		txpower 12.00 dBm
+phy#0
+	Interface wlp7s0
+		ifindex 4
+		wdev 0x1
+		addr 74:e5:0b:6c:cd:a8
+		ssid bvj
+		type managed
+		channel 6 (2437 MHz), width: 20 MHz, center1: 2437 MHz
+		txpower 14.00 dBm

@@ -1,0 +1,323 @@
+{
+  "de": {
+    "band.2_4": "K",
+    "band.5": "K",
+    "band.6": "K",
+    "bitrate.mbps": "K",
+    "bitrate.mcs": "K",
+    "bitrate.nss": "K",
+    "bitrate.width": "K",
+    "cell.bands": "K",
+    "cell.generation": "K",
+    "cell.unknown": "K",
+    "error.interface_line": "K",
+    "interfaces.header.phy": "K",
+    "link.beacon": "K",
+    "link.freq": "K",
+    "link.label.band": {
+      "class": "D",
+      "why": "glossary section 2: band is \"Band\" in German"
+    },
+    "link.label.bssid": "O",
+    "link.label.signal": {
+      "class": "D",
+      "why": "glossary section 2: signal is \"Signal\" in German"
+    },
+    "link.label.ssid": "O",
+    "link.signal": "K",
+    "rssi.tick_past": "K",
+    "serve.banner": "O",
+    "table.header.band": {
+      "class": "D",
+      "why": "glossary section 2: band is \"Band\" in German"
+    },
+    "table.header.bssid": "O",
+    "table.header.generation": {
+      "class": "D",
+      "why": "glossary section 2: generation is \"Generation\" in German"
+    },
+    "table.header.signal": {
+      "class": "D",
+      "why": "glossary section 2: signal is \"Signal\" in German"
+    },
+    "table.header.ssid": "O",
+    "table.header.ssids": "O",
+    "web.autoscan_interval_option": "K",
+    "web.autoscan_tab_title": "O",
+    "web.axis_unit": "K",
+    "web.band_filter_label": {
+      "class": "D",
+      "why": "glossary section 2: band is \"Band\" in German"
+    },
+    "web.basis_ie.eht": "O",
+    "web.basis_ie.he": "O",
+    "web.basis_ie.ht": "O",
+    "web.basis_ie.vht": "O",
+    "web.basis_ignored_with": "K",
+    "web.footer_copyright": "O",
+    "web.footer_home": "O",
+    "web.footer_license": "O",
+    "web.footer_version": "K",
+    "web.hedy_card_scan": {
+      "class": "D",
+      "why": "glossary section 2: scan (the noun) is \"Scan\" in German"
+    },
+    "web.hedy_highlight.generation.connected.limited": "O",
+    "web.history_col_scans": {
+      "class": "D",
+      "why": "glossary section 2: \"Scan\", German plural \"Scans\""
+    },
+    "web.history_col_status": {
+      "class": "D",
+      "why": "\"Status\" is the German word for a state or status"
+    },
+    "web.history_record_subtitle": "K",
+    "web.iface_option": "K",
+    "web.import_file_info": "K",
+    "web.nav_live": {
+      "class": "D",
+      "why": "\"Live\" is established German for a live view (Live-Ansicht, Liveticker)"
+    },
+    "web.scrub_counter": "K",
+    "web.sites_site_counts": "K",
+    "web.size_kb": "K",
+    "web.size_mb": "K",
+    "web.snapshots_col_band": {
+      "class": "D",
+      "why": "glossary section 2: band is \"Band\" in German"
+    },
+    "web.snapshots_details": {
+      "class": "D",
+      "why": "\"Details\" is the German plural of \"Detail\""
+    },
+    "web.tier_ai_off": "O",
+    "web.tier_ai_on": "O",
+    "web.walktest_closing_progress": "K",
+    "web.walktest_col_ev_detail": {
+      "class": "D",
+      "why": "\"Detail\" is a German word"
+    },
+    "web.walktest_col_sur_band": {
+      "class": "D",
+      "why": "glossary section 2: band is \"Band\" in German"
+    },
+    "web.walktest_col_sur_signal": {
+      "class": "D",
+      "why": "glossary section 2: signal is \"Signal\" in German"
+    },
+    "web.walktest_ev_roam_detail": "K",
+    "web.walktest_f_per_min": "K",
+    "web.walktest_f_rx": "O",
+    "web.walktest_f_tx": "O",
+    "web.walktest_hover": "K",
+    "web.walktest_live_rate": "K",
+    "web.walktest_live_signal": "K",
+    "web.walktest_minutes": "K",
+    "web.walktest_net_cell": "K",
+    "web.walktest_next_area_btn": "K",
+    "web.walktest_prev_area": "K",
+    "web.walktest_result_cell": "K",
+    "web.walktest_sec_rate": {
+      "class": "D",
+      "why": "\"Rate\" is German for a data rate; the same file writes \"TX-Rate\" under this heading"
+    },
+    "web.walktest_sec_signal": {
+      "class": "D",
+      "why": "glossary section 2: signal is \"Signal\" in German"
+    },
+    "web.walktest_site_meta_early": "K",
+    "web.walktest_step": "K",
+    "web.walktest_v_dbm": "K",
+    "web.walktest_v_mbit": "K",
+    "web.walktest_v_plus": "K",
+    "web.walktest_v_range": "K",
+    "web.walktest_v_s": "K"
+  },
+  "sv": {
+    "band.2_4": "K",
+    "band.5": "K",
+    "band.6": "K",
+    "bitrate.mbps": "K",
+    "bitrate.mcs": "K",
+    "bitrate.nss": "K",
+    "bitrate.width": "K",
+    "cell.bands": "K",
+    "cell.generation": "K",
+    "cell.unknown": "K",
+    "error.interface_line": "K",
+    "interfaces.header.phy": "K",
+    "link.beacon": "K",
+    "link.freq": "K",
+    "link.label.band": {
+      "class": "D",
+      "why": "glossary section 2: band is \"band\" in Swedish"
+    },
+    "link.label.bssid": "O",
+    "link.label.signal": {
+      "class": "D",
+      "why": "glossary section 2: signal is \"signal\" in Swedish"
+    },
+    "link.label.ssid": "O",
+    "link.signal": "K",
+    "rssi.tick_past": "K",
+    "serve.banner": "O",
+    "table.header.band": {
+      "class": "D",
+      "why": "glossary section 2: band is \"band\" in Swedish"
+    },
+    "table.header.bssid": "O",
+    "table.header.generation": {
+      "class": "D",
+      "why": "glossary section 2: generation is \"generation\" in Swedish"
+    },
+    "table.header.signal": {
+      "class": "D",
+      "why": "glossary section 2: signal is \"signal\" in Swedish"
+    },
+    "table.header.ssid": "O",
+    "web.autoscan_interval_option": "K",
+    "web.autoscan_tab_title": "O",
+    "web.axis_unit": "K",
+    "web.band_filter_label": {
+      "class": "D",
+      "why": "glossary section 2: band is \"band\" in Swedish"
+    },
+    "web.basis_ie.eht": "O",
+    "web.basis_ie.he": "O",
+    "web.basis_ie.ht": "O",
+    "web.basis_ie.vht": "O",
+    "web.basis_ignored_with": "K",
+    "web.footer_copyright": "O",
+    "web.footer_home": "O",
+    "web.footer_license": "O",
+    "web.footer_version": "K",
+    "web.hedy_highlight.generation.connected.limited": "O",
+    "web.history_col_status": {
+      "class": "D",
+      "why": "\"status\" is the Swedish word for a state or status"
+    },
+    "web.history_record_subtitle": "K",
+    "web.iface_option": "K",
+    "web.import_file_info": "K",
+    "web.scrub_counter": "K",
+    "web.sites_site_counts": "K",
+    "web.size_bytes[one]": {
+      "class": "D",
+      "why": "\"byte\" is the Swedish unit word, the same in singular and plural"
+    },
+    "web.size_kb": "K",
+    "web.size_mb": "K",
+    "web.snapshots_col_band": {
+      "class": "D",
+      "why": "glossary section 2: band is \"band\" in Swedish"
+    },
+    "web.snapshots_col_signal_range": {
+      "class": "D",
+      "why": "Swedish abbreviates minimum and maximum as min and max too"
+    },
+    "web.tier_ai_off": "O",
+    "web.tier_ai_on": "O",
+    "web.walktest_closing_progress": "K",
+    "web.walktest_col_sur_band": {
+      "class": "D",
+      "why": "glossary section 2: band is \"band\" in Swedish"
+    },
+    "web.walktest_col_sur_signal": {
+      "class": "D",
+      "why": "glossary section 2: signal is \"signal\" in Swedish"
+    },
+    "web.walktest_ev_roam_detail": "K",
+    "web.walktest_f_per_min": "K",
+    "web.walktest_f_rx": "O",
+    "web.walktest_f_tx": "O",
+    "web.walktest_hover": "K",
+    "web.walktest_lg_signal": {
+      "class": "D",
+      "why": "glossary section 2: signal is \"signal\" in Swedish"
+    },
+    "web.walktest_live_rate": "K",
+    "web.walktest_live_signal": "K",
+    "web.walktest_minutes": "K",
+    "web.walktest_net_cell": "K",
+    "web.walktest_next_area_btn": "K",
+    "web.walktest_prev_area": "K",
+    "web.walktest_result_cell": "K",
+    "web.walktest_sec_signal": {
+      "class": "D",
+      "why": "glossary section 2: signal is \"signal\" in Swedish"
+    },
+    "web.walktest_site_meta_early": "K",
+    "web.walktest_step": "K",
+    "web.walktest_v_dbm": "K",
+    "web.walktest_v_mbit": "K",
+    "web.walktest_v_plus": "K",
+    "web.walktest_v_range": "K",
+    "web.walktest_v_s": "K"
+  },
+  "tr": {
+    "band.2_4": "K",
+    "band.5": "K",
+    "band.6": "K",
+    "bitrate.mbps": "K",
+    "bitrate.mcs": "K",
+    "bitrate.nss": "K",
+    "bitrate.width": "K",
+    "cell.bands": "K",
+    "cell.generation": "K",
+    "cell.unknown": "K",
+    "error.interface_line": "K",
+    "interfaces.header.phy": "K",
+    "link.beacon": "K",
+    "link.freq": "K",
+    "link.label.bssid": "O",
+    "link.label.ssid": "O",
+    "link.signal": "K",
+    "rssi.tick_past": "K",
+    "serve.banner": "O",
+    "table.header.bssid": "O",
+    "table.header.ssid": "O",
+    "web.autoscan_tab_title": "O",
+    "web.axis_unit": "K",
+    "web.basis_ie.eht": "O",
+    "web.basis_ie.he": "O",
+    "web.basis_ie.ht": "O",
+    "web.basis_ie.vht": "O",
+    "web.basis_ignored_with": "K",
+    "web.footer_copyright": "O",
+    "web.footer_home": "O",
+    "web.footer_license": "O",
+    "web.footer_version": "K",
+    "web.hedy_highlight.generation.connected.limited": "O",
+    "web.history_record_subtitle": "K",
+    "web.iface_option": "K",
+    "web.import_file_info": "K",
+    "web.scrub_counter": "K",
+    "web.sites_site_counts": "K",
+    "web.size_kb": "K",
+    "web.size_mb": "K",
+    "web.snapshots_sources_col_platform": {
+      "class": "D",
+      "why": "\"platform\" is a Turkish word (TDK)"
+    },
+    "web.tier_ai_off": "O",
+    "web.tier_ai_on": "O",
+    "web.walktest_closing_progress": "K",
+    "web.walktest_ev_roam_detail": "K",
+    "web.walktest_f_rx": "O",
+    "web.walktest_f_tx": "O",
+    "web.walktest_hover": "K",
+    "web.walktest_live_rate": "K",
+    "web.walktest_live_signal": "K",
+    "web.walktest_net_cell": "K",
+    "web.walktest_next_area_btn": "K",
+    "web.walktest_prev_area": "K",
+    "web.walktest_result_cell": "K",
+    "web.walktest_site_meta_early": "K",
+    "web.walktest_step": "K",
+    "web.walktest_v_dbm": "K",
+    "web.walktest_v_mbit": "K",
+    "web.walktest_v_plus": "K",
+    "web.walktest_v_range": "K",
+    "web.walktest_v_s": "K"
+  }
+}

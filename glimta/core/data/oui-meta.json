@@ -1,0 +1,17 @@
+{
+  "format": "oui.tsv: one line per registry entry, '<prefix>\\t<bits>\\t<organization name>', sorted by (prefix, bits, name). <prefix> is bare uppercase hex with no separators: 6 digits for a 24-bit OUI (MA-L), 7 for a 28-bit OUI-28 (MA-M), 9 for a 36-bit OUI-36 (MA-S). <bits> is 24, 28 or 36 and is authoritative - do not infer it from prefix length. A longer prefix wins over a shorter one it shares leading digits with. A handful of prefixes appear on more than one line: the raw MA-L registry has a few historical multi-assignments (e.g. 080030 -> CERN / Network Research Corporation / Royal Melbourne Inst of Tech), kept rather than picked between. Names are whitespace-collapsed; 'Private' is a real value (IEEE's marker for an undisclosed registrant). See glimta/core/data/README.md.",
+  "generated_utc": "2026-09-02T11:17:56+00:00",
+  "source": "IEEE MA-L, MA-M and MA-S registries",
+  "source_fetched_utc": "2026-09-02T11:00:31+00:00",
+  "source_urls": {
+    "MA-L": "https://standards-oui.ieee.org/oui/oui.csv",
+    "MA-M": "https://standards-oui.ieee.org/oui28/mam.csv",
+    "MA-S": "https://standards-oui.ieee.org/oui36/oui36.csv"
+  },
+  "entries": 53787,
+  "entries_by_bits": {
+    "24": 40049,
+    "28": 6573,
+    "36": 7165
+  }
+}

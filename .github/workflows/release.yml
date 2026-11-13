@@ -1,0 +1,842 @@
+# Tag-triggered .deb and .rpm builds.
+#
+# What this file is for: a `v*` tag produces the glimta and glimta-desktop
+# packages as .deb and .rpm, each built from the packaging files in this
+# repository rather than from a recipe repeated here, and attaches all four,
+# with the source tarball, to the GitHub Release for that tag.
+#
+# THE INJECTION ORDER, which is the one thing in this file that cannot be
+# rearranged:
+#
+#     checkout -> inject the version into 3 files -> tar -> rpmbuild
+#
+# The version arrives from the tag and has to reach pyproject.toml,
+# debian/changelog and packaging/rpm/glimta.spec BEFORE anything reads them.
+# Both builds run the test suite (debian/rules' override_dh_auto_test, the
+# spec's %check), and tests/test_packaging.py's
+# test_the_spec_version_matches_pyproject compares two versions coming from two
+# different files. Injecting after the tarball is made would leave the outer
+# spec at the new version and the tree inside the tarball at the old one, and
+# the failure surfaces as "0.0.2 != 0.1.0" from inside %check - true, useless,
+# and three steps away from its cause.
+#
+# The tarball is made from the WORKING TREE (git ls-files, not git archive) for
+# the same reason: git archive would ship the committed files and silently drop
+# the injection.
+#
+# The tarball carries debian/ as well. Not an oversight to tidy up: 17 tests in
+# tests/test_packaging.py read debian/control, debian/rules and
+# debian/glimta.install, and inside the Fedora %check they would not skip -
+# they would fail, because a missing file is not a missing tool.
+#
+#
+# WHAT THIS FILE DID NOT KNOW, AND WHAT ANSWERED IT. Written without a run -
+# the development machine is WSL2 with no debhelper, no rpmbuild and no Actions
+# runner - so nine things below were assumptions with a comment each at the
+# step that would test them. Four dispatch runs settled all nine, a tenth was
+# named for the one path a dispatch cannot reach, and the first real tag
+# settled that too.
+#
+# Items 1-10 are CLOSED - not a list of what is unknown but a record of what
+# was learned, kept for the next person who asks why a line is written the way
+# it is. Item 11 is OPEN: the source tarball asset was added for the AUR
+# package after run 5, and the rule this file set for itself is that anything
+# added later starts the list over - an item, a step comment, and a run that
+# answers it. Two of the three are done; the run is not.
+#
+#   RUN 1  jobs=rpm, 0.0.2, 41s, FAILED at the tarball step - git refused the
+#          workspace (unknown 9, which was not on this list until it happened).
+#          Closed 1 and 2 on the way there.
+#   RUN 2  jobs=rpm, 0.0.2, 49s, GREEN. Closed 4 (Fedora half), 6, 7 (Fedora
+#          half) and 8. Produced glimta-0.0.2-1.fc44.noarch.rpm.
+#   RUN 3  jobs=deb, 0.0.2, 82s, FAILED in dh_auto_test - two real test
+#          failures, not a packaging problem. Closed 3 on the way there.
+#   RUN 4  jobs=deb, 0.0.2, 67s, GREEN, after the application was fixed
+#          (5e3a736). Closed 4 and 5 and 7 (Debian halves). Produced
+#          glimta_0.0.2_all.deb.
+#   RUN 5  tag v0.0.2, event=push, 77s, GREEN - the whole file for the first
+#          time. Both builds in parallel (rpm 61s, deb 59s), then the release
+#          job (13s). Closed 10, the only path a dispatch cannot reach, and
+#          published the release this workflow exists to produce.
+#
+# Run 3 is the one worth remembering. The failure was not in this file at all:
+# dh-python's pybuild exports http_proxy=http://127.0.0.1:9/ to keep a build
+# off the network, with no_proxy set to "localhost" alone, and glimta's
+# "is one already running?" probe asks 127.0.0.1 through urllib - which honours
+# the proxy. So the probe said "not a glimta" and the second-launch tests
+# failed. That is a defect anyone with http_proxy in their desktop session
+# would have hit, and nothing here could have found it: the development box has
+# no proxy and the Fedora %check sets none. The CI existed for three runs and
+# had already paid for itself.
+#
+#   1. CLOSED, run 1. Whether actions/checkout works inside
+#      `container: fedora:44` - the runner mounts its own Node 24 into the
+#      container, and if that mount does not run there, checkout is the step
+#      that fails. It did not fail: checkout@v7 finished in 1s. Plan B at the
+#      rpm job is therefore not needed, and stays written down anyway - one
+#      green run is not a guarantee about every future image.
+#   2. CLOSED, run 1. Whether `dnf builddep` resolves the spec's BuildRequires
+#      on Fedora 44 - a clean buildroot populated from the spec alone had never
+#      existed; the test machine's packages were installed by hand, which is
+#      exactly how the missing python3-setuptools hid. It resolves: the step
+#      finished in 16s with every BuildRequires found, so the spec really can
+#      populate a buildroot nobody prepared by hand.
+#   3. CLOSED, run 3. Whether `mk-build-deps` resolves debian/control on
+#      ubuntu-24.04 - python3-fastapi, python3-uvicorn and python3-watchfiles
+#      had to exist in noble's archive under those names, and no build had been
+#      run on 24.04 (the .deb builds so far were Ubuntu 26). All of them are
+#      there: the step installed the generated glimta-build-deps package and
+#      the build reached its test suite.
+#   4. CLOSED, runs 2 and 4. What the suite reports during each build. Fedora
+#      %check: 848 passed, 3 skipped. Debian dh_auto_test: 850 passed, 2
+#      skipped. Neither equals the 849 passed / 3 skipped this repository
+#      reports on the development machine, and both differences are accounted
+#      for - Fedora has rpmspec but no debhelper, Debian has debhelper and runs
+#      test_the_package_actually_builds, which cannot run here at all.
+#   5. CLOSED, run 4. Whether the .deb is written to
+#      ../glimta_<version>_all.deb - dpkg-deb said in as many words: building
+#      package 'glimta' in '../glimta_0.0.2_all.deb'. 3.0 (native) means no -1
+#      revision and Architecture: all means _all, both as read off the
+#      packaging files.
+#   6. CLOSED, run 2. Whether the .rpm name is glimta-<version>-1<dist>.noarch
+#      .rpm with <dist> as `rpm --eval %{?dist}` reports it inside the
+#      container. It is: glimta-0.0.2-1.fc44.noarch.rpm, under
+#      /github/home/rpmbuild - which is also why %{_topdir} is asked for rather
+#      than $HOME assumed.
+#   7. CLOSED, runs 2 and 4. Whether the icons actually land in either package.
+#      debian/rules carries a "!!! UNVERIFIED !!!" note asking precisely this.
+#      Ten files - nine PNG renders and the scalable SVG - in both packages;
+#      the assertion steps count them, so the note can be retired on both
+#      sides.
+#   8. CLOSED, run 2. Whether rpmbuild minds that %changelog's last entry still
+#      says 0.1.0-1 while Version: has been injected. It does not: no warning,
+#      no unpackaged-files complaint. Nothing here rewrites %changelog - a
+#      changelog entry is a date and a name as well as a number, and inventing
+#      one is worse than an old one.
+#   9. CLOSED, run 1, and not on this list before the run - it was found by
+#      being hit. Whether git commands work at all in the container after
+#      checkout: they do not, until the workspace is marked safe. See the step
+#      that does it, just after checkout in the rpm job.
+#  10. CLOSED, run 5. Whether the release job works. Nothing below the two
+#      builds had ever run: download-artifact, the dist check and
+#      action-gh-release are reachable only from a real tag, and the first four
+#      runs were dispatches, which the `if:` on that job deliberately excludes.
+#      The three things named in advance as the ones it could get wrong were
+#      all it could have got wrong, and none of them did:
+#        - the artifact names carried across jobs, so upload-artifact@v7 and
+#          download-artifact@v8 really do share a backend despite the majors
+#          having drifted apart;
+#        - merge-multiple put both files flat in dist/, and the assertion step
+#          found exactly two - one .deb by its exact name, one .rpm;
+#        - contents: write on this job alone was enough to create the release.
+#          No PAT, no extra permission, nothing granted to the build jobs.
+#      Published https://github.com/ardadonmezer/glimta/releases/tag/v0.0.2 -
+#      draft=false, prerelease=false, with glimta_0.0.2_all.deb (122642 bytes)
+#      and glimta-0.0.2-1.fc44.noarch.rpm (226449 bytes) attached. The .rpm is
+#      some 700 bytes larger than run 2's, which is what a rebuild from a newer
+#      tree looks like and not a surprise: the tarball carries tests/ and the
+#      regression test added in 5e3a736.
+#  11. OPEN. The source tarball asset, added for the AUR package. Everything
+#      about it is reasoned from runs 1-5 rather than observed, so three
+#      things are unverified:
+#        - whether `cp` from %{_topdir}/SOURCES and the second upload-artifact
+#          put glimta-<version>.tar.gz where the release job's download finds
+#          it. Run 5 proved the mechanism for two artifacts; this is a third
+#          of the same kind, which is why it is expected to work and still
+#          named here;
+#        - whether the dist count of 3 is right. It was 2 and correct in run
+#          5, and an exact count is a check that fails when something extra
+#          appears - so raising it is the only way to add an asset, and the
+#          only way to get it wrong is to raise it by the wrong amount;
+#        - whether action-gh-release attaches a .tar.gz beside the packages.
+#          fail_on_unmatched_files: true turns a missed glob into a failed job
+#          rather than a Release with a hole in it, which is the same
+#          protection the other two globs already have.
+#      A workflow_dispatch with jobs=rpm answers the first two - the release
+#      job is excluded from a dispatch by design, so the third needs a tag.
+#      Locally simulated in full (clone, inject, git ls-files | tar, stage,
+#      assert): the tarball carries debian/, packaging/rpm/ and fixtures/, its
+#      pyproject.toml declares the injected version rather than the committed
+#      0.1.0, and tests/test_packaging.py passes unpacked from it - 66 passed,
+#      2 skipped. A simulation is not a run, which is why this item is open.
+
+name: release
+
+# Two triggers on purpose. The tag is the real one; workflow_dispatch is how
+# the unknowns above get answered without spending a tag on each attempt,
+# and its `jobs` input runs one packaging at a time so a Fedora retry does not
+# also pay for an Ubuntu build. A dispatch run never publishes anything - see
+# the `if:` on the release job.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build, MAJOR.MINOR.PATCH with no leading v"
+        required: true
+        # NO DEFAULT, on purpose. It used to be 0.0.2, the trial version, and
+        # that tag and its release have been deleted before the repository was
+        # made public - a default naming a version that no longer exists reads
+        # as a suggestion to rebuild it. Nor is it replaced with a placeholder
+        # like 0.0.0: that is a value that builds, produces packages named
+        # after a version nobody chose, and would be typed past without
+        # thought. Required with no default makes the field empty, so a
+        # dispatch cannot start without somebody naming what they are
+        # building; and if one is started through the API with an empty
+        # string, the MAJOR.MINOR.PATCH check in the first step of each job
+        # rejects it by name rather than building something nameless.
+        #
+        # WHEN CHOOSING A TRIAL VERSION, avoid one that occurs in the tree by
+        # accident: tests/test_version.py's
+        # test_no_source_file_repeats_the_version_number greps the source for
+        # the declared version as a SUBSTRING, and "0.0.1" is a substring of
+        # the "127.0.0.1" in glimta/web/serve.py. That is why the trial runs
+        # used 0.0.2.
+      jobs:
+        description: "Which build(s) to run"
+        type: choice
+        default: both
+        options:
+          - both
+          - deb
+          - rpm
+
+# Read-only by default; only the release job is given contents: write, and only
+# it touches anything outside its own runner.
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # GitHub runs this as `bash --noprofile --norc -eo pipefail {0}`, so every
+    # script below stops at the first failing command and a failure in the
+    # middle of a pipe is not swallowed by the exit status of the last one.
+    shell: bash
+
+jobs:
+  # --- the .deb --------------------------------------------------------------
+  deb:
+    if: github.event_name != 'workflow_dispatch' || contains(fromJSON('["both","deb"]'), inputs.jobs)
+    # Pinned, not ubuntu-latest: the distribution build targets 24.04 (see the
+    # setuptools note in pyproject.toml, which is written against 24.04's
+    # 68.1.2). ubuntu-latest moves to the next LTS on GitHub's schedule and
+    # would change what this file builds without anybody editing it.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      # Before anything is built: refuse syntax that only Python 3.12 reads.
+      # pyproject.toml says requires-python >=3.11, but every suite run here
+      # is on 3.12 or newer, which cannot notice a 3.12-only form. 8320a29
+      # was one: an f-string reusing its outer quote, which 3.12 imports and
+      # 3.11 stops with a SyntaxError - the module, and so the application,
+      # on a 3.11 distribution. ruff parses for the target version without
+      # running anything, so it is the one check that sees it. --isolated:
+      # the repository's own ruff settings do not apply; E9 is syntax and
+      # I/O errors only; --no-cache leaves no .ruff_cache in the workspace
+      # the build reads next. A venv rather than `pip install --user`: the
+      # runner's apt Python is externally managed (PEP 668) and refuses the
+      # latter. Pinned to what the development venv runs (ruff 0.16.10,
+      # 2026-10-08).
+      - name: Refuse syntax Python 3.11 cannot read
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ruff"
+          "$RUNNER_TEMP/ruff/bin/pip" install --quiet ruff==0.16.10
+          "$RUNNER_TEMP/ruff/bin/ruff" check --no-cache --isolated --select E9 --target-version py311 glimta
+
+      # Step 1 of the injection order. Fail-fast, BEFORE the value reaches a
+      # file: the three packaging dialects agree only on plain semver.
+      # debian/changelog would take 0.0.2~rc1, the spec wants 0.0.2-0.1.rc1 in
+      # Version:/Release:, and pyproject.toml wants 0.0.2rc1 - three different
+      # spellings of one idea, and no mapping between them is written anywhere
+      # here. So a tag that is not MAJOR.MINOR.PATCH stops the job instead of
+      # being pushed through a substitution that would produce three packages
+      # claiming three different versions.
+      #
+      # inputs.version reaches the script through env: and not through ${{ }}
+      # inside the script body. A dispatch input is text somebody typed, and
+      # interpolating it into a shell line would let it end the line; as an
+      # environment variable it is data. It is also validated below before it
+      # is used for anything.
+      - name: Resolve and validate the version
+        id: version
+        env:
+          RAW_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="$RAW_VERSION"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::version '$VERSION' is not MAJOR.MINOR.PATCH; pre-release tags are not mapped to the three packaging dialects"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "building $VERSION"
+
+      # Step 2. Three files, and the .deb job injects all three - not just its
+      # own two. The suite runs during the build and
+      # test_the_spec_version_matches_pyproject compares glimta.spec against
+      # pyproject.toml, so a .deb build with an un-injected spec fails on the
+      # Fedora file it does not otherwise use.
+      #
+      # Every sed is followed by a grep. sed exits 0 when its pattern matches
+      # nothing, so an unchecked substitution is how a build ships the old
+      # version with a green log.
+      - name: Inject the version into pyproject.toml, debian/changelog and the spec
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          sed -i -E "s/^version = \"[^\"]+\"/version = \"${VERSION}\"/" pyproject.toml
+          sed -i -E "1 s/^glimta \([^)]+\)/glimta (${VERSION})/" debian/changelog
+          sed -i -E "s/^Version:( +).*/Version:\1${VERSION}/" packaging/rpm/glimta.spec
+
+          grep -qx "version = \"${VERSION}\"" pyproject.toml \
+            || { echo "::error::pyproject.toml still does not declare ${VERSION}"; exit 1; }
+          head -n 1 debian/changelog | grep -q "^glimta (${VERSION}) " \
+            || { echo "::error::debian/changelog's top entry is not ${VERSION}"; exit 1; }
+          grep -Eqx "Version: +${VERSION}" packaging/rpm/glimta.spec \
+            || { echo "::error::the spec's Version: is not ${VERSION}"; exit 1; }
+
+          head -n 3 pyproject.toml
+          head -n 1 debian/changelog
+          grep -E '^Version:' packaging/rpm/glimta.spec
+
+      # The build dependencies are DERIVED from debian/control rather than
+      # listed again here. A second list would be a second thing to keep in
+      # step, and the whole point of the first real builds was that a
+      # hand-maintained environment cannot fail the way a clean buildroot does. mk-build-deps builds a package that depends on
+      # exactly Build-Depends: and lets apt install it.
+      #
+      # MEASURED, run 3 (unknown 3): noble carries python3-fastapi,
+      # python3-uvicorn and python3-watchfiles under exactly those names, and
+      # apt installed the generated glimta-build-deps package without a
+      # complaint. Kept as a derived list rather than pinned here, so the
+      # answer stays true when debian/control changes.
+      - name: Install the build dependencies named by debian/control
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends devscripts equivs
+          sudo mk-build-deps --install --remove \
+            --tool 'apt-get -o Debug::pkgProblemResolve=yes --no-install-recommends -y' \
+            debian/control
+
+      # -b: a binary build. 3.0 (native) has no orig tarball to look for, and
+      # nothing here publishes a source package.
+      #
+      # No separate pytest step in this job, on purpose. The suite already runs
+      # inside this command (debian/rules' override_dh_auto_test), from the
+      # source root, with the build's own dependencies - which is the run worth
+      # having. A second run before it would test a different environment and
+      # double the minutes to do it.
+      #
+      # MEASURED, run 4 (unknown 4): 850 passed, 2 skipped - one more pass and
+      # one less skip than this repository reports on the development machine,
+      # because test_the_package_actually_builds can only run where debhelper
+      # is. Run 3 failed here with 2 real failures, which is what this step is
+      # for; the fix was in the application (5e3a736), not in this file.
+      - name: Build the package
+        run: dpkg-buildpackage -us -uc -b
+
+      # Collected by its exact name, never by ../*.deb. The parent directory is
+      # shared with anything else a build leaves behind, and a glob there will
+      # happily pick up a package built from another version and hand it to the
+      # release step - which is the one failure mode that produces a green run
+      # and a wrong download.
+      #
+      # MEASURED, run 4 (unknown 5): dpkg-deb reported building package
+      # 'glimta' in '../glimta_0.0.2_all.deb', so this is the name and this is
+      # the directory.
+      #
+      # The desktop package (debian/control's second binary package, the GTK
+      # window) is collected the same way: by its exact name. It was built
+      # from the first run on and never collected, so no Release carried it.
+      - name: Collect the .deb files by name
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p dist
+          for DEB in "../glimta_${VERSION}_all.deb" "../glimta-desktop_${VERSION}_all.deb"; do
+            test -f "$DEB" || {
+              echo "::error::${DEB} does not exist; the build wrote:"
+              ls -l .. || true
+              exit 1
+            }
+            mv "$DEB" dist/
+          done
+          ls -l dist
+
+      # Assertions, not a listing. `dpkg -c` printed into the log is something
+      # nobody reads on a green run, and the two facts worth knowing here are
+      # exactly the ones a human skims past: that the five installed paths are
+      # present, and that /usr/bin/glimta-scan-helper is ABSENT. That absence is
+      # the only evidence debian/rules:60 ran - the line that deletes pybuild's
+      # unprivileged copy of the helper, which would otherwise sit in $PATH
+      # looking runnable while polkit authorises only the /usr/libexec one.
+      - name: Assert the .deb contains what it should - and not what it should not
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          DEB="dist/glimta_${VERSION}_all.deb"
+          dpkg-deb --contents "$DEB" | awk '{print $6}' | sort > deb-paths.txt
+
+          for path in ./usr/bin/glimta \
+                      ./usr/bin/glimta-scan \
+                      ./usr/libexec/glimta-scan-helper \
+                      ./usr/share/polkit-1/actions/net.glimta.scan.policy \
+                      ./usr/share/applications/net.glimta.Glimta.desktop; do
+            grep -qx -- "$path" deb-paths.txt \
+              || { echo "::error::${path} is not in ${DEB}"; cat deb-paths.txt; exit 1; }
+          done
+
+          if grep -qx -- ./usr/bin/glimta-scan-helper deb-paths.txt; then
+            echo "::error::/usr/bin/glimta-scan-helper is in the package - debian/rules:60 did not run, and the package ships an unauthorised second helper"
+            exit 1
+          fi
+
+          # MEASURED, run 4 (unknown 7): all ten are there. debian/rules says
+          # in as many words that this had never been checked. Nine
+          # PNG renders plus the scalable SVG, all named net.glimta.Glimta.*
+          # under hicolor - ten files, and a wrong count means the staging loop
+          # or debian/glimta.install is not doing what it claims.
+          icons=$(grep -c '^\./usr/share/icons/hicolor/.*/apps/net\.glimta\.Glimta\.' deb-paths.txt || true)
+          [ "$icons" -eq 10 ] || {
+            echo "::error::expected 10 hicolor icon files in the .deb, found ${icons}"
+            grep '/icons/hicolor/' deb-paths.txt || true
+            exit 1
+          }
+
+          # The window lives in the desktop package and nowhere else: the
+          # launcher debian/rules moves out of the base package, and the
+          # window's own .desktop entry.
+          if grep -qx -- ./usr/bin/glimta-desktop deb-paths.txt; then
+            echo "::error::/usr/bin/glimta-desktop is in the base package - debian/rules did not move it into glimta-desktop"
+            exit 1
+          fi
+          DESKTOP="dist/glimta-desktop_${VERSION}_all.deb"
+          dpkg-deb --contents "$DESKTOP" | awk '{print $6}' | sort > desktop-deb-paths.txt
+          for path in ./usr/bin/glimta-desktop \
+                      ./usr/share/applications/net.glimta.Glimta.Window.desktop; do
+            grep -qx -- "$path" desktop-deb-paths.txt \
+              || { echo "::error::${path} is not in ${DESKTOP}"; cat desktop-deb-paths.txt; exit 1; }
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: deb
+          path: dist/*.deb
+          if-no-files-found: error
+
+  # --- the .rpm --------------------------------------------------------------
+  rpm:
+    if: github.event_name != 'workflow_dispatch' || contains(fromJSON('["both","rpm"]'), inputs.jobs)
+    runs-on: ubuntu-24.04
+    # PLAN B, not applied - and kept because a run is evidence, not a promise.
+    # The runner mounts its own Node 24 into the container to run JavaScript
+    # actions; if that does not work in this image, the FIRST step to fail is
+    # actions/checkout, with node unable to start rather than with anything
+    # git-shaped. That single symptom is what tells the two apart. IT WORKED IN
+    # RUN 1 (checkout@v7, 1s), so this is a spare and not a pending task; a
+    # future fedora image, or a runner image change, can take the mount away
+    # again, and then the fix is here rather than re-derived. Delete this
+    # `container:` key, let every step run on the host runner, and put the
+    # build itself inside
+    #     podman run --rm -v "$PWD:/src" -w /src fedora:44 bash -c '...'
+    # which needs no node in the image at all. Not done pre-emptively: it costs
+    # the whole job its per-step structure and its logs, and it is only needed
+    # if the mount really fails.
+    container: fedora:44
+    steps:
+      # Before checkout, deliberately. Without git in the image, actions/checkout
+      # falls back to downloading a tarball from the REST API and the workspace
+      # has no .git at all - and the tarball step below is `git ls-files`, which
+      # would then fail two steps later for a reason recorded here.
+      - name: Install git before checkout
+        run: dnf -y install git-core
+
+      # (unknown 1, closed in run 1: the node mount works here. See Plan B.)
+      - uses: actions/checkout@v7
+
+      # The .deb job's step, and the reason is written there; the one
+      # difference is the python3 the fedora image does not ship (builddep
+      # brings it later, but this runs first). Keep the two the same when
+      # either changes.
+      - name: Refuse syntax Python 3.11 cannot read
+        run: |
+          dnf -y install python3
+          python3 -m venv "$RUNNER_TEMP/ruff"
+          "$RUNNER_TEMP/ruff/bin/pip" install --quiet ruff==0.16.10
+          "$RUNNER_TEMP/ruff/bin/ruff" check --no-cache --isolated --select E9 --target-version py311 glimta
+
+      # Immediately after checkout, and as a step of its own rather than a line
+      # inside the tarball step below. The container runs as root; checkout
+      # leaves the workspace owned by a different uid, and git refuses to
+      # operate on a repository somebody else owns:
+      #
+      #     fatal: detected dubious ownership in repository at '/__w/glimta/glimta'
+      #
+      # which is exactly how run 1 ended - `git ls-files` in the tarball step,
+      # exit code 128, three steps after the checkout that caused it. The
+      # condition belongs to the workspace and not to that one command: every
+      # git invocation in this job is subject to it, so the exception is
+      # declared once, next to the step that creates the condition, where the
+      # log names it. Buried inside the tarball step it would be a global git
+      # setting changed under a heading about tar, and the next step to reach
+      # for git would fail the same way and look like a new problem.
+      #
+      # Nothing is loosened by this: the "owner" git objects to is the runner
+      # user, the workspace is this job's own checkout, and the setting lives
+      # as long as the container does.
+      - name: Mark the workspace safe for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      # Identical to the .deb job's step by intention, not by accident: the
+      # validation has to happen in the job that does the injecting, and there
+      # are two of them. Keep them the same when either changes.
+      - name: Resolve and validate the version
+        id: version
+        env:
+          RAW_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="$RAW_VERSION"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::version '$VERSION' is not MAJOR.MINOR.PATCH; pre-release tags are not mapped to the three packaging dialects"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "building $VERSION"
+
+      - name: Inject the version into pyproject.toml, debian/changelog and the spec
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          sed -i -E "s/^version = \"[^\"]+\"/version = \"${VERSION}\"/" pyproject.toml
+          sed -i -E "1 s/^glimta \([^)]+\)/glimta (${VERSION})/" debian/changelog
+          sed -i -E "s/^Version:( +).*/Version:\1${VERSION}/" packaging/rpm/glimta.spec
+
+          grep -qx "version = \"${VERSION}\"" pyproject.toml \
+            || { echo "::error::pyproject.toml still does not declare ${VERSION}"; exit 1; }
+          head -n 1 debian/changelog | grep -q "^glimta (${VERSION}) " \
+            || { echo "::error::debian/changelog's top entry is not ${VERSION}"; exit 1; }
+          grep -Eqx "Version: +${VERSION}" packaging/rpm/glimta.spec \
+            || { echo "::error::the spec's Version: is not ${VERSION}"; exit 1; }
+
+          head -n 3 pyproject.toml
+          head -n 1 debian/changelog
+          grep -E '^Version:' packaging/rpm/glimta.spec
+
+      # As on the Debian side, the dependencies come from the packaging file
+      # rather than from a list kept here: `dnf builddep` reads the spec's
+      # BuildRequires. This is the first buildroot ever populated that way - the
+      # Fedora 44 test machine had its build tools installed by hand, which is
+      # how the missing python3-setuptools survived a green build (4c.7).
+      #
+      # The `builddep` subcommand moved package: dnf5 (Fedora 41 and later)
+      # ships it in dnf5-plugins, dnf4 in dnf-plugins-core. Which one this image
+      # wants was unknown 2's smaller half, so both are tried rather than
+      # guessed - and the pair is kept now that run 1 has passed this step,
+      # because what it costs is one failed install and what it buys is a job
+      # that survives the image changing its dnf.
+      - name: Install the build dependencies named by the spec
+        run: |
+          dnf -y install rpm-build rpmdevtools
+          dnf -y install dnf5-plugins || dnf -y install dnf-plugins-core
+          dnf -y builddep packaging/rpm/glimta.spec
+
+      # Step 3 of the injection order, and the reason the order matters: from
+      # here on, the spec builds from this tarball and not from the workspace.
+      #
+      # This is the step run 1 died in, with git's dubious-ownership refusal -
+      # see the safe.directory step after checkout, which is the fix.
+      #
+      # git ls-files, so the archive holds the TRACKED files with their
+      # WORKING-TREE content - the injected pyproject.toml, the injected
+      # changelog. `git archive` would take the committed content and quietly
+      # undo the step above. The .gitignore'd scans/ and .venv/ stay out for
+      # free.
+      #
+      # --transform gives every member the glimta-<version>/ prefix that
+      # %autosetup expects from Source0: %{name}-%{version}.tar.gz.
+      - name: Build the source tarball, with debian/ inside it
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          TOPDIR=$(rpm --eval '%{_topdir}')
+          rpmdev-setuptree
+          git ls-files -z | tar --null --files-from=- \
+            --transform "s,^,glimta-${VERSION}/," \
+            -czf "${TOPDIR}/SOURCES/glimta-${VERSION}.tar.gz"
+
+          # The tarball is what %check runs the suite from, and 17 tests in
+          # tests/test_packaging.py read debian/. Missing files there do not
+          # skip - they fail - so the tarball is asserted to carry them rather
+          # than assumed to.
+          tar -tzf "${TOPDIR}/SOURCES/glimta-${VERSION}.tar.gz" > tarball.txt
+          for path in "glimta-${VERSION}/debian/control" \
+                      "glimta-${VERSION}/debian/rules" \
+                      "glimta-${VERSION}/debian/changelog" \
+                      "glimta-${VERSION}/debian/glimta.install" \
+                      "glimta-${VERSION}/pyproject.toml" \
+                      "glimta-${VERSION}/packaging/rpm/glimta.spec"; do
+            grep -qx -- "$path" tarball.txt \
+              || { echo "::error::${path} is not in the tarball"; exit 1; }
+          done
+          # fixtures/ too: the spec's %check links it into site-packages for
+          # MockScanner(), and an empty link is 45 failures (4c.7).
+          grep -q "^glimta-${VERSION}/fixtures/" tarball.txt \
+            || { echo "::error::the tarball has no fixtures/"; exit 1; }
+
+      # The same tarball again, kept as a release asset: this is what the AUR
+      # PKGBUILD downloads. It has to be THIS file rather than github's own
+      # archive/v<tag>.tar.gz, because the version exists only in the working
+      # tree - the injection above is never committed. v0.0.2 was tagged from
+      # a tree whose pyproject.toml declared 0.1.0, so a PKGBUILD fed the
+      # automatic tarball would build a package whose pkgver and
+      # importlib.metadata.version("glimta") disagree, and nothing downstream
+      # would say so.
+      #
+      # Copied, not rebuilt, for the same reason the .rpm is collected by
+      # exact name: the bytes published are the bytes rpmbuild consumed and
+      # the step above asserted - debian/, packaging/rpm/ and fixtures/
+      # included, which is what tests/test_packaging.py needs, since a missing
+      # debian/control there fails rather than skips. The name is already
+      # AUR's convention: glimta-<version>.tar.gz unpacking to
+      # glimta-<version>/, a PKGBUILD's default $srcdir/$pkgname-$pkgver.
+      #
+      # It is produced in the rpm job and not a fourth one because the tarball
+      # is a by-product here; a job of its own would repeat the checkout, the
+      # injection and the assertions to obtain a file this job already has.
+      - name: Stage the source tarball as a release asset
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          TOPDIR=$(rpm --eval '%{_topdir}')
+          mkdir -p dist
+          cp "${TOPDIR}/SOURCES/glimta-${VERSION}.tar.gz" dist/
+
+          # The property the asset exists for, asserted on the asset itself
+          # rather than inferred from the order of two steps. The injection
+          # runs before the tarball is packed; if those are ever swapped, the
+          # tarball keeps the committed version and this is what says so.
+          tar -xzOf "dist/glimta-${VERSION}.tar.gz" "glimta-${VERSION}/pyproject.toml" > tarball-pyproject.toml
+          grep -qx "version = \"${VERSION}\"" tarball-pyproject.toml \
+            || {
+              echo "::error::the source tarball declares a version other than ${VERSION} - the injection did not reach it"
+              head -n 5 tarball-pyproject.toml
+              exit 1
+            }
+          ls -l dist
+
+      # MEASURED, run 2 (unknown 4): %check reported 848 passed, 3 skipped,
+      # with no unpackaged-files warning - so the fixtures symlink was cleaned
+      # up before the package was assembled.
+      - name: Build the package
+        run: |
+          TOPDIR=$(rpm --eval '%{_topdir}')
+          rpmbuild -bb --define "_topdir ${TOPDIR}" packaging/rpm/glimta.spec
+
+      # By name again, and the dist tag comes from rpm itself rather than from
+      # a guess about the image: `rpm --eval %{?dist}` is the same expansion
+      # rpmbuild used when it named the file. Still an exact name, not
+      # RPMS/noarch/*.rpm - a leftover from an earlier attempt in the same
+      # directory is exactly what a glob would pick up.
+      #
+      # MEASURED, run 2 (unknown 6): glimta-0.0.2-1.fc44.noarch.rpm, under
+      # /github/home/rpmbuild - which is why %{_topdir} is asked for instead of
+      # $HOME being assumed.
+      #
+      # The desktop subpackage (the spec's %package desktop) the same way:
+      # glimta-desktop-<version>-1<dist>.noarch.rpm, by exact name.
+      - name: Collect the .rpm files by name
+        id: collect
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          TOPDIR=$(rpm --eval '%{_topdir}')
+          DIST=$(rpm --eval '%{?dist}')
+          mkdir -p dist
+          for NAME in glimta glimta-desktop; do
+            RPM="${TOPDIR}/RPMS/noarch/${NAME}-${VERSION}-1${DIST}.noarch.rpm"
+            test -f "$RPM" || {
+              echo "::error::${RPM} does not exist; rpmbuild wrote:"
+              find "${TOPDIR}/RPMS" -type f || true
+              exit 1
+            }
+            cp "$RPM" dist/
+          done
+          echo "rpm=dist/glimta-${VERSION}-1${DIST}.noarch.rpm" >> "$GITHUB_OUTPUT"
+          echo "desktop_rpm=dist/glimta-desktop-${VERSION}-1${DIST}.noarch.rpm" >> "$GITHUB_OUTPUT"
+          ls -l dist
+
+      # The .rpm half of the same idea as the .deb assertions: the same five
+      # paths, the same absence, and one check the .deb cannot make.
+      #
+      # rpm -qR is the criterion recorded when uvicorn[standard] was dropped
+      # from pyproject.toml: the generated
+      # Requires: python3.14dist(uvicorn[standard]) had made watchfiles and
+      # websockets mandatory and the spec's hand-written Recommends a dead
+      # letter. Five names must not appear. The positive check comes first on
+      # purpose - if the generator produced no Python requirements at all, the
+      # five absences would be true and meaningless.
+      - name: Assert the .rpm contains what it should - and requires only what it should
+        env:
+          RPM: ${{ steps.collect.outputs.rpm }}
+          DESKTOP: ${{ steps.collect.outputs.desktop_rpm }}
+        run: |
+          rpm -qlp "$RPM" | sort > rpm-paths.txt
+
+          for path in /usr/bin/glimta \
+                      /usr/bin/glimta-scan \
+                      /usr/libexec/glimta-scan-helper \
+                      /usr/share/polkit-1/actions/net.glimta.scan.policy \
+                      /usr/share/applications/net.glimta.Glimta.desktop; do
+            grep -qx -- "$path" rpm-paths.txt \
+              || { echo "::error::${path} is not in ${RPM}"; cat rpm-paths.txt; exit 1; }
+          done
+
+          if grep -qx -- /usr/bin/glimta-scan-helper rpm-paths.txt; then
+            echo "::error::/usr/bin/glimta-scan-helper is in the package - the spec's rm -f did not run, and the package ships an unauthorised second helper"
+            exit 1
+          fi
+
+          # MEASURED, run 2 (unknown 7), the Fedora half: ten files.
+          icons=$(grep -c '^/usr/share/icons/hicolor/.*/apps/net\.glimta\.Glimta\.' rpm-paths.txt || true)
+          [ "$icons" -eq 10 ] || {
+            echo "::error::expected 10 hicolor icon files in the .rpm, found ${icons}"
+            grep '/icons/hicolor/' rpm-paths.txt || true
+            exit 1
+          }
+
+          rpm -qR "$RPM" | sort > rpm-requires.txt
+          cat rpm-requires.txt
+          grep -q 'uvicorn' rpm-requires.txt \
+            || { echo "::error::no uvicorn requirement at all - the generated Requires are missing, so the check below would prove nothing"; exit 1; }
+          grep -q 'fastapi' rpm-requires.txt \
+            || { echo "::error::no fastapi requirement at all - same reason"; exit 1; }
+
+          if grep -Ei 'uvicorn\[standard\]|watchfiles|websockets|httptools|pyyaml|dotenv' rpm-requires.txt; then
+            echo "::error::the package requires something the application never calls; uvicorn[standard] is back in the metadata"
+            exit 1
+          fi
+
+          # The window lives in the desktop subpackage and nowhere else, as
+          # in the .deb: the launcher and the window's own .desktop entry.
+          if grep -qx -- /usr/bin/glimta-desktop rpm-paths.txt; then
+            echo "::error::/usr/bin/glimta-desktop is in the base package - the spec's %files desktop did not take it"
+            exit 1
+          fi
+          rpm -qlp "$DESKTOP" | sort > desktop-rpm-paths.txt
+          for path in /usr/bin/glimta-desktop \
+                      /usr/share/applications/net.glimta.Glimta.Window.desktop; do
+            grep -qx -- "$path" desktop-rpm-paths.txt \
+              || { echo "::error::${path} is not in ${DESKTOP}"; cat desktop-rpm-paths.txt; exit 1; }
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rpm
+          path: dist/*.rpm
+          if-no-files-found: error
+
+      # A second artifact rather than a wider path on the one above: the rpm
+      # artifact is globbed as dist/*.rpm and would not carry a .tar.gz, and
+      # keeping them separate means the release job's download names what it
+      # is collecting.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: source
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  # --- the release -----------------------------------------------------------
+  # A third job rather than an upload step in each build, for two reasons that
+  # pull the same way: contents: write is granted HERE and nowhere else, so
+  # neither build job holds a token that can write to the repository while it
+  # runs downloaded build dependencies; and a release is created once, after
+  # all four packages exist, so a tag can never produce a Release carrying a
+  # .deb and no .rpm, or the base package and no desktop one.
+  release:
+    needs: [deb, rpm]
+    # A dispatch run builds and asserts, and publishes nothing. github.ref for
+    # a dispatch is the branch it was started from, so this is false there and
+    # the job is skipped - there is no way to reach the release path without a
+    # tag. It also runs only in the public repository: the development
+    # repository builds the same packages from a tag but never publishes them.
+    if: startsWith(github.ref, 'refs/tags/') && github.repository == 'ardadonmezer/glimta'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      # The tag's own tree, for CHANGELOG.md and tools/release_notes.py. The
+      # token is not kept in the checkout: nothing below pushes anything.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The Release body is the changelog section of this version, and a
+      # section that is missing, empty or still headed "unreleased" stops the
+      # run here, before anything is published. The file goes in the runner's
+      # temp directory: dist/ holds exactly the five assets and nothing else.
+      # A dispatch never reaches this job (see the `if:` above), so a dispatch
+      # run does not read the changelog and cannot be failed by its heading.
+      - name: Take the release notes from CHANGELOG.md
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          python3 tools/release_notes.py "$VERSION" > "${RUNNER_TEMP}/release-notes.md" \
+            || { echo "::error::CHANGELOG.md has no released section for ${VERSION}; date its heading first"; exit 1; }
+          echo "release notes for ${VERSION}: $(wc -l < "${RUNNER_TEMP}/release-notes.md") lines"
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      # The globs below are fed by this directory alone, and this step is what
+      # makes the directory trustworthy: the two .deb files and the source
+      # tarball are checked by exact name against the tag, the two .rpm files
+      # by their exact name up to the dist tag (only the rpm job knows it),
+      # and nothing but the five assets is present. The count is exact on
+      # purpose - a loosened total would let a stray file reach the Release
+      # through the globs - so it moved from 2 to 3 when the tarball was
+      # added, and from 3 to 5 when the desktop packages were, rather than
+      # being dropped.
+      - name: Assert the downloaded artifacts are this tag's five assets
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          ls -l dist
+          for deb in "dist/glimta_${VERSION}_all.deb" "dist/glimta-desktop_${VERSION}_all.deb"; do
+            test -f "$deb" || { echo "::error::${deb} is missing"; exit 1; }
+          done
+          # By exact name because that name is the AUR package's source URL:
+          # a PKGBUILD asks for glimta-<pkgver>.tar.gz and nothing else.
+          test -f "dist/glimta-${VERSION}.tar.gz" \
+            || { echo "::error::dist/glimta-${VERSION}.tar.gz is missing"; exit 1; }
+          count=$(find dist -type f | wc -l)
+          [ "$count" -eq 5 ] || { echo "::error::expected exactly 5 files in dist, found ${count}"; exit 1; }
+          for name in glimta glimta-desktop; do
+            rpms=$(find dist -type f -name "${name}-${VERSION}-1*.noarch.rpm" | wc -l)
+            [ "$rpms" -eq 1 ] || { echo "::error::expected exactly 1 ${name} .rpm, found ${rpms}"; exit 1; }
+          done
+
+      # Pinned to the commit v3.0.3 points at (the same commit the moving v3
+      # tag pointed at on 2026-10-07, `git ls-remote --tags`), so a later
+      # move of the v3 tag cannot change what runs with write access to the
+      # Release. Every input name here was read from the action's own
+      # action.yml at that tag. fail_on_unmatched_files defaults to FALSE,
+      # which would publish an empty Release if the globs matched nothing -
+      # the failure nobody sees until somebody tries to download the package.
+      - uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64  # v3.0.3
+        with:
+          body_path: ${{ runner.temp }}/release-notes.md
+          files: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.tar.gz
+          fail_on_unmatched_files: true

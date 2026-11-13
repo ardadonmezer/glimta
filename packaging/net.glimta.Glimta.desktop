@@ -1,0 +1,23 @@
+[Desktop Entry]
+Type=Application
+Name=Glimta
+Comment=Simple, honest WiFi scanning and analysis
+Comment[tr]=Basit, dürüst WiFi tarama ve analizi
+Comment[sv]=Enkel, ärlig WiFi-skanning och analys
+Comment[de]=Einfaches, ehrliches WiFi-Scannen und -Analysieren
+# --detached: this entry has no terminal (Terminal=false), so a launch that
+# fails before the window is up prints to a session log nobody reads. The flag
+# lets that one case raise a desktop notification instead. A shell start of
+# `glimta` leaves it off and keeps stderr as the only channel.
+Exec=glimta --detached
+# A name, not a path: the Icon Theme Specification's lookup finds it under
+# /usr/share/icons/hicolor/<size>/apps/. It matches this file's own basename,
+# which is what makes the installed icon paths derivable from it.
+Icon=net.glimta.Glimta
+Terminal=false
+Categories=Network;System;Monitor;
+Keywords=wifi;wireless;scan;network;signal;
+Keywords[tr]=wifi;kablosuz;tarama;ağ;sinyal;
+Keywords[sv]=wifi;trådlöst;skanna;skanning;nätverk;signal;
+Keywords[de]=wifi;WLAN;drahtlos;scannen;Scan;Netzwerk;Signal;
+StartupNotify=false

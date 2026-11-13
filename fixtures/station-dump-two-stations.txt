@@ -1,0 +1,66 @@
+Station 36:c5:99:e1:4a:a6 (on wlp2s0)
+	authorized:	yes
+	authenticated:	yes
+	associated:	yes
+	preamble:	long
+	WMM/WME:	yes
+	MFP:		yes
+	TDLS peer:	no
+	inactive time:	12 ms
+	rx bytes:	123456789
+	rx packets:	654321
+	tx bytes:	9876543
+	tx packets:	43210
+	tx retries:	100
+	tx failed:	5
+	beacon loss:	1
+		beacon rx:	80000
+	rx drop misc:	4200
+	signal:  	-55 [-60, -55] dBm
+	signal avg:	-58 dBm
+	beacon signal avg:	-59 dBm
+	tx bitrate:	866.7 MBit/s VHT-MCS 9 80MHz short GI VHT-NSS 2
+	tx duration:	0 us
+	rx bitrate:	433.3 MBit/s VHT-MCS 8 80MHz VHT-NSS 1
+	rx duration:	0 us
+	DTIM period:	2
+	beacon interval:200
+	short slot time:yes
+	connected time:	120 seconds
+	associated at [boottime]:	900.100s
+	associated at:	1700000000000 ms
+	current time:	1700000120000 ms
+
+Station aa:bb:cc:dd:ee:ff (on wlp2s0)
+	authorized:	yes
+	authenticated:	yes
+	associated:	yes
+	preamble:	short
+	WMM/WME:	yes
+	MFP:		no
+	TDLS peer:	yes
+	inactive time:	4 ms
+	rx bytes:	111
+	rx packets:	2
+	tx bytes:	222
+	tx packets:	3
+	tx retries:	0
+	tx failed:	0
+	beacon loss:	0
+		beacon rx:	5
+	rx drop misc:	0
+	signal:  	-40 [-42, -40] dBm
+	signal avg:	-41 dBm
+	beacon signal avg:	-41 dBm
+	tx bitrate:	65.0 MBit/s MCS 7 short GI
+	tx duration:	0 us
+	rx bitrate:	58.5 MBit/s MCS 6
+	rx duration:	0 us
+	DTIM period:	1
+	beacon interval:100
+	short slot time:no
+	connected time:	3 seconds
+	associated at [boottime]:	1000.500s
+	associated at:	1700000117000 ms
+	current time:	1700000120000 ms
+

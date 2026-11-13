@@ -1,0 +1,6 @@
+debian/generated/glimta-scan-helper usr/libexec
+debian/generated/glimta-scan-authorize-helper usr/libexec
+packaging/polkit/net.glimta.scan.policy usr/share/polkit-1/actions
+packaging/polkit/net.glimta.authorize.policy usr/share/polkit-1/actions
+packaging/net.glimta.Glimta.desktop usr/share/applications
+debian/generated/icons usr/share

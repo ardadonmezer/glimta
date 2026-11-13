@@ -1,0 +1,6 @@
+/sys/class/net/wlp2s0/operstate:up
+/sys/class/net/wlp2s0/flags:0x1003
+/sys/class/net/wlp2s0/carrier:1
+/sys/class/net/wlx025a563e91c4/operstate:down
+/sys/class/net/wlx025a563e91c4/flags:0x1003
+/sys/class/net/wlx025a563e91c4/carrier:0

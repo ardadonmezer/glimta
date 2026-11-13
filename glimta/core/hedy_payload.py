@@ -1,0 +1,567 @@
+"""The payloads for Hedy: the anonymised scan plus the rule engine's
+findings, tokenised with the same map - and, for an auto-scan session, a
+snapshot or a walk-test, their summary blocks, tokenised with that one map
+too.
+
+Order matters. The rules run first, on RAW data - recognising the user's own
+network needs the real SSID and BSSID. The scan is anonymised next, so the
+AP tokens follow the order of the networks list. Only then are the findings
+tokenised, with that same map, so an ap_<n> in the findings is the ap_<n> of
+the network entry it talks about.
+
+anonymise() stays a function of its own: the .anon.json recording uses it
+without findings (a share format, not Hedy input).
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from datetime import datetime, tzinfo
+
+from glimta.core.anonymise import PAYLOAD_VERSION, Mapping, anonymise
+from glimta.core.detection_rate import UNCOMPUTABLE_REASONS, Uncomputable
+from glimta.core.models.frequency import BANDS
+from glimta.core.rules.candidates import CANDIDATE_BASES
+from glimta.core.rules.model import CLASSES, FLAGS, OWN_BASES, REASONS, STATUSES
+from glimta.core.rules.security import FLAG_FIELDS
+from glimta.core.rules.single import DFS_BASES, DFS_PARTS, SIGNAL_SOURCES
+from glimta.core.scanner.generation import GENERATION_IES, GENERATION_IGNORED
+from glimta.core.scanner.iw_parser import CENTER_SOURCES, CHANNEL_SOURCES, SECURITY_LABELS
+from glimta.core.vendor import VENDOR_BASES
+from glimta.core.walktest_report import EVENT_KINDS
+from glimta.core.models import ScanResult
+from glimta.core.models.link import Link
+from glimta.core.rules import evaluate_scan, evaluate_series, evaluate_walktest
+from glimta.core.rules.model import Findings, OwnNetwork
+from glimta.core.scanner.phy_parser import PhyBands, parse_iw_phy, phy_index
+from glimta.core.session_summary import (
+    CONNECTION_BASIS,
+    MISSING_KINDS,
+    MISSING_SKIPPED_TURN,
+    RECORD_CODES,
+    SEEN_BASES,
+    SessionSummary,
+    snapshot_summary,
+    summarize_session,
+    walktest_summary,
+)
+
+log = logging.getLogger(__name__)
+
+#: Every key under which a rule puts a BSSID - a string, a list of them, or a
+#: dict of such lists (overlap.connected's "aps"). The tokeniser works by these
+#: names, never by what a string looks like; a MAC-shaped value anywhere else
+#: is a rule bug, and the payload sweep tests exist to catch it. The "_ap"
+#: names are the series and walk-test rules'.
+BSSID_KEYS = frozenset({
+    "ap", "aps", "connected_ap",
+    "from_ap", "to_ap", "alternative_ap", "better_ap",
+})
+
+
+#: A hardware address as a value: six hex pairs with colons or dashes, in
+#: either case, standing alone. The bare twelve-hex form is not looked for -
+#: a twelve-hex string is also a prompt version, and the stores never write
+#: that form.
+MAC_SHAPED = re.compile(r"(?i)(?<![0-9a-f])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![0-9a-f])")
+
+#: Keys whose value is compared to no name: the manufacturer travels by
+#: design (anonymise, "the manufacturer is sent"), and an SSID that is a
+#: manufacturer's name ("TP-Link") would otherwise refuse every payload
+#: that lists such a router.
+NAME_EXEMPT_KEYS = frozenset({"vendor"})
+
+#: The closed-value rule: a stored name that equals a value is
+#: no leak when the value sits under a key whose values come from a closed
+#: set in the code AND is a member of that set - an area named "Open" or
+#: "2.4" must not refuse every payload that lists an open network or a 2.4
+#: GHz one. Key name -> its closed set, every set imported from the module
+#: that produces the value. Not here, deliberately: anything copied from the
+#: air or typed (names, tokens, source_kind), and numbers rendered as text
+#: (local_hhmm, started_at). A value under a key not listed, or outside its
+#: key's set, is compared as before.
+_BAND_SET = frozenset(BANDS)
+CLOSED_VALUES: dict[str, frozenset[str]] = {
+    "band": _BAND_SET, "connected_band": _BAND_SET, "better_band": _BAND_SET,
+    "bands_seen": _BAND_SET, "bands_heard": _BAND_SET, "bands_not_heard": _BAND_SET,
+    "security": SECURITY_LABELS, "label": SECURITY_LABELS,
+    # security.consistency's value.per_band: the labels are listed under the
+    # band itself as the key.
+    **{band: SECURITY_LABELS for band in BANDS},
+    "status": frozenset(STATUSES), "reason": frozenset(REASONS), "own_basis": frozenset(OWN_BASES),
+    "class": frozenset(CLASSES), "subject_class": frozenset(CLASSES), "classes_present": frozenset(CLASSES),
+    "flags": frozenset(FLAGS),
+    "source": frozenset(SIGNAL_SOURCES), "dfs_part": frozenset(DFS_PARTS),
+    "basis": frozenset(DFS_BASES) | frozenset(CANDIDATE_BASES),
+    "seen_basis": frozenset(SEEN_BASES), "connection_basis": frozenset({CONNECTION_BASIS}),
+    "vendor_basis": frozenset(VENDOR_BASES),
+    "ie": frozenset(GENERATION_IES), "ignored": frozenset(GENERATION_IGNORED),
+    "channel_source": frozenset(CHANNEL_SOURCES), "center_source": frozenset(CENTER_SOURCES),
+    "kind": frozenset(EVENT_KINDS) | frozenset(MISSING_KINDS), "code": frozenset(RECORD_CODES),
+    "uncomputable": frozenset(UNCOMPUTABLE_REASONS), "not_recorded": frozenset(FLAG_FIELDS),
+}
+
+
+def _closed(key: str | None, value: str) -> bool:
+    """The closed-value rule's two conditions together: the key's values are a closed set in
+    the code, and this value is one of them."""
+    return key in CLOSED_VALUES and value in CLOSED_VALUES[key]
+
+
+class PayloadLeak(ValueError):
+    """A payload about to leave the machine still carries a real name or
+    address. ``path`` names WHERE (the keys and indexes down to the value);
+    the value itself is deliberately not kept - it is the thing that must
+    not be logged or shown."""
+
+    def __init__(self, path: str, what: str) -> None:
+        self.path, self.what = path, what
+        super().__init__(f"{what} at {path}")
+
+
+def check_payload(payload, mapping: Mapping, names=()) -> None:
+    """The last look at a payload before it is sent (fail closed): raises
+    PayloadLeak if any string value anywhere in it is hardware-address-shaped,
+    or is exactly a real network name, area name (the map's) or one of
+    ``names`` (the interface names of this machine).
+
+    The findings and walk-test blocks are tokenised by KEY NAME - a key that
+    is not in BSSID_KEYS is copied as it is - and anonymise() builds its
+    fields one by one; this check is what holds when a future rule or digest
+    field carries a name under a key nobody listed. Whole-value equality,
+    not substring: a short network name ("home") is a word that can occur
+    inside a sentence legitimately; a value that IS the name is not. A value that is a member of its key's
+    closed set (CLOSED_VALUES) is a code, not a name, whatever the user
+    called an area.
+    """
+    real = {ssid for ssid in mapping.ssids.values() if ssid} | set(mapping.areas.values()) | {
+        name for name in names if name}
+
+    def walk(value, path: str, key: str | None) -> None:
+        if isinstance(value, dict):
+            for k, v in value.items():
+                walk(v, f"{path}.{k}" if path else str(k), k)
+        elif isinstance(value, list):
+            for i, v in enumerate(value):
+                walk(v, f"{path}[{i}]", key)
+        elif isinstance(value, str):
+            if MAC_SHAPED.search(value):
+                raise PayloadLeak(path, "an address")
+            if value in real and key not in NAME_EXEMPT_KEYS and not _closed(key, value):
+                raise PayloadLeak(path, "a name")
+
+    walk(payload, "", None)
+
+
+def _tokenise(value, mapping: Mapping, bssid: bool = False):
+    if isinstance(value, dict):
+        return {k: _tokenise(v, mapping, bssid or k in BSSID_KEYS) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_tokenise(v, mapping, bssid) for v in value]
+    if bssid and isinstance(value, str):
+        return mapping.token_for_bssid(value)
+    return value
+
+
+def tokenise_findings(findings: Findings, mapping: Mapping) -> dict:
+    """findings.to_dict() with every BSSID under a BSSID_KEYS key replaced
+    by its AP token, and the subject's own network by its network token
+    (_subject). No rule result carries an SSID; check_payload is what holds
+    if one ever does.
+
+    The own network's SSID becomes its network token by anonymise's rules: a
+    named network by name, a hidden one by the connected BSSID's hidden token
+    (a hidden network has no name to share a token by)."""
+    data = findings.to_dict()
+    data["subject"] = _subject(findings.subject, data["subject"], mapping)
+    data["results"] = _tokenise(data["results"], mapping)
+    return data
+
+
+def _subject(subject, raw: dict, mapping: Mapping) -> dict:
+    """A scan's Subject, or the OwnNetwork of the series / walk-test rules."""
+    if isinstance(subject, OwnNetwork):
+        ssid, hidden = subject.ssid, subject.hidden
+        bssid = subject.bssids[0] if subject.bssids else None
+        connected = None
+    else:
+        ssid, hidden, bssid = subject.own_ssid, subject.own_hidden, subject.bssid
+        connected = subject.bssid
+    own_token = None
+    if ssid is not None:
+        own_token = mapping.token_for_ssid(ssid)
+    elif hidden and bssid:
+        own_token = mapping.hidden_token(bssid)
+    return {
+        **raw,
+        "own_token": own_token,
+        "connected_ap": mapping.token_for_bssid(connected) if connected else None,
+    }
+
+
+def _network_token(mapping: Mapping, bssid: str | None, ssid: str | None, hidden: bool) -> str | None:
+    """The network token anonymise would give this BSS: by name, or - hidden
+    or nameless - the BSSID's own hidden token."""
+    if hidden or ssid is None:
+        return mapping.hidden_token(bssid) if bssid else None
+    return mapping.token_for_ssid(ssid)
+
+
+def _ap(mapping: Mapping, bssid: str | None) -> str | None:
+    return mapping.token_for_bssid(bssid) if bssid else None
+
+
+#: "The caller does not say which card": the block gets no "card" key at all.
+NO_CARD = object()
+_CARD_TOKEN = re.compile(r"card_\d+")
+
+
+def _put_card(payload: dict, card) -> None:
+    """``payload["card"]``: the capability object's token (card_<n>) of the
+    adapter that took the record, or None when the record does not say or
+    names a card this machine's capability object does not have. Hedy reads
+    it against the capability object of the same request - which card heard
+    this, and so which bands could have been heard at all.
+
+    A token or None, nothing else: an interface name here would be exactly
+    what the capability object's tokens exist to keep out (ValueError)."""
+    if card is NO_CARD:
+        return
+    if card is not None and not (isinstance(card, str) and _CARD_TOKEN.fullmatch(card)):
+        raise ValueError("card is a capability token (card_<n>) or None, never an interface name")
+    payload["card"] = card
+
+
+def local_time(value, tz: tzinfo | None = None) -> str | None:
+    """A recorded time as local ISO 8601 with its offset, to the MINUTE
+    ("2026-09-25T14:09+02:00") - in `tz`, the machine's own zone by default.
+    The seconds are dropped, not rounded: a minute is enough to tell
+    two records apart and to compare them, and it is all that is sent. A
+    time recorded without a zone is the machine's wall clock. None for no
+    time, or for something that is not one: a date is said or left out,
+    never guessed."""
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
+        return None
+    return value.astimezone(tz).replace(second=0, microsecond=0).isoformat(timespec="minutes")
+
+
+def build_scan_payload(
+    networks,
+    link=None,
+    rssi=None,
+    source: str | None = None,
+    phy: PhyBands | None = None,
+    picked_ssid: str | None = None,
+    mapping: Mapping | None = None,
+    scanned_at=None,
+    tz: tzinfo | None = None,
+    card=NO_CARD,
+) -> tuple[dict, Mapping]:
+    """anonymise()'s payload with "findings" added, and the map.
+
+    `card`: see _put_card - the token of the adapter that took the scan.
+
+    `scanned_at` (the ScanResult's) goes out as "scanned_at", a local time
+    with its offset: when a record was taken is what lets two of them be
+    told apart and compared ("the scan of the 18th"), and it names nobody."""
+    networks = list(networks)
+    findings = evaluate_scan(networks, link, phy=phy, picked_ssid=picked_ssid)
+    payload, mapping = anonymise(networks, link=link, rssi=rssi, source=source, mapping=mapping)
+    when = local_time(scanned_at, tz)
+    if when is not None:
+        payload["scanned_at"] = when
+    _put_card(payload, card)
+    payload["findings"] = tokenise_findings(findings, mapping)
+    return payload, mapping
+
+
+def scan_card_phy(scanner, interface: str | None) -> PhyBands | None:
+    """The scanning card's `iw phy` entry: raw_phy, the interface's phy
+    number from list_interfaces, the matching entry of parse_iw_phy. None
+    when any step has nothing - or fails: the card's flags only refine
+    channel.dfs and channel.candidates, and must never cost the preview."""
+    try:
+        if interface is None:
+            return None
+        text = scanner.raw_phy()
+        if not text:
+            return None
+        iface = next((i for i in scanner.list_interfaces() if i.name == interface), None)
+        index = phy_index(iface.phy) if iface is not None else None
+        if index is None:
+            return None
+        return next((p for p in parse_iw_phy(text) if p.index == index), None)
+    except Exception:  # noqa: BLE001 - see the docstring
+        log.debug("no card flags for %s", interface, exc_info=True)
+        return None
+
+
+# --- multi-scan and walk-test payloads ------------------------------------------
+#
+# Same order in each: rules on raw data, then the scan anonymised (so AP
+# tokens follow the last scan's network order), then everything else
+# tokenised with that one map. Within a record times travel as t_s (seconds
+# from the first scan) and local_hhmm; the record itself says when it was
+# taken - started_at / ended_at, local time with its offset, to the minute
+# (Hedy has to be able to say which of two records is which). Still no
+# session or snapshot id and no interface.
+
+
+def _session_block(summary: SessionSummary, mapping: Mapping, started_at=None, ended_at=None) -> dict:
+    def missing(entry: dict) -> dict:
+        # The loader's ref is "local:<session id>/<n>" - the id is a date and
+        # time - and a skipped turn's reason can hold a raw command line.
+        # Only the kind and the number travel.
+        if entry.get("kind") == MISSING_SKIPPED_TURN:
+            return {"kind": MISSING_SKIPPED_TURN, "turn": entry.get("turn")}
+        index = str(entry.get("ref", "")).rpartition("/")[2]
+        return {"kind": entry.get("kind"), "index": int(index) if index.isdigit() else None,
+                "code": entry.get("code")}
+
+    return {
+        "started_at": started_at,
+        "ended_at": ended_at,
+        "seen_basis": summary.seen_basis,
+        "connection_basis": summary.connection_basis,
+        "scan_count": summary.scan_count,
+        "duration_s": summary.duration_s,
+        "interval_s_median": summary.interval_s_median,
+        "scans": [
+            {"index": s.index, "t_s": s.t_s, "local_hhmm": s.local_hhmm,
+             "connected_ap": _ap(mapping, s.connected_bssid), "count": s.count}
+            for s in summary.scans
+        ],
+        "aps": [
+            {
+                "ap": _ap(mapping, ap.bssid),
+                "token": _network_token(mapping, ap.bssid, ap.ssid, ap.hidden),
+                "hidden": ap.hidden,
+                "bands_seen": list(ap.bands_seen),
+                "channels_seen": list(ap.channels_seen),
+                "seen": ap.seen,
+                "scans": ap.scans,
+                "first_seen_t_s": ap.first_seen_t_s,
+                "last_seen_t_s": ap.last_seen_t_s,
+                "absences": [a.to_dict() for a in ap.absences],
+                "channel_changes": [
+                    {"t_s": ch.t_s, "from_channel": ch.from_channel, "to_channel": ch.to_channel}
+                    for ch in ap.channel_changes
+                ],
+                "signal_min_dbm": ap.signal_min_dbm,
+                "signal_max_dbm": ap.signal_max_dbm,
+                "signal_mean_dbm": ap.signal_mean_dbm,
+                "connected_in": ap.connected_in,
+            }
+            for ap in summary.aps
+        ],
+        "missing": [missing(m) for m in summary.missing],
+    }
+
+
+def build_session_payload(
+    summary,
+    last_scan: ScanResult | None = None,
+    last_link=None,
+    picked_ssid: str | None = None,
+    phy: PhyBands | None = None,
+    tz=None,
+    mapping: Mapping | None = None,
+    started_at=None,
+    ended_at=None,
+    card=NO_CARD,
+) -> tuple[dict, Mapping]:
+    """An auto-scan session: the last scan as networks/link, the session
+    summary as "session", single-scan and series findings in one results dict.
+
+    `started_at` / `ended_at` are the session's own (its meta's); without
+    them the first and the last scan's times stand in when the scans are
+    given. Sent in "session" as local times with their offset, null when
+    not known.
+
+    `summary` is the session's scans in order (then the session summary is
+    built here, local_hhmm in `tz` - the machine's zone by default - and the
+    last scan defaults to the last of them) or an already built SessionSummary
+    (whose local_hhmm was computed when it was built; `tz` is then unused).
+    findings.subject is the last scan's; the series rules' own network is
+    findings.series_subject.
+    """
+    if not isinstance(summary, SessionSummary):
+        scans = list(summary)
+        summary = summarize_session(scans, tz)
+        if last_scan is None:
+            last_scan = scans[-1]
+        if started_at is None:
+            started_at = scans[0].scanned_at
+        if ended_at is None:
+            ended_at = scans[-1].scanned_at
+    networks = list(last_scan.networks)
+    scan_findings = evaluate_scan(networks, last_link, phy=phy, picked_ssid=picked_ssid)
+    series_findings = evaluate_series(summary, picked_ssid=picked_ssid)
+
+    payload, mapping = anonymise(networks, link=last_link, source=last_scan.source, mapping=mapping)
+    findings = tokenise_findings(scan_findings, mapping)
+    series = tokenise_findings(series_findings, mapping)
+    findings["results"].update(series["results"])
+    findings["series_subject"] = series["subject"]
+    _put_card(payload, card)
+    payload["session"] = _session_block(summary, mapping, local_time(started_at, tz), local_time(ended_at, tz))
+    payload["findings"] = findings
+    return payload, mapping
+
+
+def _connection(connection, mapping: Mapping) -> dict | None:
+    if connection is None:
+        return None
+    data = connection if isinstance(connection, dict) else connection.to_dict()
+    bssid, ssid = data.get("bssid"), data.get("ssid")
+    return {
+        "connected": data.get("connected"),
+        "ap": _ap(mapping, bssid),
+        "token": _network_token(mapping, bssid, ssid, ssid is None) if bssid else None,
+        "band": data.get("band"),
+        "channel": data.get("channel"),
+    }
+
+
+def _link_from(connection) -> Link | None:
+    """A snapshot's recorded connection as a Link for the single-scan rules:
+    only what was recorded (no signal, no rates - those stay unknown)."""
+    if connection is None:
+        return None
+    data = connection if isinstance(connection, dict) else connection.to_dict()
+    if not data.get("connected"):
+        return Link(connected=False)
+    return Link(connected=True, bssid=data.get("bssid"), ssid=data.get("ssid"),
+                hidden=data.get("ssid") is None, band=data.get("band"), channel=data.get("channel"))
+
+
+def build_snapshot_payload(
+    snapshot_scans: list[ScanResult],
+    snapshot_id: str,
+    picked_ssid: str | None = None,
+    phy: PhyBands | None = None,
+    connection_start=None,
+    connection_end=None,
+    mapping: Mapping | None = None,
+    started_at=None,
+    ended_at=None,
+    tz: tzinfo | None = None,
+    card=NO_CARD,
+) -> tuple[dict, Mapping]:
+    """A snapshot: its last scan as networks, the ApSummary table (seen_basis
+    "fresh") as "snapshot", findings from the last scan - connected per the
+    snapshot's closing connection record (its opening one if there is no
+    closing one). The snapshot id is not sent; when it was taken is:
+    "started_at" (the meta's, else the first scan's time) and "ended_at"
+    (the meta's, null when not known), local times with their offset."""
+    scans = list(snapshot_scans)
+    if started_at is None:
+        started_at = scans[0].scanned_at
+    last = scans[-1]
+    link = _link_from(connection_end if connection_end is not None else connection_start)
+    findings = evaluate_scan(last.networks, link, phy=phy, picked_ssid=picked_ssid)
+    summary = snapshot_summary(scans, snapshot_id, connection_start, connection_end)
+
+    payload, mapping = anonymise(last.networks, source=last.source, mapping=mapping)
+    block = {"started_at": local_time(started_at, tz), "ended_at": local_time(ended_at, tz),
+             "seen_basis": "fresh", "n": None, "aps": [], "uncomputable": None,
+             "connection_start": _connection(connection_start, mapping),
+             "connection_end": _connection(connection_end, mapping)}
+    if isinstance(summary, Uncomputable):
+        block["uncomputable"] = summary.reason
+    else:
+        block["n"] = summary.n
+        block["aps"] = [
+            {
+                "ap": _ap(mapping, ap.bssid),
+                "token": _network_token(mapping, ap.bssid, ap.ssid, ap.hidden),
+                "hidden": ap.hidden,
+                "hidden_in_some": ap.hidden_in_some,
+                "band": ap.band,
+                "channel": ap.channel,
+                "tokens_seen": [mapping.token_for_ssid(s) for s in ap.ssids_seen],
+                "bands_seen": list(ap.bands_seen),
+                "channels_seen": list(ap.channels_seen),
+                "heard": ap.heard,
+                "scans": ap.scans,
+                "mean_signal_dbm": ap.mean_signal_dbm,
+                "min_signal_dbm": ap.min_signal_dbm,
+                "max_signal_dbm": ap.max_signal_dbm,
+                # Per included snapshot: heard / scans; the snapshot id is dropped.
+                "per_snapshot": [{"heard": heard, "scans": n} for _, heard, n in ap.per_snapshot],
+            }
+            for ap in summary.aps
+        ]
+    _put_card(payload, card)
+    payload["snapshot"] = block
+    payload["findings"] = tokenise_findings(findings, mapping)
+    return payload, mapping
+
+
+_EVENT_KEYS = {"from_bssid": "from_ap", "to_bssid": "to_ap", "bssid": "ap"}
+
+
+def _walk_area(digest: dict, mapping: Mapping) -> dict:
+    events = []
+    for e in digest["events"]:
+        events.append({_EVENT_KEYS.get(k, k): (_ap(mapping, v) if k in _EVENT_KEYS else v)
+                       for k, v in e.items()})
+    surroundings = digest.get("surroundings")
+    if surroundings is not None:
+        surroundings = {
+            **{k: v for k, v in surroundings.items() if k != "networks"},
+            "networks": [
+                {"token": _network_token(mapping, n.get("bssid"), n.get("ssid"), n.get("ssid") is None),
+                 "ap": _ap(mapping, n.get("bssid")),
+                 "band": n.get("band"), "channel": n.get("channel"),
+                 "signal_dbm": n.get("signal_dbm"), "heard_count": n.get("heard_count"),
+                 "same_channel": n.get("same_channel")}
+                for n in surroundings.get("networks", [])
+            ],
+        }
+    return {"connection": digest["connection"], "signal": digest["signal"],
+            "events": events, "surroundings": surroundings}
+
+
+def build_walktest_payload(
+    areas: dict, picked_ssid: str | None = None, mapping: Mapping | None = None,
+    area_names: dict | None = None, started_at=None, tz: tzinfo | None = None, card=NO_CARD,
+) -> tuple[dict, Mapping]:
+    """A walk-test: per area the walk-test digest, tokenised, and the walk-test
+    rules.
+
+    `areas`: area id -> walktest_report.area_report, in walking order.
+    `area_names`: area id -> the name the user gave it. Area names are NOT
+    sent - a room name can be a person's name ("Ayse's room") - each area
+    takes the map's next area token (area_1, area_2 ... and on from there
+    for a second walk-test in the same conversation) before the rules run,
+    so the findings never see a name either. The name goes into the map,
+    which is how an answer gets it back (deanonymise).
+
+    `started_at` is the run's (its meta's): "walktest.started_at", a local
+    time with its offset, null when not given."""
+    mapping = mapping if mapping is not None else Mapping()
+    names = area_names or {}
+    renamed = {mapping.new_area_token(names.get(area_id)): report for area_id, report in areas.items()}
+    findings = evaluate_walktest(renamed, picked_ssid=picked_ssid)
+    block = {"started_at": local_time(started_at, tz),
+             "areas": [{"area": name, **_walk_area(walktest_summary(report), mapping)}
+                       for name, report in renamed.items()]}
+    payload = {"payload_version": PAYLOAD_VERSION}
+    _put_card(payload, card)
+    payload.update({"walktest": block, "findings": tokenise_findings(findings, mapping)})
+    # Every network the walk was connected to, by name, into the map - not
+    # only the own one and the closing scan's: a typed question naming one
+    # is tokenised (tokenise_text). Last, so the block above is what it
+    # was and a new name takes the next number.
+    for report in areas.values():
+        for network in (report.get("connection") or {}).get("networks") or []:
+            if network.get("ssid"):
+                mapping.token_for_ssid(network["ssid"])
+    return payload, mapping

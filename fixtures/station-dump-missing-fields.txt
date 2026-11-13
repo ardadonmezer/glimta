@@ -1,0 +1,19 @@
+Station 02:11:22:3a:56:b5 (on wlp2s0)
+	authorized:	yes
+	authenticated:	yes
+	associated:	yes
+	inactive time:	8 ms
+	rx bytes:	5000
+	rx packets:	40
+	tx bytes:	6000
+	tx packets:	50
+	rx drop misc:	1
+	signal:  	-70 [-72, -70] dBm
+	signal avg:	-71 dBm
+	tx bitrate:	24.0 MBit/s
+	rx bitrate:	36.0 MBit/s
+	short slot time:yes
+	connected time:	10 seconds
+	associated at:	1700000000000 ms
+	current time:	1700000010000 ms
+

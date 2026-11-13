@@ -1,0 +1,6 @@
+#!@PYTHON@
+import sys
+
+from glimta.core.scanner.helper import main
+
+sys.exit(main())

@@ -1,0 +1,10623 @@
+{
+ "history": {
+  "legend": [
+   "ul",
+   {
+    "class": "legend",
+    "id": "legend"
+   },
+   [
+    [
+     "li",
+     {},
+     [
+      [
+       "svg",
+       {
+        "aria-hidden": "true"
+       },
+       [
+        [
+         "polygon",
+         {
+          "fill": "hsl(200 70% 55% / .18)",
+          "stroke": "hsl(200 75% 66%)"
+         },
+         []
+        ]
+       ]
+      ],
+      "filled area with an outline = measured occupied range"
+     ]
+    ],
+    [
+     "li",
+     {},
+     [
+      [
+       "svg",
+       {
+        "aria-hidden": "true"
+       },
+       [
+        [
+         "line",
+         {
+          "stroke": "hsl(140 70% 62%)",
+          "stroke-dasharray": "5 5"
+         },
+         []
+        ],
+        [
+         "line",
+         {
+          "stroke": "hsl(20 70% 62%)",
+          "stroke-dasharray": "5 5"
+         },
+         []
+        ]
+       ]
+      ],
+      "dashed outline = several networks in the same range at the same signal"
+     ]
+    ],
+    [
+     "li",
+     {},
+     [
+      [
+       "svg",
+       {
+        "aria-hidden": "true"
+       },
+       [
+        [
+         "line",
+         {
+          "stroke": "hsl(40 70% 66%)",
+          "stroke-dasharray": "3 3"
+         },
+         []
+        ],
+        [
+         "circle",
+         {
+          "fill": "none",
+          "stroke": "hsl(40 70% 66%)"
+         },
+         []
+        ]
+       ]
+      ],
+      "dashed stem with a ring = width unknown, no range drawn"
+     ]
+    ]
+   ]
+  ],
+  "panels": [
+   "div",
+   {
+    "id": "panels"
+   },
+   [
+    [
+     "section",
+     {
+      "class": "panel"
+     },
+     [
+      [
+       "h2",
+       {},
+       [
+        "2.4 GHz",
+        [
+         "span",
+         {
+          "class": "count"
+         },
+         [
+          "7 networks | axis 2400-2500 MHz"
+         ]
+        ]
+       ]
+      ],
+      [
+       "svg",
+       {},
+       [
+        [
+         "g",
+         {
+          "class": "grid"
+         },
+         [
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "1"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "5"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "6"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "11"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "2"
+           ]
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "3"
+           ]
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "4"
+           ]
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "7"
+           ]
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "8"
+           ]
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "9"
+           ]
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "13"
+           ]
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "14"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-100"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-90"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-80"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-70"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-60"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-50"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-40"
+           ]
+          ],
+          [
+           "text",
+           {
+            "class": "minor",
+            "text-anchor": "end"
+           },
+           [
+            "dBm"
+           ]
+          ],
+          [
+           "text",
+           {
+            "class": "minor",
+            "text-anchor": "end"
+           },
+           [
+            "channel"
+           ]
+          ]
+         ]
+        ],
+        [
+         "g",
+         {
+          "class": "bells"
+         },
+         [
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "7c:f1:7e:fd:70:da"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(185 70% 55% / 0.13)",
+              "stroke": "hsl(185 75% 66%)"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "HauMfqt 7c:f1:7e:fd:70:da channel 5 | 40 MHz | centre 2442 MHz occupies 2422-2462 MHz | -84 dBm"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "f4:17:b8:75:fb:78"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(283 70% 55% / 0.13)",
+              "stroke": "hsl(283 75% 66%)"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "#Eephi-58E9D0 f4:17:b8:75:fb:78 channel 11 | 20 MHz | centre 2462 MHz occupies 2452-2472 MHz | -83 dBm"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "04:d9:f5:83:7a:50"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(285 70% 55% / 0.13)",
+              "stroke": "hsl(285 75% 66%)"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "bvj 04:d9:f5:83:7a:50 channel 6 | 20 MHz | centre 2437 MHz occupies 2427-2447 MHz | -74 dBm"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "04:42:1a:ba:aa:21"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(169 70% 55% / 0.13)",
+              "stroke": "hsl(169 75% 66%)"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "bvj 04:42:1a:ba:aa:21 channel 6 | 20 MHz | centre 2437 MHz occupies 2427-2447 MHz | -66 dBm"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "04:d9:f5:a5:cb:81"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(275 70% 55% / 0.13)",
+              "stroke": "hsl(275 75% 66%)"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "bvj 04:d9:f5:a5:cb:81 channel 6 | 20 MHz | centre 2437 MHz occupies 2427-2447 MHz | -60 dBm"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "8c:85:80:81:25:cc"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(353 70% 55% / 0.13)",
+              "stroke": "hsl(353 75% 66%)"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "hidden 8c:85:80:81:25:cc channel 6 | 20 MHz | centre 2437 MHz occupies 2427-2447 MHz | -51 dBm"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ]
+         ]
+        ],
+        [
+         "g",
+         {
+          "class": "stems"
+         },
+         [
+          [
+           "g",
+           {
+            "class": "stem",
+            "data-bssid": "be:dd:c2:6f:78:6a"
+           },
+           [
+            [
+             "line",
+             {
+              "stroke": "hsl(357 70% 66%)"
+             },
+             []
+            ],
+            [
+             "circle",
+             {
+              "stroke": "hsl(357 70% 66%)"
+             },
+             []
+            ],
+            [
+             "title",
+             {},
+             [
+              "JnlqeItwt-786A be:dd:c2:6f:78:6a channel 1 | frequency 2412 MHz width unknown — no occupied range drawn -58 dBm"
+             ]
+            ]
+           ]
+          ]
+         ]
+        ]
+       ]
+      ],
+      [
+       "div",
+       {
+        "class": "unknown"
+       },
+       [
+        [
+         "b",
+         {},
+         [
+          "Networks with unknown width:"
+         ]
+        ],
+        "JnlqeItwt-786A (be:dd:c2:6f:78:6a, 2412 MHz)"
+       ]
+      ]
+     ]
+    ],
+    [
+     "section",
+     {
+      "class": "panel"
+     },
+     [
+      [
+       "h2",
+       {},
+       [
+        "5 GHz",
+        [
+         "span",
+         {
+          "class": "count"
+         },
+         [
+          "13 networks | axis 5150-5895 MHz"
+         ]
+        ]
+       ]
+      ],
+      [
+       "svg",
+       {},
+       [
+        [
+         "g",
+         {
+          "class": "grid"
+         },
+         [
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "36"
+           ]
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "52"
+           ]
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "100"
+           ]
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "165"
+           ]
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "149"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-100"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-90"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-80"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-70"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-60"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-50"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-40"
+           ]
+          ],
+          [
+           "text",
+           {
+            "class": "minor",
+            "text-anchor": "end"
+           },
+           [
+            "dBm"
+           ]
+          ],
+          [
+           "text",
+           {
+            "class": "minor",
+            "text-anchor": "end"
+           },
+           [
+            "channel"
+           ]
+          ]
+         ]
+        ],
+        [
+         "g",
+         {
+          "class": "bells"
+         },
+         [
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "7a:d9:f5:83:7a:5c"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(313 70% 55% / 0.06)",
+              "stroke": "hsl(313 75% 66%)",
+              "stroke-dasharray": "3.3 9.9"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "bvj 7a:d9:f5:83:7a:5c channel 100 | 160 MHz | centre 5570 MHz occupies 5490-5650 MHz | -70 dBm 4 networks overlap here at the same signal"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "04:42:1a:ba:aa:28"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(133 70% 55% / 0.06)",
+              "stroke": "hsl(133 75% 66%)",
+              "stroke-dasharray": "3.3 9.9"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "hidden 04:42:1a:ba:aa:28 channel 100 | 160 MHz | centre 5570 MHz occupies 5490-5650 MHz | -70 dBm 4 networks overlap here at the same signal"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "92:42:1a:ba:aa:2d"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(43 70% 55% / 0.06)",
+              "stroke": "hsl(43 75% 66%)",
+              "stroke-dasharray": "3.3 9.9"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "bvj 92:42:1a:ba:aa:2d channel 100 | 160 MHz | centre 5570 MHz occupies 5490-5650 MHz | -70 dBm 4 networks overlap here at the same signal"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "04:d9:f5:83:7a:58"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(223 70% 55% / 0.06)",
+              "stroke": "hsl(223 75% 66%)",
+              "stroke-dasharray": "3.3 9.9"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "hidden 04:d9:f5:83:7a:58 channel 100 | 160 MHz | centre 5570 MHz occupies 5490-5650 MHz | -70 dBm 4 networks overlap here at the same signal"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "04:d9:f5:a5:cb:88"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(136 70% 55% / 0.13)",
+              "stroke": "hsl(136 75% 66%)"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "hidden 04:d9:f5:a5:cb:88 channel 100 | 160 MHz | centre 5570 MHz occupies 5490-5650 MHz | -61 dBm"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "a2:d9:f5:a5:cb:8d"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(190 70% 55% / 0.13)",
+              "stroke": "hsl(190 75% 66%)"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "bvj a2:d9:f5:a5:cb:8d channel 100 | 160 MHz | centre 5570 MHz occupies 5490-5650 MHz | -60 dBm"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "04:d9:f5:83:7a:54"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(27 70% 55% / 0.13)",
+              "stroke": "hsl(27 75% 66%)"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "bvj 04:d9:f5:83:7a:54 channel 52 | 80 MHz | centre 5290 MHz occupies 5250-5330 MHz | -71 dBm"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "04:42:1a:ba:aa:24"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(298 70% 55% / 0.13)",
+              "stroke": "hsl(298 75% 66%)"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "bvj 04:42:1a:ba:aa:24 channel 52 | 80 MHz | centre 5290 MHz occupies 5250-5330 MHz | -70 dBm"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "04:d9:f5:a5:cb:84"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(13 70% 55% / 0.13)",
+              "stroke": "hsl(13 75% 66%)"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "bvj 04:d9:f5:a5:cb:84 channel 52 | 80 MHz | centre 5290 MHz occupies 5250-5330 MHz | -65 dBm"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "7c:f1:7e:fd:70:db"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(103 70% 55% / 0.06)",
+              "stroke": "hsl(103 75% 66%)",
+              "stroke-dasharray": "3.3 3.3"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "HauMfqt 7c:f1:7e:fd:70:db channel 36 | 80 MHz | centre 5210 MHz occupies 5170-5250 MHz | -70 dBm 2 networks overlap here at the same signal"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "82:f1:7e:fd:70:db"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(283 70% 55% / 0.06)",
+              "stroke": "hsl(283 75% 66%)",
+              "stroke-dasharray": "3.3 3.3"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "hidden 82:f1:7e:fd:70:db channel 36 | 80 MHz | centre 5210 MHz occupies 5170-5250 MHz | -70 dBm 2 networks overlap here at the same signal"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ]
+         ]
+        ],
+        [
+         "g",
+         {
+          "class": "stems"
+         },
+         [
+          [
+           "g",
+           {
+            "class": "stem",
+            "data-bssid": "62:45:b7:81:f6:60"
+           },
+           [
+            [
+             "line",
+             {
+              "stroke": "hsl(148 70% 66%)"
+             },
+             []
+            ],
+            [
+             "circle",
+             {
+              "stroke": "hsl(148 70% 66%)"
+             },
+             []
+            ],
+            [
+             "title",
+             {},
+             [
+              "hidden 62:45:b7:81:f6:60 channel 40 | frequency 5200 MHz width unknown — no occupied range drawn -70 dBm"
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "stem",
+            "data-bssid": "62:45:b6:24:99:43"
+           },
+           [
+            [
+             "line",
+             {
+              "stroke": "hsl(234 70% 66%)"
+             },
+             []
+            ],
+            [
+             "circle",
+             {
+              "stroke": "hsl(234 70% 66%)"
+             },
+             []
+            ],
+            [
+             "title",
+             {},
+             [
+              "hidden 62:45:b6:24:99:43 channel 165 | frequency 5825 MHz width unknown — no occupied range drawn -61 dBm"
+             ]
+            ]
+           ]
+          ]
+         ]
+        ]
+       ]
+      ],
+      [
+       "div",
+       {
+        "class": "unknown"
+       },
+       [
+        [
+         "b",
+         {},
+         [
+          "Networks with unknown width:"
+         ]
+        ],
+        "hidden (62:45:b7:81:f6:60, 5200 MHz); hidden (62:45:b6:24:99:43, 5825 MHz)"
+       ]
+      ]
+     ]
+    ],
+    [
+     "section",
+     {
+      "class": "panel"
+     },
+     [
+      [
+       "h2",
+       {},
+       [
+        "6 GHz",
+        [
+         "span",
+         {
+          "class": "count"
+         },
+         [
+          "0 networks | axis 5945-6425 MHz"
+         ]
+        ]
+       ]
+      ],
+      [
+       "p",
+       {
+        "class": "empty"
+       },
+       [
+        "No networks seen in this band."
+       ]
+      ]
+     ]
+    ]
+   ]
+  ],
+  "table": [
+   "table",
+   {
+    "id": "table"
+   },
+   [
+    [
+     "thead",
+     {},
+     [
+      [
+       "tr",
+       {},
+       [
+        [
+         "th",
+         {},
+         [
+          "SSID"
+         ]
+        ],
+        [
+         "th",
+         {},
+         [
+          "BSSID"
+         ]
+        ],
+        [
+         "th",
+         {},
+         [
+          "Band"
+         ]
+        ],
+        [
+         "th",
+         {
+          "class": "num"
+         },
+         [
+          "Channel"
+         ]
+        ],
+        [
+         "th",
+         {
+          "class": "num"
+         },
+         [
+          "Width"
+         ]
+        ],
+        [
+         "th",
+         {
+          "class": "num"
+         },
+         [
+          "Centre"
+         ]
+        ],
+        [
+         "th",
+         {
+          "class": "num"
+         },
+         [
+          "Signal",
+          [
+           "span",
+           {
+            "class": "arrow"
+           },
+           [
+            "v"
+           ]
+          ]
+         ]
+        ],
+        [
+         "th",
+         {},
+         [
+          "Security"
+         ]
+        ],
+        [
+         "th",
+         {},
+         [
+          "Generation"
+         ]
+        ]
+       ]
+      ]
+     ]
+    ],
+    [
+     "tbody",
+     {},
+     [
+      [
+       "tr",
+       {
+        "data-bssid": "8c:85:80:81:25:cc"
+       },
+       [
+        [
+         "td",
+         {
+          "class": "hiddenssid"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(226, 90, 106)"
+           },
+           []
+          ],
+          "hidden"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "8c:85:80:81:25:cc"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "2.4 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ds"
+         },
+         [
+          "6"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 2437 MHz (source: primary channel)"
+         },
+         [
+          "20"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "2437"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-51"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA/WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "HT IE"
+         },
+         [
+          "WiFi 4"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "be:dd:c2:6f:78:6a"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(226, 90, 97)"
+           },
+           []
+          ],
+          "JnlqeItwt-786A"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "be:dd:c2:6f:78:6a"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "2.4 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ds"
+         },
+         [
+          "1"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none",
+          "title": "width could not be derived"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-58"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "Open"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "none",
+          "title": "only legacy rates (802.11a/b/g)"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "04:d9:f5:a5:cb:81"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(169, 90, 226)"
+           },
+           []
+          ],
+          "bvj"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "04:d9:f5:a5:cb:81"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "2.4 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ds"
+         },
+         [
+          "6"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 2437 MHz (source: primary channel)"
+         },
+         [
+          "20"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "2437"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-60"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "HT IE (VHT ignored on 2.4 GHz)"
+         },
+         [
+          "WiFi 4"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "a2:d9:f5:a5:cb:8d"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 203, 226)"
+           },
+           []
+          ],
+          "bvj"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "a2:d9:f5:a5:cb:8d"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ht"
+         },
+         [
+          "100"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 5570 MHz (source: VHT operation IE)"
+         },
+         [
+          "160"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "5570"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-60"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "HE IE"
+         },
+         [
+          "WiFi 6"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "04:d9:f5:a5:cb:88"
+       },
+       [
+        [
+         "td",
+         {
+          "class": "hiddenssid"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 226, 126)"
+           },
+           []
+          ],
+          "hidden"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "04:d9:f5:a5:cb:88"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ht"
+         },
+         [
+          "100"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 5570 MHz (source: VHT operation IE)"
+         },
+         [
+          "160"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "5570"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-61"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "HE IE"
+         },
+         [
+          "WiFi 6"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "62:45:b6:24:99:43"
+       },
+       [
+        [
+         "td",
+         {
+          "class": "hiddenssid"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 104, 226)"
+           },
+           []
+          ],
+          "hidden"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "62:45:b6:24:99:43"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: freq"
+         },
+         [
+          "165"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none",
+          "title": "width could not be derived"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-61"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "Privacy bit is set but no security IE is present"
+         },
+         [
+          "encrypted?"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "none",
+          "title": "no HT/VHT/HE/EHT IE"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "04:d9:f5:a5:cb:84"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(226, 120, 90)"
+           },
+           []
+          ],
+          "bvj"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "04:d9:f5:a5:cb:84"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ht"
+         },
+         [
+          "52"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 5290 MHz (source: VHT operation IE)"
+         },
+         [
+          "80"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "5290"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-65"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "VHT IE"
+         },
+         [
+          "WiFi 5"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "04:42:1a:ba:aa:21"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 226, 201)"
+           },
+           []
+          ],
+          "bvj"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "04:42:1a:ba:aa:21"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "2.4 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ds"
+         },
+         [
+          "6"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 2437 MHz (source: primary channel)"
+         },
+         [
+          "20"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "2437"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-66"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "HT IE (VHT ignored on 2.4 GHz)"
+         },
+         [
+          "WiFi 4"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "04:42:1a:ba:aa:24"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(221, 90, 226)"
+           },
+           []
+          ],
+          "bvj"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "04:42:1a:ba:aa:24"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ht"
+         },
+         [
+          "52"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 5290 MHz (source: VHT operation IE)"
+         },
+         [
+          "80"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "5290"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-70"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "VHT IE"
+         },
+         [
+          "WiFi 5"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "04:42:1a:ba:aa:28"
+       },
+       [
+        [
+         "td",
+         {
+          "class": "hiddenssid"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 226, 120)"
+           },
+           []
+          ],
+          "hidden"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "04:42:1a:ba:aa:28"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ht"
+         },
+         [
+          "100"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 5570 MHz (source: VHT operation IE)"
+         },
+         [
+          "160"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "5570"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-70"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "HE IE"
+         },
+         [
+          "WiFi 6"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "04:d9:f5:83:7a:58"
+       },
+       [
+        [
+         "td",
+         {
+          "class": "hiddenssid"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 129, 226)"
+           },
+           []
+          ],
+          "hidden"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "04:d9:f5:83:7a:58"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ht"
+         },
+         [
+          "100"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 5570 MHz (source: VHT operation IE)"
+         },
+         [
+          "160"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "5570"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-70"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "HE IE"
+         },
+         [
+          "WiFi 6"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "62:45:b7:81:f6:60"
+       },
+       [
+        [
+         "td",
+         {
+          "class": "hiddenssid"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 226, 154)"
+           },
+           []
+          ],
+          "hidden"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "62:45:b7:81:f6:60"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: freq"
+         },
+         [
+          "40"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none",
+          "title": "width could not be derived"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-70"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "Privacy bit is set but no security IE is present"
+         },
+         [
+          "encrypted?"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "none",
+          "title": "no HT/VHT/HE/EHT IE"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "7a:d9:f5:83:7a:5c"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(226, 90, 197)"
+           },
+           []
+          ],
+          "bvj"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "7a:d9:f5:83:7a:5c"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ht"
+         },
+         [
+          "100"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 5570 MHz (source: VHT operation IE)"
+         },
+         [
+          "160"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "5570"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-70"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "HE IE"
+         },
+         [
+          "WiFi 6"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "7c:f1:7e:fd:70:db"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(129, 226, 90)"
+           },
+           []
+          ],
+          "HauMfqt"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "7c:f1:7e:fd:70:db"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ds"
+         },
+         [
+          "36"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 5210 MHz (source: VHT operation IE)"
+         },
+         [
+          "80"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "5210"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-70"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "VHT IE"
+         },
+         [
+          "WiFi 5"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "82:f1:7e:fd:70:db"
+       },
+       [
+        [
+         "td",
+         {
+          "class": "hiddenssid"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(187, 90, 226)"
+           },
+           []
+          ],
+          "hidden"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "82:f1:7e:fd:70:db"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ds"
+         },
+         [
+          "36"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 5210 MHz (source: VHT operation IE)"
+         },
+         [
+          "80"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "5210"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-70"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "VHT IE"
+         },
+         [
+          "WiFi 5"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "92:42:1a:ba:aa:2d"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(226, 187, 90)"
+           },
+           []
+          ],
+          "bvj"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "92:42:1a:ba:aa:2d"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ht"
+         },
+         [
+          "100"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 5570 MHz (source: VHT operation IE)"
+         },
+         [
+          "160"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "5570"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-70"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "HE IE"
+         },
+         [
+          "WiFi 6"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "04:d9:f5:83:7a:54"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(226, 151, 90)"
+           },
+           []
+          ],
+          "bvj"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "04:d9:f5:83:7a:54"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ht"
+         },
+         [
+          "52"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 5290 MHz (source: VHT operation IE)"
+         },
+         [
+          "80"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "5290"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-71"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "VHT IE"
+         },
+         [
+          "WiFi 5"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "04:d9:f5:83:7a:50"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(192, 90, 226)"
+           },
+           []
+          ],
+          "bvj"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "04:d9:f5:83:7a:50"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "2.4 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ds"
+         },
+         [
+          "6"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 2437 MHz (source: primary channel)"
+         },
+         [
+          "20"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "2437"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-74"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "HT IE (VHT ignored on 2.4 GHz)"
+         },
+         [
+          "WiFi 4"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "f4:17:b8:75:fb:78"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(187, 90, 226)"
+           },
+           []
+          ],
+          "#Eephi-58E9D0"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "f4:17:b8:75:fb:78"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "2.4 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ds"
+         },
+         [
+          "11"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 2462 MHz (source: primary channel)"
+         },
+         [
+          "20"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "2462"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-83"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "HT IE"
+         },
+         [
+          "WiFi 4"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "7c:f1:7e:fd:70:da"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 215, 226)"
+           },
+           []
+          ],
+          "HauMfqt"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "7c:f1:7e:fd:70:da"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "2.4 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ds"
+         },
+         [
+          "5"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 2442 MHz (source: HT operation IE)"
+         },
+         [
+          "40"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "2442"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-84"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "HT IE (VHT ignored on 2.4 GHz)"
+         },
+         [
+          "WiFi 4"
+         ]
+        ]
+       ]
+      ]
+     ]
+    ]
+   ]
+  ],
+  "table-title": [
+   "h2",
+   {
+    "id": "table-title"
+   },
+   [
+    "Networks"
+   ]
+  ],
+  "unplaced": [
+   "p",
+   {
+    "class": "note warn",
+    "hidden": "",
+    "id": "unplaced"
+   },
+   [
+    "0 networks are in the table but on no panel: their band could not be determined ()."
+   ]
+  ],
+  "vendor-table": [
+   "table",
+   {
+    "id": "vendor-table"
+   },
+   [
+    [
+     "thead",
+     {},
+     [
+      [
+       "tr",
+       {},
+       [
+        [
+         "th",
+         {},
+         [
+          "BSSID"
+         ]
+        ],
+        [
+         "th",
+         {},
+         [
+          "Vendor"
+         ]
+        ],
+        [
+         "th",
+         {},
+         [
+          "SSIDs"
+         ]
+        ],
+        [
+         "th",
+         {
+          "class": "num",
+          "title": "Client devices currently associated with this access point, as it reports them in its BSS Load element."
+         },
+         [
+          "Stations"
+         ]
+        ],
+        [
+         "th",
+         {
+          "class": "num",
+          "title": "The share of time this access point measured its channel as busy, from its BSS Load element — shown here as a percentage of the raw 0-255 value."
+         },
+         [
+          "Utilisation"
+         ]
+        ]
+       ]
+      ]
+     ]
+    ],
+    [
+     "tbody",
+     {},
+     [
+      [
+       "tr",
+       {
+        "class": "fam-1"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "04:42:1a:ba:aa:21"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "ASUSTek COMPUTER INC."
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 226, 201)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "bvj"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "16%"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-1"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "04:42:1a:ba:aa:24"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "ASUSTek COMPUTER INC."
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(221, 90, 226)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "bvj"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "2%"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-1"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "04:42:1a:ba:aa:28"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "ASUSTek COMPUTER INC."
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 226, 120)"
+           },
+           []
+          ],
+          [
+           "span",
+           {
+            "class": "hiddenssid"
+           },
+           [
+            "hidden"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "0"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "9%"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-2"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "04:d9:f5:83:7a:50"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "ASUSTek COMPUTER INC."
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(192, 90, 226)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "bvj"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-2"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "04:d9:f5:83:7a:54"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "ASUSTek COMPUTER INC."
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(226, 151, 90)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "bvj"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-2"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "04:d9:f5:83:7a:58"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "ASUSTek COMPUTER INC."
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 129, 226)"
+           },
+           []
+          ],
+          [
+           "span",
+           {
+            "class": "hiddenssid"
+           },
+           [
+            "hidden"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "1"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "7%"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-3"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "04:d9:f5:a5:cb:81"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "ASUSTek COMPUTER INC."
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(169, 90, 226)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "bvj"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-3"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "04:d9:f5:a5:cb:84"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "ASUSTek COMPUTER INC."
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(226, 120, 90)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "bvj"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-3"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "04:d9:f5:a5:cb:88"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "ASUSTek COMPUTER INC."
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 226, 126)"
+           },
+           []
+          ],
+          [
+           "span",
+           {
+            "class": "hiddenssid"
+           },
+           [
+            "hidden"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "0"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "9%"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {},
+       [
+        [
+         "td",
+         {},
+         [
+          "62:45:b6:24:99:43"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "none",
+          "title": "no OUI to read (locally-administered BSSID) and no sibling in this scan to borrow one from"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 104, 226)"
+           },
+           []
+          ],
+          [
+           "span",
+           {
+            "class": "hiddenssid"
+           },
+           [
+            "hidden"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {},
+       [
+        [
+         "td",
+         {},
+         [
+          "62:45:b7:81:f6:60"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "none",
+          "title": "no OUI to read (locally-administered BSSID) and no sibling in this scan to borrow one from"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 226, 154)"
+           },
+           []
+          ],
+          [
+           "span",
+           {
+            "class": "hiddenssid"
+           },
+           [
+            "hidden"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-2"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "7a:d9:f5:83:7a:5c"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "inferred: this BSSID is locally administered, so the maker was borrowed from a globally-administered BSSID with the same lower bytes in this scan"
+         },
+         [
+          "ASUSTek COMPUTER INC."
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(226, 90, 197)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "bvj"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "7%"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-1"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "7c:f1:7e:fd:70:da"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "TP-Link Systems Inc"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 215, 226)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "HauMfqt"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-1"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "7c:f1:7e:fd:70:db"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "TP-Link Systems Inc"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(129, 226, 90)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "HauMfqt"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-1"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "82:f1:7e:fd:70:db"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "inferred: this BSSID is locally administered, so the maker was borrowed from a globally-administered BSSID with the same lower bytes in this scan"
+         },
+         [
+          "TP-Link Systems Inc"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(187, 90, 226)"
+           },
+           []
+          ],
+          [
+           "span",
+           {
+            "class": "hiddenssid"
+           },
+           [
+            "hidden"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {},
+       [
+        [
+         "td",
+         {},
+         [
+          "8c:85:80:81:25:cc"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "Smart Innovation LLC"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(226, 90, 106)"
+           },
+           []
+          ],
+          [
+           "span",
+           {
+            "class": "hiddenssid"
+           },
+           [
+            "hidden"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "3"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "14%"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-1"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "92:42:1a:ba:aa:2d"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "inferred: this BSSID is locally administered, so the maker was borrowed from a globally-administered BSSID with the same lower bytes in this scan"
+         },
+         [
+          "ASUSTek COMPUTER INC."
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(226, 187, 90)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "bvj"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "1"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "9%"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-3"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "a2:d9:f5:a5:cb:8d"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "inferred: this BSSID is locally administered, so the maker was borrowed from a globally-administered BSSID with the same lower bytes in this scan"
+         },
+         [
+          "ASUSTek COMPUTER INC."
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 203, 226)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "bvj"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "9"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "9%"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {},
+       [
+        [
+         "td",
+         {},
+         [
+          "be:dd:c2:6f:78:6a"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "none",
+          "title": "no OUI to read (locally-administered BSSID) and no sibling in this scan to borrow one from"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(226, 90, 97)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "JnlqeItwt-786A"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {},
+       [
+        [
+         "td",
+         {},
+         [
+          "f4:17:b8:75:fb:78"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "AirTies Wireless Networks"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(187, 90, 226)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "#Eephi-58E9D0"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ]
+     ]
+    ]
+   ]
+  ],
+  "vendor-title": [
+   "h2",
+   {
+    "id": "vendor-title"
+   },
+   [
+    "Access points"
+   ]
+  ]
+ },
+ "live": {
+  "legend": [
+   "ul",
+   {
+    "class": "legend",
+    "id": "legend"
+   },
+   [
+    [
+     "li",
+     {},
+     [
+      [
+       "svg",
+       {
+        "aria-hidden": "true"
+       },
+       [
+        [
+         "polygon",
+         {
+          "fill": "hsl(200 70% 55% / .18)",
+          "stroke": "hsl(200 75% 66%)"
+         },
+         []
+        ]
+       ]
+      ],
+      "filled area with an outline = measured occupied range"
+     ]
+    ],
+    [
+     "li",
+     {},
+     [
+      [
+       "svg",
+       {
+        "aria-hidden": "true"
+       },
+       [
+        [
+         "line",
+         {
+          "stroke": "hsl(140 70% 62%)",
+          "stroke-dasharray": "5 5"
+         },
+         []
+        ],
+        [
+         "line",
+         {
+          "stroke": "hsl(20 70% 62%)",
+          "stroke-dasharray": "5 5"
+         },
+         []
+        ]
+       ]
+      ],
+      "dashed outline = several networks in the same range at the same signal"
+     ]
+    ],
+    [
+     "li",
+     {},
+     [
+      [
+       "svg",
+       {
+        "aria-hidden": "true"
+       },
+       [
+        [
+         "line",
+         {
+          "stroke": "hsl(40 70% 66%)",
+          "stroke-dasharray": "3 3"
+         },
+         []
+        ],
+        [
+         "circle",
+         {
+          "fill": "none",
+          "stroke": "hsl(40 70% 66%)"
+         },
+         []
+        ]
+       ]
+      ],
+      "dashed stem with a ring = width unknown, no range drawn"
+     ]
+    ]
+   ]
+  ],
+  "panels": [
+   "div",
+   {
+    "id": "panels"
+   },
+   [
+    [
+     "section",
+     {
+      "class": "panel"
+     },
+     [
+      [
+       "h2",
+       {},
+       [
+        "2.4 GHz",
+        [
+         "span",
+         {
+          "class": "count"
+         },
+         [
+          "7 networks | axis 2400-2500 MHz"
+         ]
+        ]
+       ]
+      ],
+      [
+       "svg",
+       {},
+       [
+        [
+         "g",
+         {
+          "class": "grid"
+         },
+         [
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "1"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "5"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "6"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "11"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "2"
+           ]
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "3"
+           ]
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "4"
+           ]
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "7"
+           ]
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "8"
+           ]
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "9"
+           ]
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "13"
+           ]
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "14"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-100"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-90"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-80"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-70"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-60"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-50"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-40"
+           ]
+          ],
+          [
+           "text",
+           {
+            "class": "minor",
+            "text-anchor": "end"
+           },
+           [
+            "dBm"
+           ]
+          ],
+          [
+           "text",
+           {
+            "class": "minor",
+            "text-anchor": "end"
+           },
+           [
+            "channel"
+           ]
+          ]
+         ]
+        ],
+        [
+         "g",
+         {
+          "class": "bells"
+         },
+         [
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "7c:f1:7e:fd:70:da"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(185 70% 55% / 0.13)",
+              "stroke": "hsl(185 75% 66%)"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "HauMfqt 7c:f1:7e:fd:70:da channel 5 | 40 MHz | centre 2442 MHz occupies 2422-2462 MHz | -84 dBm"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "f4:17:b8:75:fb:78"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(283 70% 55% / 0.13)",
+              "stroke": "hsl(283 75% 66%)"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "#Eephi-58E9D0 f4:17:b8:75:fb:78 channel 11 | 20 MHz | centre 2462 MHz occupies 2452-2472 MHz | -83 dBm"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "04:d9:f5:83:7a:50"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(285 70% 55% / 0.13)",
+              "stroke": "hsl(285 75% 66%)"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "bvj 04:d9:f5:83:7a:50 channel 6 | 20 MHz | centre 2437 MHz occupies 2427-2447 MHz | -74 dBm"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "04:42:1a:ba:aa:21"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(169 70% 55% / 0.13)",
+              "stroke": "hsl(169 75% 66%)"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "bvj 04:42:1a:ba:aa:21 channel 6 | 20 MHz | centre 2437 MHz occupies 2427-2447 MHz | -66 dBm"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "04:d9:f5:a5:cb:81"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(275 70% 55% / 0.13)",
+              "stroke": "hsl(275 75% 66%)"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "bvj 04:d9:f5:a5:cb:81 channel 6 | 20 MHz | centre 2437 MHz occupies 2427-2447 MHz | -60 dBm"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "8c:85:80:81:25:cc"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(353 70% 55% / 0.13)",
+              "stroke": "hsl(353 75% 66%)"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "hidden 8c:85:80:81:25:cc channel 6 | 20 MHz | centre 2437 MHz occupies 2427-2447 MHz | -51 dBm"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ]
+         ]
+        ],
+        [
+         "g",
+         {
+          "class": "stems"
+         },
+         [
+          [
+           "g",
+           {
+            "class": "stem",
+            "data-bssid": "be:dd:c2:6f:78:6a"
+           },
+           [
+            [
+             "line",
+             {
+              "stroke": "hsl(357 70% 66%)"
+             },
+             []
+            ],
+            [
+             "circle",
+             {
+              "stroke": "hsl(357 70% 66%)"
+             },
+             []
+            ],
+            [
+             "title",
+             {},
+             [
+              "JnlqeItwt-786A be:dd:c2:6f:78:6a channel 1 | frequency 2412 MHz width unknown — no occupied range drawn -58 dBm"
+             ]
+            ]
+           ]
+          ]
+         ]
+        ]
+       ]
+      ],
+      [
+       "div",
+       {
+        "class": "unknown"
+       },
+       [
+        [
+         "b",
+         {},
+         [
+          "Networks with unknown width:"
+         ]
+        ],
+        "JnlqeItwt-786A (be:dd:c2:6f:78:6a, 2412 MHz)"
+       ]
+      ]
+     ]
+    ],
+    [
+     "section",
+     {
+      "class": "panel"
+     },
+     [
+      [
+       "h2",
+       {},
+       [
+        "5 GHz",
+        [
+         "span",
+         {
+          "class": "count"
+         },
+         [
+          "13 networks | axis 5150-5895 MHz"
+         ]
+        ]
+       ]
+      ],
+      [
+       "svg",
+       {},
+       [
+        [
+         "g",
+         {
+          "class": "grid"
+         },
+         [
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "36"
+           ]
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "52"
+           ]
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "100"
+           ]
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "165"
+           ]
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "line",
+           {
+            "class": "minor"
+           },
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "middle"
+           },
+           [
+            "149"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-100"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-90"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-80"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-70"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-60"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-50"
+           ]
+          ],
+          [
+           "line",
+           {},
+           []
+          ],
+          [
+           "text",
+           {
+            "text-anchor": "end"
+           },
+           [
+            "-40"
+           ]
+          ],
+          [
+           "text",
+           {
+            "class": "minor",
+            "text-anchor": "end"
+           },
+           [
+            "dBm"
+           ]
+          ],
+          [
+           "text",
+           {
+            "class": "minor",
+            "text-anchor": "end"
+           },
+           [
+            "channel"
+           ]
+          ]
+         ]
+        ],
+        [
+         "g",
+         {
+          "class": "bells"
+         },
+         [
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "7a:d9:f5:83:7a:5c"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(313 70% 55% / 0.06)",
+              "stroke": "hsl(313 75% 66%)",
+              "stroke-dasharray": "3.3 9.9"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "bvj 7a:d9:f5:83:7a:5c channel 100 | 160 MHz | centre 5570 MHz occupies 5490-5650 MHz | -70 dBm 4 networks overlap here at the same signal"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "04:42:1a:ba:aa:28"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(133 70% 55% / 0.06)",
+              "stroke": "hsl(133 75% 66%)",
+              "stroke-dasharray": "3.3 9.9"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "hidden 04:42:1a:ba:aa:28 channel 100 | 160 MHz | centre 5570 MHz occupies 5490-5650 MHz | -70 dBm 4 networks overlap here at the same signal"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "92:42:1a:ba:aa:2d"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(43 70% 55% / 0.06)",
+              "stroke": "hsl(43 75% 66%)",
+              "stroke-dasharray": "3.3 9.9"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "bvj 92:42:1a:ba:aa:2d channel 100 | 160 MHz | centre 5570 MHz occupies 5490-5650 MHz | -70 dBm 4 networks overlap here at the same signal"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "04:d9:f5:83:7a:58"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(223 70% 55% / 0.06)",
+              "stroke": "hsl(223 75% 66%)",
+              "stroke-dasharray": "3.3 9.9"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "hidden 04:d9:f5:83:7a:58 channel 100 | 160 MHz | centre 5570 MHz occupies 5490-5650 MHz | -70 dBm 4 networks overlap here at the same signal"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "04:d9:f5:a5:cb:88"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(136 70% 55% / 0.13)",
+              "stroke": "hsl(136 75% 66%)"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "hidden 04:d9:f5:a5:cb:88 channel 100 | 160 MHz | centre 5570 MHz occupies 5490-5650 MHz | -61 dBm"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "a2:d9:f5:a5:cb:8d"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(190 70% 55% / 0.13)",
+              "stroke": "hsl(190 75% 66%)"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "bvj a2:d9:f5:a5:cb:8d channel 100 | 160 MHz | centre 5570 MHz occupies 5490-5650 MHz | -60 dBm"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "04:d9:f5:83:7a:54"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(27 70% 55% / 0.13)",
+              "stroke": "hsl(27 75% 66%)"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "bvj 04:d9:f5:83:7a:54 channel 52 | 80 MHz | centre 5290 MHz occupies 5250-5330 MHz | -71 dBm"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "04:42:1a:ba:aa:24"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(298 70% 55% / 0.13)",
+              "stroke": "hsl(298 75% 66%)"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "bvj 04:42:1a:ba:aa:24 channel 52 | 80 MHz | centre 5290 MHz occupies 5250-5330 MHz | -70 dBm"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "04:d9:f5:a5:cb:84"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(13 70% 55% / 0.13)",
+              "stroke": "hsl(13 75% 66%)"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "bvj 04:d9:f5:a5:cb:84 channel 52 | 80 MHz | centre 5290 MHz occupies 5250-5330 MHz | -65 dBm"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "7c:f1:7e:fd:70:db"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(103 70% 55% / 0.06)",
+              "stroke": "hsl(103 75% 66%)",
+              "stroke-dasharray": "3.3 3.3"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "HauMfqt 7c:f1:7e:fd:70:db channel 36 | 80 MHz | centre 5210 MHz occupies 5170-5250 MHz | -70 dBm 2 networks overlap here at the same signal"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "bell",
+            "data-bssid": "82:f1:7e:fd:70:db"
+           },
+           [
+            [
+             "polygon",
+             {
+              "fill": "hsl(283 70% 55% / 0.06)",
+              "stroke": "hsl(283 75% 66%)",
+              "stroke-dasharray": "3.3 3.3"
+             },
+             [
+              [
+               "title",
+               {},
+               [
+                "hidden 82:f1:7e:fd:70:db channel 36 | 80 MHz | centre 5210 MHz occupies 5170-5250 MHz | -70 dBm 2 networks overlap here at the same signal"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ]
+         ]
+        ],
+        [
+         "g",
+         {
+          "class": "stems"
+         },
+         [
+          [
+           "g",
+           {
+            "class": "stem",
+            "data-bssid": "62:45:b6:24:99:43"
+           },
+           [
+            [
+             "line",
+             {
+              "stroke": "hsl(234 70% 66%)"
+             },
+             []
+            ],
+            [
+             "circle",
+             {
+              "stroke": "hsl(234 70% 66%)"
+             },
+             []
+            ],
+            [
+             "title",
+             {},
+             [
+              "hidden 62:45:b6:24:99:43 channel 165 | frequency 5825 MHz width unknown — no occupied range drawn -61 dBm"
+             ]
+            ]
+           ]
+          ],
+          [
+           "g",
+           {
+            "class": "stem",
+            "data-bssid": "62:45:b7:81:f6:60"
+           },
+           [
+            [
+             "line",
+             {
+              "stroke": "hsl(148 70% 66%)"
+             },
+             []
+            ],
+            [
+             "circle",
+             {
+              "stroke": "hsl(148 70% 66%)"
+             },
+             []
+            ],
+            [
+             "title",
+             {},
+             [
+              "hidden 62:45:b7:81:f6:60 channel 40 | frequency 5200 MHz width unknown — no occupied range drawn -70 dBm"
+             ]
+            ]
+           ]
+          ]
+         ]
+        ]
+       ]
+      ],
+      [
+       "div",
+       {
+        "class": "unknown"
+       },
+       [
+        [
+         "b",
+         {},
+         [
+          "Networks with unknown width:"
+         ]
+        ],
+        "hidden (62:45:b6:24:99:43, 5825 MHz); hidden (62:45:b7:81:f6:60, 5200 MHz)"
+       ]
+      ]
+     ]
+    ],
+    [
+     "section",
+     {
+      "class": "panel"
+     },
+     [
+      [
+       "h2",
+       {},
+       [
+        "6 GHz",
+        [
+         "span",
+         {
+          "class": "count"
+         },
+         [
+          "0 networks | axis 5945-6425 MHz"
+         ]
+        ]
+       ]
+      ],
+      [
+       "p",
+       {
+        "class": "empty"
+       },
+       [
+        "No networks seen in this band."
+       ]
+      ]
+     ]
+    ]
+   ]
+  ],
+  "table": [
+   "table",
+   {
+    "id": "table"
+   },
+   [
+    [
+     "thead",
+     {},
+     [
+      [
+       "tr",
+       {},
+       [
+        [
+         "th",
+         {},
+         [
+          "SSID"
+         ]
+        ],
+        [
+         "th",
+         {},
+         [
+          "BSSID"
+         ]
+        ],
+        [
+         "th",
+         {},
+         [
+          "Band"
+         ]
+        ],
+        [
+         "th",
+         {
+          "class": "num"
+         },
+         [
+          "Channel"
+         ]
+        ],
+        [
+         "th",
+         {
+          "class": "num"
+         },
+         [
+          "Width"
+         ]
+        ],
+        [
+         "th",
+         {
+          "class": "num"
+         },
+         [
+          "Centre"
+         ]
+        ],
+        [
+         "th",
+         {
+          "class": "num"
+         },
+         [
+          "Signal",
+          [
+           "span",
+           {
+            "class": "arrow"
+           },
+           [
+            "v"
+           ]
+          ]
+         ]
+        ],
+        [
+         "th",
+         {},
+         [
+          "Security"
+         ]
+        ],
+        [
+         "th",
+         {},
+         [
+          "Generation"
+         ]
+        ]
+       ]
+      ]
+     ]
+    ],
+    [
+     "tbody",
+     {},
+     [
+      [
+       "tr",
+       {
+        "data-bssid": "8c:85:80:81:25:cc"
+       },
+       [
+        [
+         "td",
+         {
+          "class": "hiddenssid"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(226, 90, 106)"
+           },
+           []
+          ],
+          "hidden"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "8c:85:80:81:25:cc"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "2.4 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ds"
+         },
+         [
+          "6"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 2437 MHz (source: primary channel)"
+         },
+         [
+          "20"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "2437"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-51"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA/WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "HT IE"
+         },
+         [
+          "WiFi 4"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "be:dd:c2:6f:78:6a"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(226, 90, 97)"
+           },
+           []
+          ],
+          "JnlqeItwt-786A"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "be:dd:c2:6f:78:6a"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "2.4 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ds"
+         },
+         [
+          "1"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none",
+          "title": "width could not be derived"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-58"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "Open"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "none",
+          "title": "only legacy rates (802.11a/b/g)"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "04:d9:f5:a5:cb:81"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(169, 90, 226)"
+           },
+           []
+          ],
+          "bvj"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "04:d9:f5:a5:cb:81"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "2.4 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ds"
+         },
+         [
+          "6"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 2437 MHz (source: primary channel)"
+         },
+         [
+          "20"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "2437"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-60"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "HT IE (VHT ignored on 2.4 GHz)"
+         },
+         [
+          "WiFi 4"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "a2:d9:f5:a5:cb:8d"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 203, 226)"
+           },
+           []
+          ],
+          "bvj"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "a2:d9:f5:a5:cb:8d"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ht"
+         },
+         [
+          "100"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 5570 MHz (source: VHT operation IE)"
+         },
+         [
+          "160"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "5570"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-60"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "HE IE"
+         },
+         [
+          "WiFi 6"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "04:d9:f5:a5:cb:88"
+       },
+       [
+        [
+         "td",
+         {
+          "class": "hiddenssid"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 226, 126)"
+           },
+           []
+          ],
+          "hidden"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "04:d9:f5:a5:cb:88"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ht"
+         },
+         [
+          "100"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 5570 MHz (source: VHT operation IE)"
+         },
+         [
+          "160"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "5570"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-61"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "HE IE"
+         },
+         [
+          "WiFi 6"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "62:45:b6:24:99:43"
+       },
+       [
+        [
+         "td",
+         {
+          "class": "hiddenssid"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 104, 226)"
+           },
+           []
+          ],
+          "hidden"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "62:45:b6:24:99:43"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: freq"
+         },
+         [
+          "165"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none",
+          "title": "width could not be derived"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-61"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "Privacy bit is set but no security IE is present"
+         },
+         [
+          "encrypted?"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "none",
+          "title": "no HT/VHT/HE/EHT IE"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "04:d9:f5:a5:cb:84"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(226, 120, 90)"
+           },
+           []
+          ],
+          "bvj"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "04:d9:f5:a5:cb:84"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ht"
+         },
+         [
+          "52"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 5290 MHz (source: VHT operation IE)"
+         },
+         [
+          "80"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "5290"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-65"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "VHT IE"
+         },
+         [
+          "WiFi 5"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "04:42:1a:ba:aa:21"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 226, 201)"
+           },
+           []
+          ],
+          "bvj"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "04:42:1a:ba:aa:21"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "2.4 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ds"
+         },
+         [
+          "6"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 2437 MHz (source: primary channel)"
+         },
+         [
+          "20"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "2437"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-66"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "HT IE (VHT ignored on 2.4 GHz)"
+         },
+         [
+          "WiFi 4"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "04:42:1a:ba:aa:24"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(221, 90, 226)"
+           },
+           []
+          ],
+          "bvj"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "04:42:1a:ba:aa:24"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ht"
+         },
+         [
+          "52"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 5290 MHz (source: VHT operation IE)"
+         },
+         [
+          "80"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "5290"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-70"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "VHT IE"
+         },
+         [
+          "WiFi 5"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "04:42:1a:ba:aa:28"
+       },
+       [
+        [
+         "td",
+         {
+          "class": "hiddenssid"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 226, 120)"
+           },
+           []
+          ],
+          "hidden"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "04:42:1a:ba:aa:28"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ht"
+         },
+         [
+          "100"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 5570 MHz (source: VHT operation IE)"
+         },
+         [
+          "160"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "5570"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-70"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "HE IE"
+         },
+         [
+          "WiFi 6"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "04:d9:f5:83:7a:58"
+       },
+       [
+        [
+         "td",
+         {
+          "class": "hiddenssid"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 129, 226)"
+           },
+           []
+          ],
+          "hidden"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "04:d9:f5:83:7a:58"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ht"
+         },
+         [
+          "100"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 5570 MHz (source: VHT operation IE)"
+         },
+         [
+          "160"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "5570"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-70"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "HE IE"
+         },
+         [
+          "WiFi 6"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "62:45:b7:81:f6:60"
+       },
+       [
+        [
+         "td",
+         {
+          "class": "hiddenssid"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 226, 154)"
+           },
+           []
+          ],
+          "hidden"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "62:45:b7:81:f6:60"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: freq"
+         },
+         [
+          "40"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none",
+          "title": "width could not be derived"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-70"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "Privacy bit is set but no security IE is present"
+         },
+         [
+          "encrypted?"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "none",
+          "title": "no HT/VHT/HE/EHT IE"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "7a:d9:f5:83:7a:5c"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(226, 90, 197)"
+           },
+           []
+          ],
+          "bvj"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "7a:d9:f5:83:7a:5c"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ht"
+         },
+         [
+          "100"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 5570 MHz (source: VHT operation IE)"
+         },
+         [
+          "160"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "5570"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-70"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "HE IE"
+         },
+         [
+          "WiFi 6"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "7c:f1:7e:fd:70:db"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(129, 226, 90)"
+           },
+           []
+          ],
+          "HauMfqt"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "7c:f1:7e:fd:70:db"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ds"
+         },
+         [
+          "36"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 5210 MHz (source: VHT operation IE)"
+         },
+         [
+          "80"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "5210"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-70"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "VHT IE"
+         },
+         [
+          "WiFi 5"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "82:f1:7e:fd:70:db"
+       },
+       [
+        [
+         "td",
+         {
+          "class": "hiddenssid"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(187, 90, 226)"
+           },
+           []
+          ],
+          "hidden"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "82:f1:7e:fd:70:db"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ds"
+         },
+         [
+          "36"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 5210 MHz (source: VHT operation IE)"
+         },
+         [
+          "80"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "5210"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-70"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "VHT IE"
+         },
+         [
+          "WiFi 5"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "92:42:1a:ba:aa:2d"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(226, 187, 90)"
+           },
+           []
+          ],
+          "bvj"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "92:42:1a:ba:aa:2d"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ht"
+         },
+         [
+          "100"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 5570 MHz (source: VHT operation IE)"
+         },
+         [
+          "160"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "5570"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-70"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "HE IE"
+         },
+         [
+          "WiFi 6"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "04:d9:f5:83:7a:54"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(226, 151, 90)"
+           },
+           []
+          ],
+          "bvj"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "04:d9:f5:83:7a:54"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "5 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ht"
+         },
+         [
+          "52"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 5290 MHz (source: VHT operation IE)"
+         },
+         [
+          "80"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "5290"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-71"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "VHT IE"
+         },
+         [
+          "WiFi 5"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "04:d9:f5:83:7a:50"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(192, 90, 226)"
+           },
+           []
+          ],
+          "bvj"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "04:d9:f5:83:7a:50"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "2.4 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ds"
+         },
+         [
+          "6"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 2437 MHz (source: primary channel)"
+         },
+         [
+          "20"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "2437"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-74"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "HT IE (VHT ignored on 2.4 GHz)"
+         },
+         [
+          "WiFi 4"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "f4:17:b8:75:fb:78"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(187, 90, 226)"
+           },
+           []
+          ],
+          "#Eephi-58E9D0"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "f4:17:b8:75:fb:78"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "2.4 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ds"
+         },
+         [
+          "11"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 2462 MHz (source: primary channel)"
+         },
+         [
+          "20"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "2462"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-83"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "HT IE"
+         },
+         [
+          "WiFi 4"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "data-bssid": "7c:f1:7e:fd:70:da"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 215, 226)"
+           },
+           []
+          ],
+          "HauMfqt"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "7c:f1:7e:fd:70:da"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "band-value"
+         },
+         [
+          "2.4 GHz"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "source: ds"
+         },
+         [
+          "5"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num",
+          "title": "centre 2442 MHz (source: HT operation IE)"
+         },
+         [
+          "40"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "2442"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-84"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "WPA2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "HT IE (VHT ignored on 2.4 GHz)"
+         },
+         [
+          "WiFi 4"
+         ]
+        ]
+       ]
+      ]
+     ]
+    ]
+   ]
+  ],
+  "table-title": [
+   "h2",
+   {
+    "id": "table-title"
+   },
+   [
+    "Networks"
+   ]
+  ],
+  "unplaced": [
+   "p",
+   {
+    "class": "note warn",
+    "hidden": "",
+    "id": "unplaced"
+   },
+   [
+    "0 networks are in the table but on no panel: their band could not be determined ()."
+   ]
+  ],
+  "vendor-table": [
+   "table",
+   {
+    "id": "vendor-table"
+   },
+   [
+    [
+     "thead",
+     {},
+     [
+      [
+       "tr",
+       {},
+       [
+        [
+         "th",
+         {},
+         [
+          "BSSID"
+         ]
+        ],
+        [
+         "th",
+         {},
+         [
+          "Vendor"
+         ]
+        ],
+        [
+         "th",
+         {},
+         [
+          "SSIDs"
+         ]
+        ],
+        [
+         "th",
+         {
+          "class": "num",
+          "title": "Client devices currently associated with this access point, as it reports them in its BSS Load element."
+         },
+         [
+          "Stations"
+         ]
+        ],
+        [
+         "th",
+         {
+          "class": "num",
+          "title": "The share of time this access point measured its channel as busy, from its BSS Load element — shown here as a percentage of the raw 0-255 value."
+         },
+         [
+          "Utilisation"
+         ]
+        ]
+       ]
+      ]
+     ]
+    ],
+    [
+     "tbody",
+     {},
+     [
+      [
+       "tr",
+       {
+        "class": "fam-1"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "04:42:1a:ba:aa:21"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "ASUSTek COMPUTER INC."
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 226, 201)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "bvj"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "16%"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-1"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "04:42:1a:ba:aa:24"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "ASUSTek COMPUTER INC."
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(221, 90, 226)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "bvj"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "2%"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-1"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "04:42:1a:ba:aa:28"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "ASUSTek COMPUTER INC."
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 226, 120)"
+           },
+           []
+          ],
+          [
+           "span",
+           {
+            "class": "hiddenssid"
+           },
+           [
+            "hidden"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "0"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "9%"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-2"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "04:d9:f5:83:7a:50"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "ASUSTek COMPUTER INC."
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(192, 90, 226)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "bvj"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-2"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "04:d9:f5:83:7a:54"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "ASUSTek COMPUTER INC."
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(226, 151, 90)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "bvj"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-2"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "04:d9:f5:83:7a:58"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "ASUSTek COMPUTER INC."
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 129, 226)"
+           },
+           []
+          ],
+          [
+           "span",
+           {
+            "class": "hiddenssid"
+           },
+           [
+            "hidden"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "1"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "7%"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-3"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "04:d9:f5:a5:cb:81"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "ASUSTek COMPUTER INC."
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(169, 90, 226)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "bvj"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-3"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "04:d9:f5:a5:cb:84"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "ASUSTek COMPUTER INC."
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(226, 120, 90)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "bvj"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-3"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "04:d9:f5:a5:cb:88"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "ASUSTek COMPUTER INC."
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 226, 126)"
+           },
+           []
+          ],
+          [
+           "span",
+           {
+            "class": "hiddenssid"
+           },
+           [
+            "hidden"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "0"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "9%"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {},
+       [
+        [
+         "td",
+         {},
+         [
+          "62:45:b6:24:99:43"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "none",
+          "title": "no OUI to read (locally-administered BSSID) and no sibling in this scan to borrow one from"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 104, 226)"
+           },
+           []
+          ],
+          [
+           "span",
+           {
+            "class": "hiddenssid"
+           },
+           [
+            "hidden"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {},
+       [
+        [
+         "td",
+         {},
+         [
+          "62:45:b7:81:f6:60"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "none",
+          "title": "no OUI to read (locally-administered BSSID) and no sibling in this scan to borrow one from"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 226, 154)"
+           },
+           []
+          ],
+          [
+           "span",
+           {
+            "class": "hiddenssid"
+           },
+           [
+            "hidden"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-2"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "7a:d9:f5:83:7a:5c"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "inferred: this BSSID is locally administered, so the maker was borrowed from a globally-administered BSSID with the same lower bytes in this scan"
+         },
+         [
+          "ASUSTek COMPUTER INC."
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(226, 90, 197)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "bvj"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "2"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "7%"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-1"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "7c:f1:7e:fd:70:da"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "TP-Link Systems Inc"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 215, 226)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "HauMfqt"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-1"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "7c:f1:7e:fd:70:db"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "TP-Link Systems Inc"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(129, 226, 90)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "HauMfqt"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-1"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "82:f1:7e:fd:70:db"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "inferred: this BSSID is locally administered, so the maker was borrowed from a globally-administered BSSID with the same lower bytes in this scan"
+         },
+         [
+          "TP-Link Systems Inc"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(187, 90, 226)"
+           },
+           []
+          ],
+          [
+           "span",
+           {
+            "class": "hiddenssid"
+           },
+           [
+            "hidden"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {},
+       [
+        [
+         "td",
+         {},
+         [
+          "8c:85:80:81:25:cc"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "Smart Innovation LLC"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(226, 90, 106)"
+           },
+           []
+          ],
+          [
+           "span",
+           {
+            "class": "hiddenssid"
+           },
+           [
+            "hidden"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "3"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "14%"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-1"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "92:42:1a:ba:aa:2d"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "inferred: this BSSID is locally administered, so the maker was borrowed from a globally-administered BSSID with the same lower bytes in this scan"
+         },
+         [
+          "ASUSTek COMPUTER INC."
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(226, 187, 90)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "bvj"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "1"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "9%"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {
+        "class": "fam-3"
+       },
+       [
+        [
+         "td",
+         {},
+         [
+          "a2:d9:f5:a5:cb:8d"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "inferred: this BSSID is locally administered, so the maker was borrowed from a globally-administered BSSID with the same lower bytes in this scan"
+         },
+         [
+          "ASUSTek COMPUTER INC."
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(90, 203, 226)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "bvj"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "9"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "9%"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {},
+       [
+        [
+         "td",
+         {},
+         [
+          "be:dd:c2:6f:78:6a"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "none",
+          "title": "no OUI to read (locally-administered BSSID) and no sibling in this scan to borrow one from"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(226, 90, 97)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "JnlqeItwt-786A"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {},
+       [
+        [
+         "td",
+         {},
+         [
+          "f4:17:b8:75:fb:78"
+         ]
+        ],
+        [
+         "td",
+         {
+          "title": "read from this BSSID's own OUI in the IEEE registry"
+         },
+         [
+          "AirTies Wireless Networks"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "ssid-list"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "swatch",
+            "style": "background: rgb(187, 90, 226)"
+           },
+           []
+          ],
+          [
+           "span",
+           {},
+           [
+            "#Eephi-58E9D0"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num none"
+         },
+         [
+          "-"
+         ]
+        ]
+       ]
+      ]
+     ]
+    ]
+   ]
+  ],
+  "vendor-title": [
+   "h2",
+   {
+    "id": "vendor-title"
+   },
+   [
+    "Access points"
+   ]
+  ]
+ },
+ "snapshot_summary": {
+  "snapshots-sources-table": [
+   "table",
+   {
+    "class": "list",
+    "id": "snapshots-sources-table"
+   },
+   [
+    [
+     "thead",
+     {},
+     [
+      [
+       "tr",
+       {},
+       [
+        [
+         "th",
+         {
+          "class": "main"
+         },
+         [
+          "Started"
+         ]
+        ],
+        [
+         "th",
+         {},
+         [
+          "Platform"
+         ]
+        ],
+        [
+         "th",
+         {},
+         [
+          "Device"
+         ]
+        ],
+        [
+         "th",
+         {},
+         [
+          "Interface"
+         ]
+        ],
+        [
+         "th",
+         {},
+         [
+          "Connection"
+         ]
+        ],
+        [
+         "th",
+         {
+          "class": "num"
+         },
+         [
+          "Measurements"
+         ]
+        ]
+       ]
+      ]
+     ]
+    ],
+    [
+     "tbody",
+     {},
+     [
+      [
+       "tr",
+       {},
+       [
+        [
+         "td",
+         {
+          "class": "main when",
+          "title": "2026-09-29T11:00:00+00:00"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "when-part"
+           },
+           [
+            "2026-09-29"
+           ]
+          ],
+          [
+           "span",
+           {
+            "class": "when-part"
+           },
+           [
+            "13:00:00"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "linux"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "wlp2s0"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "3"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {},
+       [
+        [
+         "td",
+         {
+          "class": "main when",
+          "title": "2026-09-30T11:00:00+00:00"
+         },
+         [
+          [
+           "span",
+           {
+            "class": "when-part"
+           },
+           [
+            "2026-09-30"
+           ]
+          ],
+          [
+           "span",
+           {
+            "class": "when-part"
+           },
+           [
+            "13:00:00"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "linux"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "wlp2s0"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          "-"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "4"
+         ]
+        ]
+       ]
+      ]
+     ]
+    ]
+   ]
+  ],
+  "snapshots-summary-empty": [
+   "p",
+   {
+    "class": "empty",
+    "hidden": "",
+    "id": "snapshots-summary-empty"
+   },
+   [
+    "No detection data yet for this area."
+   ]
+  ],
+  "snapshots-summary-table": [
+   "table",
+   {
+    "class": "list",
+    "id": "snapshots-summary-table"
+   },
+   [
+    [
+     "thead",
+     {},
+     [
+      [
+       "tr",
+       {},
+       [
+        [
+         "th",
+         {
+          "class": "main"
+         },
+         [
+          "Network"
+         ]
+        ],
+        [
+         "th",
+         {},
+         [
+          "Band"
+         ]
+        ],
+        [
+         "th",
+         {
+          "class": "num"
+         },
+         [
+          "Channel"
+         ]
+        ],
+        [
+         "th",
+         {
+          "class": "num"
+         },
+         [
+          "Mean signal"
+         ]
+        ],
+        [
+         "th",
+         {
+          "class": "num"
+         },
+         [
+          "Min-max"
+         ]
+        ]
+       ]
+      ]
+     ]
+    ],
+    [
+     "tbody",
+     {},
+     [
+      [
+       "tr",
+       {},
+       [
+        [
+         "td",
+         {
+          "class": "main"
+         },
+         [
+          "Ev Agi"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "band-value"
+           },
+           [
+            "5 GHz"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "36"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-52"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-52/-52"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {},
+       [
+        [
+         "td",
+         {
+          "class": "main"
+         },
+         [
+          "Komsu 5G"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "band-value"
+           },
+           [
+            "5 GHz"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "36"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-71"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "-71/-71"
+         ]
+        ]
+       ]
+      ],
+      [
+       "tr",
+       {},
+       [
+        [
+         "td",
+         {
+          "class": "main"
+         },
+         [
+          "WARMUP-ONLY"
+         ]
+        ],
+        [
+         "td",
+         {},
+         [
+          [
+           "span",
+           {
+            "class": "band-value"
+           },
+           [
+            "5 GHz"
+           ]
+          ]
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "num"
+         },
+         [
+          "36"
+         ]
+        ],
+        [
+         "td",
+         {
+          "class": "meta",
+          "colspan": "2"
+         },
+         [
+          "seen in the scan table, no current signal reading"
+         ]
+        ]
+       ]
+      ]
+     ]
+    ]
+   ]
+  ]
+ },
+ "walktest_charts": {
+  "walktests-area-chart": [
+   "svg",
+   {
+    "id": "walktests-area-chart"
+   },
+   [
+    [
+     "g",
+     {
+      "class": "grid"
+     },
+     [
+      [
+       "line",
+       {},
+       []
+      ],
+      [
+       "text",
+       {
+        "text-anchor": "end"
+       },
+       [
+        "-40"
+       ]
+      ],
+      [
+       "line",
+       {
+        "class": "minor"
+       },
+       []
+      ],
+      [
+       "text",
+       {
+        "text-anchor": "end"
+       },
+       [
+        "-50"
+       ]
+      ],
+      [
+       "line",
+       {
+        "class": "minor"
+       },
+       []
+      ],
+      [
+       "text",
+       {
+        "text-anchor": "end"
+       },
+       [
+        "-60"
+       ]
+      ],
+      [
+       "line",
+       {
+        "class": "minor"
+       },
+       []
+      ],
+      [
+       "text",
+       {
+        "text-anchor": "end"
+       },
+       [
+        "-70"
+       ]
+      ],
+      [
+       "line",
+       {
+        "class": "minor"
+       },
+       []
+      ],
+      [
+       "text",
+       {
+        "text-anchor": "end"
+       },
+       [
+        "-80"
+       ]
+      ],
+      [
+       "line",
+       {},
+       []
+      ],
+      [
+       "text",
+       {
+        "text-anchor": "end"
+       },
+       [
+        "-90"
+       ]
+      ],
+      [
+       "text",
+       {
+        "text-anchor": "start"
+       },
+       [
+        "0:00"
+       ]
+      ],
+      [
+       "text",
+       {
+        "text-anchor": "end"
+       },
+       [
+        "00:40"
+       ]
+      ]
+     ]
+    ],
+    [
+     "line",
+     {
+      "class": "walktest-ev-roam",
+      "stroke": "var(--accent)",
+      "stroke-dasharray": "4 3"
+     },
+     []
+    ],
+    [
+     "text",
+     {
+      "fill": "var(--accent)"
+     },
+     [
+      "roam 7a:50 → 93:23"
+     ]
+    ],
+    [
+     "polyline",
+     {
+      "class": "rssi-line walktest-line",
+      "stroke": "var(--accent)"
+     },
+     []
+    ]
+   ]
+  ],
+  "walktests-area-legend": [
+   "ul",
+   {
+    "class": "meta walktest-legend",
+    "id": "walktests-area-legend"
+   },
+   [
+    [
+     "li",
+     {},
+     [
+      [
+       "i",
+       {
+        "aria-hidden": "true",
+        "class": "",
+        "style": "border-top-color: var(--accent)"
+       },
+       []
+      ],
+      "signal"
+     ]
+    ],
+    [
+     "li",
+     {},
+     [
+      [
+       "i",
+       {
+        "aria-hidden": "true",
+        "class": "dashed",
+        "style": "border-top-color: var(--accent)"
+       },
+       []
+      ],
+      "roam"
+     ]
+    ],
+    [
+     "li",
+     {},
+     [
+      [
+       "i",
+       {
+        "aria-hidden": "true",
+        "class": "dashed",
+        "style": "border-top-color: var(--warn)"
+       },
+       []
+      ],
+      "reconnect"
+     ]
+    ],
+    [
+     "li",
+     {},
+     [
+      [
+       "i",
+       {
+        "aria-hidden": "true",
+        "class": "fill",
+        "style": "background: var(--bad)"
+       },
+       []
+      ],
+      "drop"
+     ]
+    ]
+   ]
+  ],
+  "walktests-site-chart": [
+   "svg",
+   {
+    "id": "walktests-site-chart"
+   },
+   [
+    [
+     "g",
+     {
+      "class": "grid"
+     },
+     [
+      [
+       "line",
+       {},
+       []
+      ],
+      [
+       "text",
+       {
+        "text-anchor": "end"
+       },
+       [
+        "-40"
+       ]
+      ],
+      [
+       "line",
+       {
+        "class": "minor"
+       },
+       []
+      ],
+      [
+       "text",
+       {
+        "text-anchor": "end"
+       },
+       [
+        "-50"
+       ]
+      ],
+      [
+       "line",
+       {
+        "class": "minor"
+       },
+       []
+      ],
+      [
+       "text",
+       {
+        "text-anchor": "end"
+       },
+       [
+        "-60"
+       ]
+      ],
+      [
+       "line",
+       {
+        "class": "minor"
+       },
+       []
+      ],
+      [
+       "text",
+       {
+        "text-anchor": "end"
+       },
+       [
+        "-70"
+       ]
+      ],
+      [
+       "line",
+       {
+        "class": "minor"
+       },
+       []
+      ],
+      [
+       "text",
+       {
+        "text-anchor": "end"
+       },
+       [
+        "-80"
+       ]
+      ],
+      [
+       "line",
+       {},
+       []
+      ],
+      [
+       "text",
+       {
+        "text-anchor": "end"
+       },
+       [
+        "-90"
+       ]
+      ],
+      [
+       "text",
+       {
+        "text-anchor": "start"
+       },
+       [
+        "0:00"
+       ]
+      ],
+      [
+       "text",
+       {
+        "text-anchor": "end"
+       },
+       [
+        "00:40"
+       ]
+      ],
+      [
+       "text",
+       {
+        "text-anchor": "start"
+       },
+       [
+        "0:00"
+       ]
+      ],
+      [
+       "text",
+       {
+        "text-anchor": "end"
+       },
+       [
+        "00:40"
+       ]
+      ]
+     ]
+    ],
+    [
+     "rect",
+     {
+      "class": "walktest-band",
+      "fill": "#6fb3d2",
+      "fill-opacity": "0.07"
+     },
+     []
+    ],
+    [
+     "text",
+     {
+      "fill": "#6fb3d2"
+     },
+     [
+      "(copy)"
+     ]
+    ],
+    [
+     "polyline",
+     {
+      "class": "rssi-line walktest-line",
+      "stroke": "#6fb3d2"
+     },
+     []
+    ],
+    [
+     "rect",
+     {
+      "class": "walktest-band",
+      "fill": "#8fbf6f",
+      "fill-opacity": "0.07"
+     },
+     []
+    ],
+    [
+     "rect",
+     {
+      "fill": "#0c0e11"
+     },
+     []
+    ],
+    [
+     "text",
+     {
+      "fill": "#8fbf6f"
+     },
+     [
+      "(copy)"
+     ]
+    ],
+    [
+     "line",
+     {
+      "class": "walktest-ev-roam",
+      "stroke": "var(--accent)",
+      "stroke-dasharray": "4 3"
+     },
+     []
+    ],
+    [
+     "polyline",
+     {
+      "class": "rssi-line walktest-line",
+      "stroke": "#8fbf6f"
+     },
+     []
+    ]
+   ]
+  ],
+  "walktests-site-legend": [
+   "ul",
+   {
+    "class": "meta walktest-legend",
+    "id": "walktests-site-legend"
+   },
+   [
+    [
+     "li",
+     {},
+     [
+      [
+       "i",
+       {
+        "aria-hidden": "true",
+        "class": "dashed",
+        "style": "border-top-color: var(--accent)"
+       },
+       []
+      ],
+      "roam"
+     ]
+    ],
+    [
+     "li",
+     {},
+     [
+      [
+       "i",
+       {
+        "aria-hidden": "true",
+        "class": "dashed",
+        "style": "border-top-color: var(--warn)"
+       },
+       []
+      ],
+      "reconnect"
+     ]
+    ],
+    [
+     "li",
+     {},
+     [
+      [
+       "i",
+       {
+        "aria-hidden": "true",
+        "class": "fill",
+        "style": "background: var(--bad)"
+       },
+       []
+      ],
+      "drop"
+     ]
+    ]
+   ]
+  ]
+ }
+}

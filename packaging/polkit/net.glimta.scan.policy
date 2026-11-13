@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+
+  <vendor>Glimta</vendor>
+  <vendor_url>https://glimta.app</vendor_url>
+
+  <!--
+    One action, for one command. `iw dev <interface> scan` is the only thing
+    Glimta needs privilege for; listing interfaces, reading the connected link
+    and reading band support all work as an ordinary user, and none of them
+    passes through here. See SECURITY.md in the source tree.
+
+    The id is net.glimta.scan and is not expected to change: an action id ends
+    up in packages, in documentation and in rules written by administrators, so
+    it is one of the few names here that cannot be renamed later. It is spelled
+    on the domain rather than on a source-hosting account, so that moving the
+    project does not move the identifier.
+  -->
+  <action id="net.glimta.scan">
+    <description>Scan for wireless networks</description>
+    <description xml:lang="tr">Kablosuz ağları tara</description>
+    <description xml:lang="sv">Skanna efter trådlösa nätverk</description>
+    <description xml:lang="de">Nach WiFi-Netzwerken scannen</description>
+    <message>Authentication is required to scan for wireless networks</message>
+    <message xml:lang="tr">Kablosuz ağları taramak için kimlik doğrulama gerekiyor</message>
+    <message xml:lang="sv">Autentisering krävs för att skanna efter trådlösa nätverk</message>
+    <message xml:lang="de">Zum Scannen nach WiFi-Netzwerken ist eine Authentifizierung erforderlich</message>
+
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <!--
+        _keep, so the answer lasts for the session: a scan is something people
+        repeat while walking around a building, and a password on every press of
+        Rescan would teach them to stop pressing it.
+      -->
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/glimta-scan-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
+  </action>
+
+</policyconfig>

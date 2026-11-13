@@ -1,0 +1,12 @@
+# This package's first install scriptlet - see PKGBUILD's comment beside
+# install=glimta.install for why the desktop entries and icons still need
+# none: this exists for exactly one file.
+#
+# post_remove() only, no pre_upgrade/post_upgrade: pacman already calls
+# post_remove() solely on a full `pacman -R`, never on an upgrade, so there is
+# no $1-style argument to check here the way debian/glimta.postrm and
+# packaging/rpm/glimta.spec's %postun both need one - an upgrade's grant is
+# left alone simply because this function is not invoked for one.
+post_remove() {
+  rm -f /etc/polkit-1/rules.d/45-glimta-scan.rules
+}

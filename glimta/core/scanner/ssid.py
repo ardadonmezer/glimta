@@ -1,0 +1,102 @@
+"""Network names as `iw` prints them.
+
+`iw` prints an SSID byte by byte: printable ASCII as itself, and every other
+byte - anything outside 0x21-0x7e, a backslash, a space at either end - as
+``\\xNN``. The bytes a beacon carries are almost always UTF-8, so a name such
+as "Çay" reaches the parsers as ``\\xc3\\x87ay``. This module turns that text
+back into the name when it can do so honestly, and leaves the escaped text
+exactly as iw printed it when it cannot.
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+
+_ESCAPE = re.compile(r"\\x([0-9a-fA-F]{2})")
+
+#: How iw prints an SSID element longer than the 32 octets a name may have:
+#: the length, then every byte as two lower-case hex digits.
+_OVERLONG = re.compile(r"^<invalid: (\d+) bytes:((?: [0-9a-f]{2})+)>$")
+SSID_MAX_OCTETS = 32
+
+#: Bidirectional controls (the embeddings, overrides and isolates): a name
+#: holding one can display reversed or swallow what is printed after it, so
+#: such a name keeps its escaped text.
+_BIDI_CONTROLS = frozenset("‪‫‬‭‮⁦⁧⁨⁩")
+
+
+def ssid_bytes(text: str) -> bytes | None:
+    """The bytes behind iw's escaped SSID text: ``\\xNN`` is that byte, every
+    other character is its own byte.
+
+    None when a character has no single byte of its own (a code point above
+    0xff). iw never prints one; the text is then not iw's escaping and is
+    left alone by the callers.
+    """
+    out = bytearray()
+    pos = 0
+    try:
+        for m in _ESCAPE.finditer(text):
+            out += text[pos:m.start()].encode("latin-1")
+            out.append(int(m.group(1), 16))
+            pos = m.end()
+        out += text[pos:].encode("latin-1")
+    except UnicodeEncodeError:
+        return None
+    return bytes(out)
+
+
+def decode_ssid(text: str) -> str:
+    """iw's escaped SSID text as the network name, when the bytes are valid
+    UTF-8 and the name is safe to print; otherwise the text exactly as iw
+    printed it.
+
+    Strict UTF-8 only - no other encoding is guessed, because a wrong guess
+    would show a name nobody broadcast. A decoded name is written to the
+    terminal by glimta-scan and into CSV files as it is, so a name holding a
+    control character (an ESC byte in a hostile network name would start a
+    terminal escape sequence) or a bidirectional control (the name could
+    display reversed) stays escaped.
+    """
+    raw = ssid_bytes(text)
+    if raw is None:
+        return text
+    try:
+        name = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return text
+    if any(unicodedata.category(ch) == "Cc" or ch in _BIDI_CONTROLS for ch in name):
+        return text
+    return name
+
+
+def _is_overlong(text: str) -> bool:
+    """True for iw's text for an SSID element longer than 32 octets. Only
+    the exact shape counts: a length of 33 or more and exactly that many
+    hex groups. A real name is at most 32 octets, so iw never prints 33
+    groups for one; anything else is a name and is left to the decoder."""
+    m = _OVERLONG.fullmatch(text)
+    if m is None:
+        return False
+    length = int(m.group(1))
+    return length > SSID_MAX_OCTETS and len(m.group(2)) // 3 == length
+
+
+def parse_ssid(text: str) -> tuple[str | None, bool]:
+    """(ssid, hidden) for an SSID value iw printed.
+
+    Hidden - a name of length zero, or made only of NUL bytes - is decided on
+    the bytes, before any decoding. Data contract: ssid=None plus hidden=True;
+    the string "hidden" is never written into the raw data.
+
+    An element too long to be a name (iw's ``<invalid: N bytes: ...>``) is
+    no name at all: ssid=None, and not hidden either, since the AP did not
+    send the empty or all-NUL name that hiding is. iw's placeholder text is
+    never stored as the network's name.
+    """
+    raw = ssid_bytes(text)
+    if raw is not None and not raw.strip(b"\x00"):
+        return None, True
+    if _is_overlong(text):
+        return None, False
+    return decode_ssid(text), False

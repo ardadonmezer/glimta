@@ -1,0 +1,11 @@
+Connected to 92:42:1a:ba:aa:2d (on wlx025a563e91c4)
+	SSID: bvj
+	freq: 5560.0
+	RX: 3964354574 bytes (3030435 packets)
+	TX: 60938289 bytes (287453 packets)
+	signal: -66 dBm
+	rx bitrate: 960.7 MBit/s 80MHz HE-MCS 9 HE-NSS 2 HE-GI 0 HE-DCM 0
+	tx bitrate: 720.6 MBit/s 80MHz HE-MCS 7 HE-NSS 2 HE-GI 0 HE-DCM 0
+	bss flags: short-slot-time
+	dtim period: 1
+	beacon int: 100

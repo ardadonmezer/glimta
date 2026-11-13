@@ -1,0 +1,32 @@
+[Desktop Entry]
+Type=Application
+# "Glimta (Window)" and not "Glimta": the base package's entry is the plain
+# "Glimta" the majority sees, and two identical names in the menu help nobody.
+# This one is the opt-in glimta-desktop package's launcher.
+Name=Glimta (Window)
+GenericName=WiFi Scanner
+GenericName[tr]=WiFi Tarayıcı
+GenericName[sv]=WiFi-skanner
+GenericName[de]=WiFi-Scanner
+Comment=Scan and analyse WiFi in its own window
+Comment[tr]=WiFi'yi kendi penceresinde tara ve analiz et
+Comment[sv]=Skanna och analysera WiFi i ett eget fönster
+Comment[de]=WiFi in einem eigenen Fenster scannen und analysieren
+# The GTK4 window, not the browser-opening `glimta`. It starts that same server
+# as a child and shows it in a WebKitGTK view.
+Exec=glimta-desktop
+# The same theme name the base entry uses - the icon renders are installed by
+# the glimta package, which glimta-desktop depends on, so nothing is duplicated
+# here. It matches net.glimta.Glimta.desktop's basename, not this file's.
+Icon=net.glimta.Glimta
+Terminal=false
+Categories=Network;System;Monitor;
+Keywords=wifi;wireless;scan;network;signal;
+Keywords[tr]=wifi;kablosuz;tarama;ağ;sinyal;
+Keywords[sv]=wifi;trådlöst;skanna;skanning;nätverk;signal;
+Keywords[de]=wifi;WLAN;drahtlos;scannen;Scan;Netzwerk;Signal;
+# A real window, unlike the browser-launching entry: startup notification is
+# meaningful, and StartupWMClass ties the taskbar entry to the GtkApplication
+# id set in glimta/desktop/main.py (APP_ID = net.glimta.Glimta).
+StartupNotify=true
+StartupWMClass=net.glimta.Glimta

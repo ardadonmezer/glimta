@@ -1,0 +1,11 @@
+Connected to 04:d9:f5:a5:cb:84 (on wlx025a563e91c4)
+	SSID: zpd
+	freq: 5260.0
+	RX: 533081 bytes (3167 packets)
+	TX: 13877 bytes (108 packets)
+	signal: -59 dBm
+	rx bitrate: 702.0 MBit/s VHT-MCS 8 80MHz VHT-NSS 2
+	tx bitrate: 650.0 MBit/s VHT-MCS 7 80MHz short GI VHT-NSS 2
+	bss flags: short-slot-time
+	dtim period: 1
+	beacon int: 100

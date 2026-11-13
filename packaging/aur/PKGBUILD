@@ -1,0 +1,191 @@
+# Maintainer: Glimta <maintainer@glimta.app>
+#
+# The file paths are deliberately the same as the .deb's and the .rpm's. That
+# is not tidiness: /usr/libexec/glimta-scan-helper is written into
+# glimta/core/scanner/real.py as HELPER_PATH and into the polkit action's
+# exec.path annotation, so a package that puts the helper anywhere else ships a
+# helper polkit will not authorise.
+#
+# VERIFIED: built with makepkg under podman/archlinux, exit 0 (first run,
+#          September 2026, and re-run after the second helper and
+#          install=glimta.install below were added). check() ran
+#          on Arch's Python 3.14.7 - the version the target machines use.
+#          The produced glimta-0.1.0-1-any.pkg.tar.zst has every path this
+#          file installs - both privileged helpers at 0755, neither's
+#          /usr/bin console-script copy, both polkit actions - plus .INSTALL,
+#          confirmed to contain post_remove() and the exact path
+#          glimta/core/authorize.py's RULES_PATH writes. namcap's remaining
+#          output is intra-package import noise plus the libexec-is-
+#          non-standard note kept on purpose (see the helper comment above);
+#          none of the three regressions this re-run watches for (a dropped
+#          scriptlet's warnings coming back, or .INSTALL missing/wrong) showed
+#          up. Re-runnable: tools/verify-aur-pkgbuild.sh.
+# STILL UNVERIFIED: source=() points at a GitHub release asset that does not
+#          exist until the first 0.1.0 tag, so the verification used a local
+#          `git archive` tarball and sha256sums=('SKIP'). The real asset and
+#          its checksum are unchecked.
+
+pkgname=glimta
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Simple, honest WiFi scanning and analysis for Linux"
+arch=('any')
+url="https://glimta.app"
+license=('Apache-2.0')
+# install=glimta.install exists for exactly one job: post_remove() deleting
+# /etc/polkit-1/rules.d/45-glimta-scan.rules, the polkit rule
+# glimta-scan-authorize writes at runtime (glimta/core/authorize.py) and that
+# makepkg never put in the package's own file list - pacman has no record of
+# it and will not remove it on its own. Left behind, it would permanently
+# authorise unattended scanning for whichever account granted it.
+#
+# It is NOT for the desktop entries or the icons, and no desktop-file-utils /
+# gtk-update-icon-cache is in depends for them: both ship their own libalpm
+# hooks (/usr/share/libalpm/hooks/) that rebuild the desktop database and the
+# icon cache whenever a package touches usr/share/applications or
+# usr/share/icons/hicolor, so a scriptlet doing the same would just run those
+# commands a second time - namcap says exactly this, and that check is still
+# expected to pass. `uvicorn`, not `python-uvicorn`: Arch has no
+# python-uvicorn package (found by the first makepkg run).
+# 'polkit' is also relied on for pkcheck, not only pkexec: authorize.py's
+# is_authorised() asks pkcheck whether the calling process is currently
+# authorised, rather than reading /etc/polkit-1/rules.d/ (unprivileged
+# processes cannot - measured root:polkitd 0750 on Ubuntu 26). VERIFIED in
+# tools/verify-aur-pkgbuild.sh's container (September 2026):
+# `pacman -Qo /usr/bin/pkcheck` -> "owned by polkit 127-3", same package
+# this line already names - Arch does not split pkexec/pkcheck/polkitd into
+# separate packages the way Debian does.
+install=glimta.install
+depends=('iw' 'polkit' 'python-fastapi' 'uvicorn')
+# optdepends, not a second package: pacman does not install optional
+# dependencies, so on Arch the GUI stack is simply not pulled unless the user
+# asks - which is the split the .deb and .rpm need a whole extra package to get.
+# gtk4 is omitted on purpose: webkitgtk-6.0 depends on it (same rule as
+# debian/control and glimta.spec), and an optdepends line for it would just be
+# noise. glimta/desktop/main.py does call gi.require_version("Gtk", "4.0").
+optdepends=('python-watchfiles: for the --reload development flag'
+            'python-gobject: for the glimta-desktop window'
+            'webkitgtk-6.0: for the glimta-desktop window')
+makedepends=('python-build' 'python-installer' 'python-wheel' 'python-setuptools')
+# watchfiles is optional to RUN and mandatory to TEST: one test starts --reload
+# for real and asserts the watcher thread comes up, and without watchfiles that
+# code warns, continues, and fails the test. Both real .deb builds found this.
+# desktop-file-utils is the same shape - test_desktop_file_validate_accepts_it
+# SKIPS when the validator is absent, and a silent skip is the failure worth
+# paying a checkdepend to avoid.
+checkdepends=('python-pytest' 'python-httpx' 'python-fastapi' 'uvicorn'
+              'python-watchfiles' 'desktop-file-utils')
+# NOT github's automatic archive/refs/tags/ tarball. The version is injected
+# into pyproject.toml by CI and never committed back, so the automatic tarball
+# carries whatever the tag's tree declared - v0.0.2 was cut from a tree saying
+# 0.1.0. This asset is the injected one, and it carries debian/, packaging/rpm/
+# and fixtures/, which check() needs.
+source=("https://github.com/ardadonmezer/glimta/releases/download/v$pkgver/glimta-$pkgver.tar.gz")
+# Deliberate placeholder until the first real tag and release exist; to be
+# replaced with the asset's real sum before this is submitted, since SKIP
+# disables the only integrity check there is.
+sha256sums=('SKIP')
+
+build() {
+  cd "$pkgname-$pkgver"
+
+  python -m build --wheel --no-isolation
+
+  # The privileged helper's shim, from the same generator the .deb, the .rpm
+  # and the development installer call, so all four ship one file with one
+  # history. Signature is `build-helper.sh <output-path> [interpreter]`; the
+  # interpreter is omitted because its default is /usr/bin/python3, which is
+  # exactly what an Arch system install needs - a venv path would be a helper
+  # pkexec refuses. Invoked with sh, as debian/rules and the spec do.
+  #
+  # After the wheel, not before: build-helper.sh writes its output file but
+  # does not create the directory holding it, and dist/ is python -m build's.
+  sh packaging/build-helper.sh dist/glimta-scan-helper
+
+  # The second privileged helper (glimta/core/authorize.py), from its own
+  # small generator script - see packaging/build-authorize-helper.sh for why
+  # it is not a parameter on build-helper.sh instead.
+  sh packaging/build-authorize-helper.sh dist/glimta-scan-authorize-helper
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+
+  # Tested against what package() will ship, not against the source tree.
+  # The wheel is installed into a throwaway root and put on PYTHONPATH, so the
+  # metadata the suite reads is the metadata the user gets: tests/test_version.py
+  # asks importlib.metadata.version("glimta") for the version and compares it
+  # with pyproject.toml, and against a bare source tree that lookup depends on
+  # whatever glimta.egg-info a build happened to leave behind - a green check
+  # for a reason no packaging file states.
+  #
+  # _purelib comes from the same interpreter that will do the install, so the
+  # two halves of the path cannot disagree about where site-packages is.
+  #
+  # Note what this does NOT do: `python -m pytest` still puts the source root on
+  # sys.path FIRST, so the MODULES under test come from the source tree while
+  # the METADATA comes from the installed copy. That hybrid is deliberate and is
+  # what makes both halves work at once - fixtures/, packaging/ and debian/ sit
+  # beside the source and are not in the wheel, so a pure installed-copy run
+  # would need Fedora's %check symlink; see packaging/rpm/glimta.spec.
+  local _testroot="$srcdir/_check_install"
+  python -m installer --destdir="$_testroot" dist/*.whl
+
+  local _purelib
+  _purelib=$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
+
+  PYTHONPATH="${_testroot}${_purelib}" python -m pytest tests/ -q
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+
+  python -m installer --destdir="$pkgdir" dist/*.whl
+
+  # The authorised helper, at the one path polkit names.
+  install -Dm755 dist/glimta-scan-helper "$pkgdir/usr/libexec/glimta-scan-helper"
+
+  # [project.scripts] declares glimta-scan-helper alongside glimta and
+  # glimta-scan, so the installer just wrote a third console script into
+  # /usr/bin. That copy is deleted: pkexec runs the path the action names, so
+  # an unauthorised second helper under a runnable-looking name is exactly what
+  # should not ship. debian/rules and glimta.spec each delete it too.
+  rm -f "$pkgdir/usr/bin/glimta-scan-helper"
+
+  # The second privileged helper and its own action, net.glimta.authorize -
+  # same reasoning as the pair above.
+  install -Dm755 dist/glimta-scan-authorize-helper \
+    "$pkgdir/usr/libexec/glimta-scan-authorize-helper"
+  rm -f "$pkgdir/usr/bin/glimta-scan-authorize-helper"
+
+  install -Dm644 packaging/polkit/net.glimta.scan.policy \
+    "$pkgdir/usr/share/polkit-1/actions/net.glimta.scan.policy"
+  install -Dm644 packaging/polkit/net.glimta.authorize.policy \
+    "$pkgdir/usr/share/polkit-1/actions/net.glimta.authorize.policy"
+  install -Dm644 packaging/net.glimta.Glimta.desktop \
+    "$pkgdir/usr/share/applications/net.glimta.Glimta.desktop"
+  # The glimta-desktop window's launcher. The installer already wrote
+  # /usr/bin/glimta-desktop from [project.scripts]; unlike the .deb and .rpm
+  # there is nothing to move, because Arch ships one package - the GUI libs are
+  # just optdepends. The menu entry is named "Glimta (Window)" so it is not a
+  # second identical "Glimta".
+  install -Dm644 packaging/net.glimta.Glimta.Window.desktop \
+    "$pkgdir/usr/share/applications/net.glimta.Glimta.Window.desktop"
+
+  # ICON SIZE LIST - MUST BE KEPT IN STEP WITH debian/rules (ICON_SIZES),
+  # packaging/rpm/glimta.spec (%install) and tests/test_packaging.py:45
+  # (ICON_SIZES). This is the FOURTH independent copy, and unlike the other
+  # three it is not covered by a test: test_both_packagings_install_the_same_sizes
+  # reads debian/rules and the spec, and does not know this file exists. A size
+  # added here alone, or dropped here alone, drifts silently.
+  #
+  # The renaming is the whole job: the sources are icon-teal-<size>.png and
+  # every one has to arrive as net.glimta.Glimta.png - the name the .desktop
+  # file's Icon= asks the theme for - in a directory named after its size.
+  for size in 16 22 24 32 48 64 128 256 512; do
+    install -Dm644 "packaging/icons/png/icon-teal-$size.png" \
+      "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/net.glimta.Glimta.png"
+  done
+  install -Dm644 packaging/icons/svg/icon-teal.svg \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/net.glimta.Glimta.svg"
+}

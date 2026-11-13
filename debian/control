@@ -1,0 +1,91 @@
+Source: glimta
+Section: net
+Priority: optional
+Maintainer: Glimta <maintainer@glimta.app>
+# python3-fastapi and python3-uvicorn are here as well as in Depends: the test
+# suite runs during the build and imports them. Found the hard way - eight test
+# files failed to collect with ModuleNotFoundError on the first real build.
+# python3-watchfiles is build-time only, and deliberately NOT in Depends: one
+# test starts --reload for real and asserts the watcher thread comes up. With
+# watchfiles absent that code warns and continues, so the test fails - which is
+# how the second real build found this. Recommends: below is unchanged; a user
+# who never passes --reload still does not need the package.
+#
+# desktop-file-utils is nothing the build itself calls; it is there for the
+# suite the build runs. test_desktop_file_validate_accepts_it asks the tool
+# that implements the desktop-entry specification whether our .desktop file is
+# valid, and skips when it is not installed - and a skip is the failure worth
+# naming, because it is silent. glimta.spec has listed it since it was written,
+# so until this line the same file was validated on Fedora and not on Debian.
+# It cost nothing so far only because the machines that ran the build happened
+# to have the tool for unrelated reasons; a clean runner has no such accident.
+# Kept in step with the spec's BuildRequires by a test.
+Build-Depends: debhelper-compat (= 13),
+               dh-python,
+               pybuild-plugin-pyproject,
+               python3-all,
+               python3-setuptools,
+               python3-pytest,
+               python3-httpx,
+               desktop-file-utils,
+               python3-fastapi,
+               python3-uvicorn,
+               python3-watchfiles
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+Homepage: https://glimta.app
+
+Package: glimta
+Architecture: all
+Depends: ${python3:Depends},
+         ${misc:Depends},
+         iw,
+         pkexec,
+         python3-fastapi,
+         python3-uvicorn
+Recommends: python3-watchfiles
+# No hicolor-icon-theme dependency, on purpose, and NOT an oversight carried
+# over from the .rpm - which does need one. The difference is dpkg's, not the
+# icon spec's: rpm requires every directory in the payload to have an owning
+# package, so a Fedora package dropping files into /usr/share/icons/hicolor/*
+# must depend on whoever owns those directories. dpkg has no such rule - each
+# .deb creates the directories it needs and dpkg removes them when the last
+# package using them goes. Checked against the archive rather than assumed:
+# of the installed packages here that ship a hicolor apps icon (apport,
+# byobu, modemmanager, vim-common), not one depends on or recommends
+# hicolor-icon-theme.
+Description: Simple, honest WiFi scanning and analysis for Linux
+ Glimta scans the wireless networks around you and shows what is actually
+ there: signal strength, channel, width, generation and how crowded each band
+ is. It reads what iw reports and nothing more - a field it cannot determine
+ is shown as unknown rather than guessed or interpolated.
+ .
+ The interface is a local web page, served on 127.0.0.1 and opened in your
+ browser; there is also a command-line scanner. Scanning needs privilege, and
+ Glimta asks for it through polkit rather than installing a sudoers rule.
+
+# A separate binary package, not a Recommends on glimta, because APT installs
+# Recommends by default: a Recommends would drag the whole GUI stack -
+# python3-gi, gir1.2-webkit-6.0 and the WebKitGTK/GTK/libsoup libraries behind
+# it, hundreds of MB - onto every headless server that only wanted the web
+# command. watchfiles was a fair Recommends because it is one small package;
+# this is not. --no-install-recommends is the minority.
+Package: glimta-desktop
+Architecture: all
+# glimta-desktop bundles nothing - it runs the `glimta` command from the base
+# package as a child process - so it needs that exact version beside it.
+# gi.require_version("Gtk", "4.0") is called in glimta/desktop/main.py, but
+# gir1.2-gtk-4.0 is NOT listed: gir1.2-webkit-6.0 depends on it, and the
+# uvicorn[standard] decision was to not write dependencies another one already
+# pulls. gir1.2-glib-2.0 (the Gio typelib) comes the same way, via python3-gi.
+Depends: ${misc:Depends},
+         glimta (= ${binary:Version}),
+         python3-gi,
+         gir1.2-webkit-6.0
+Description: Glimta in a desktop window
+ A GTK4 window that shows the Glimta web interface without a browser tab. It
+ starts the same glimta server as a child process and points a WebKitGTK view
+ at it, so there is one server and one interface, not two.
+ .
+ Optional: the base glimta package opens the interface in your browser and
+ needs none of the GUI libraries this package pulls in.

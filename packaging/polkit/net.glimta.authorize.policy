@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+
+  <vendor>Glimta</vendor>
+  <vendor_url>https://glimta.app</vendor_url>
+
+  <!--
+    A second, separate action from net.glimta.scan. This one authorises a
+    single write: `glimta-scan-authorize grant` or `... revoke` changing
+    /etc/polkit-1/rules.d/45-glimta-scan.rules, which is the file that later
+    lets net.glimta.scan stop asking for a password. It deliberately does not
+    rely on the generic org.freedesktop.policykit.exec fallback that pkexec
+    would otherwise use for an unlisted program - a user deciding whether to
+    permanently loosen scanning should read a message about that, not a
+    generic "run a program as root" prompt.
+
+    The id is net.glimta.authorize and is not expected to change, for the same
+    reason net.glimta.scan's comment gives: an action id ends up in packages,
+    documentation and rules written by administrators, so it is one of the few
+    names here that cannot be renamed later.
+  -->
+  <action id="net.glimta.authorize">
+    <description>Authorise Glimta to scan without a password prompt every time</description>
+    <description xml:lang="tr">Glimta'yı her seferinde parola istemeden taramaya yetkilendir</description>
+    <description xml:lang="sv">Ge Glimta behörighet att skanna utan lösenordsfråga varje gång</description>
+    <description xml:lang="de">Glimta autorisieren, damit es ohne wiederholte Passwortabfrage scannen kann</description>
+    <message>Authentication is required to let Glimta scan for wireless networks on this account without asking again</message>
+    <message xml:lang="tr">Glimta'nın bu hesapta yeniden sormadan kablosuz ağları taraması için kimlik doğrulama gerekiyor</message>
+    <message xml:lang="sv">Autentisering krävs för att låta Glimta skanna efter trådlösa nätverk på det här kontot utan att fråga igen</message>
+    <message xml:lang="de">Eine Authentifizierung ist erforderlich, damit Glimta auf diesem Konto ohne erneute Nachfrage nach WiFi-Netzwerken scannen darf</message>
+
+    <defaults>
+      <!--
+        auth_admin everywhere, with no _keep. Unlike net.glimta.scan this is
+        not something a user repeats while walking around a building - it
+        changes system authorisation (a file under /etc) and runs once, so the
+        session-lasting exception net.glimta.scan uses for repeated scans does
+        not apply here.
+      -->
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/glimta-scan-authorize-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
+  </action>
+
+</policyconfig>

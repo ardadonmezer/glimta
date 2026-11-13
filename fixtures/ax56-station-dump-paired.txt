@@ -1,0 +1,33 @@
+Station 04:d9:f5:a5:cb:84 (on wlx025a563e91c4)
+	authorized:	yes
+	authenticated:	yes
+	associated:	yes
+	preamble:	long
+	WMM/WME:	yes
+	MFP:		yes
+	TDLS peer:	no
+	inactive time:	2085 ms
+	rx bytes:	533081
+	rx packets:	3167
+	tx bytes:	13877
+	tx packets:	108
+	tx retries:	0
+	tx failed:	0
+	beacon loss:	0
+		beacon rx:	1099
+	rx drop misc:	60
+	signal:  	-59 [-61, -58] dBm
+	signal avg:	-59 [-61, -57] dBm
+	beacon signal avg:	-59 dBm
+	tx bitrate:	650.0 MBit/s VHT-MCS 7 80MHz short GI VHT-NSS 2
+	tx duration:	0 us
+	rx bitrate:	702.0 MBit/s VHT-MCS 8 80MHz VHT-NSS 2
+	rx duration:	0 us
+	DTIM period:	1
+	beacon interval:100
+	short slot time:yes
+	connected time:	118 seconds
+	associated at [boottime]:	86555.621s
+	associated at:	1700048124371 ms
+	current time:	1700048236951 ms
+

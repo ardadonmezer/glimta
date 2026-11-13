@@ -1,0 +1,23 @@
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+# Kept on purpose: a local secrets file is never committed.
+.env
+*.log
+.coverage
+
+# dpkg-buildpackage / debhelper / pybuild build artefacts
+/.pybuild/
+/debian/tmp/
+/debian/glimta/
+/debian/glimta-desktop/
+/debian/files
+/debian/*.substvars
+/debian/*.debhelper
+/debian/.debhelper/
+/debian/debhelper-build-stamp
+/debian/generated/

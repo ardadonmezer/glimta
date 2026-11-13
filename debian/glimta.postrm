@@ -1,0 +1,22 @@
+#!/bin/sh
+# This package's first maintainer script. It exists for exactly one file:
+# /etc/polkit-1/rules.d/45-glimta-scan.rules, which glimta-scan-authorize
+# writes at runtime (see glimta/core/authorize.py) and which dpkg never
+# installed - so dpkg will never remove it either. Left behind, it would
+# permanently authorise unattended scanning for whichever account granted it,
+# on a machine that no longer has Glimta installed to explain why.
+#
+# Gated on remove|purge, not upgrade: a version upgrade must not undo a grant
+# the user made under the previous version.
+
+set -e
+
+case "$1" in
+    remove|purge)
+        rm -f /etc/polkit-1/rules.d/45-glimta-scan.rules
+        ;;
+esac
+
+#DEBHELPER#
+
+exit 0
