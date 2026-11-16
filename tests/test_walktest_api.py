@@ -1073,7 +1073,10 @@ def test_a_dotdot_walktest_id_over_http_is_404_and_deletes_nothing():
         assert client.get("/api/walktests/%2E%2E").status_code == 404
 
         collapsed = client.delete("/api/walktests/..")
-        assert collapsed.request.url.raw_path == b"/api"  # the client, not the server
+        # The client, not the server. Starlette 0.31.1's TestClient (Ubuntu
+        # 24.04) joins the path onto base_url, whose dot-segment removal
+        # keeps the slash: b"/api/". Later ones send b"/api".
+        assert collapsed.request.url.raw_path in (b"/api", b"/api/")
 
         assert site_dir.is_dir()
         assert sorted(str(p) for p in site_dir.rglob("*")) == before

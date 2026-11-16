@@ -46,6 +46,9 @@ def fake_uvicorn(monkeypatch):
         def run(self, sockets=None):
             handed_over["sockets"] = sockets
 
+        def handle_exit(self, sig, frame):  # main() wraps it to see Ctrl-C
+            pass
+
     monkeypatch.setattr(uvicorn, "Server", FakeServer)
     return handed_over
 
@@ -787,16 +790,12 @@ def test_main_configures_logging_before_anything_else():
 # --- Ctrl-C is a quiet exit, code 130 -----------------------------------------
 
 
-def test_sigint_ends_the_server_quietly_with_exit_code_130():
-    """The real server as a child process (mock scanner, no browser), SIGINT
-    once it answers: no traceback on stderr, exit code 130 - the shell's own
-    code for an interrupted command. uvicorn hands the interrupt back to
-    main() after its own shutdown; main() answers it instead of letting it
-    print. NEGATIVE CONTROL: drop the `except KeyboardInterrupt` around
-    server.run() and the exit code is -2 (killed by SIGINT) with a traceback.
-    The child gets SIGINT's default disposition explicitly: a test runner
-    started in the background has it ignored, and the child would inherit
-    that and shrug the signal off."""
+def _serve_until(signum: int) -> tuple[int, str]:
+    """The real server as a child process (mock scanner, no browser), sent
+    ``signum`` once it answers: its exit code and stderr. The child gets
+    SIGINT's default disposition explicitly: a test runner started in the
+    background has it ignored, and the child would inherit that and shrug
+    the signal off."""
     import re
     import signal
     import socket
@@ -825,14 +824,45 @@ def test_sigint_ends_the_server_quietly_with_exit_code_130():
         else:
             proc.kill()
             pytest.fail("the server never answered: " + proc.communicate(timeout=5)[1][-500:])
-        proc.send_signal(signal.SIGINT)
+        proc.send_signal(signum)
         _out, err = proc.communicate(timeout=20)
     finally:
         if proc.poll() is None:
             proc.kill()
-    assert proc.returncode == 130, (proc.returncode, err[-800:])
-    assert "Traceback" not in err and "KeyboardInterrupt" not in err, err[-800:]
     assert re.search(r"^Glimta: http://127\.0\.0\.1:\d+/$", err, re.M), err  # it did start normally
+    return proc.returncode, err
+
+
+def test_sigint_ends_the_server_quietly_with_exit_code_130():
+    """SIGINT once the server answers: no traceback on stderr, exit code
+    130 - the shell's own code for an interrupted command - on every uvicorn
+    Glimta supports. A recent uvicorn hands the interrupt back to main()
+    after its own shutdown, and main() answers it instead of letting it
+    print; uvicorn 0.27.1 (Ubuntu 24.04) returns from run() instead, and
+    main() knows it was SIGINT from the signals it saw uvicorn's handler
+    receive. NEGATIVE CONTROLS: drop the `except KeyboardInterrupt` around
+    server.run() and a recent uvicorn's exit code is -2 (killed by SIGINT)
+    with a traceback; drop the `signal.SIGINT in received` return and
+    0.27.1's is 0."""
+    import signal
+
+    code, err = _serve_until(signal.SIGINT)
+    assert code == 130, (code, err[-800:])
+    assert "Traceback" not in err and "KeyboardInterrupt" not in err, err[-800:]
+
+
+def test_sigterm_is_not_reported_as_an_interrupt():
+    """SIGTERM - what the desktop window's terminate() sends - is not Ctrl-C:
+    never 130, and no traceback. Its code is uvicorn's own and differs by
+    version (0.27.1 returns from run(), 0; a recent uvicorn re-raises the
+    signal after shutdown, -15), so either is accepted and 130 is not.
+    NEGATIVE CONTROL: return 130 for any signal received and 0.27.1 fails
+    here."""
+    import signal
+
+    code, err = _serve_until(signal.SIGTERM)
+    assert code != 130 and code in (0, -signal.SIGTERM), (code, err[-800:])
+    assert "Traceback" not in err, err[-800:]
 
 
 def test_the_app_answers_the_host_it_was_told_to_listen_on(fake_uvicorn, no_browser):
@@ -844,4 +874,6 @@ def test_the_app_answers_the_host_it_was_told_to_listen_on(fake_uvicorn, no_brow
     from glimta.web.host_check import LocalHostOnly
 
     [check] = [m for m in app.user_middleware if m.cls is LocalHostOnly]
-    assert check.kwargs == {"extra_host": serve.DEFAULT_HOST}
+    # Starlette 0.31 (Ubuntu 24.04) keeps them as .options, later ones as .kwargs.
+    options = check.kwargs if hasattr(check, "kwargs") else check.options
+    assert options == {"extra_host": serve.DEFAULT_HOST}

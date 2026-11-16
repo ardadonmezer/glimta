@@ -13,6 +13,7 @@ the developer's real ``~/.config`` would overwrite their real device token.
 
 from __future__ import annotations
 
+import inspect
 import logging
 import os
 import shlex
@@ -87,15 +88,44 @@ import fastapi.testclient  # noqa: E402
 import starlette.testclient  # noqa: E402
 
 
+#: Whether this Starlette's TestClient takes a ``client=`` peer address.
+#: Older ones - 0.31.1, what Ubuntu 24.04 ships - do not; there the peer is
+#: set by _WithPeer below instead.
+_TAKES_CLIENT = "client" in inspect.signature(starlette.testclient.TestClient.__init__).parameters
+
+
+class _WithPeer:
+    """The app as seen from ``peer``: every http and websocket request's
+    scope carries that address as its client. Lifespan passes untouched."""
+
+    def __init__(self, app, peer):
+        self.app = app
+        self.peer = peer
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            scope = {**scope, "client": self.peer}
+        await self.app(scope, receive, send)
+
+
 class _LocalTestClient(starlette.testclient.TestClient):
     """Speaks as this machine twice over: Host 127.0.0.1 (above), and a
     loopback peer address - Starlette's default peer is ("testclient",
     50000), which glimta.web.local_only rightly does not treat as this
-    computer. A test about the network passes its own ``client=``."""
+    computer. A test about the network passes its own ``client=``.
+
+    On a Starlette whose TestClient has no ``client`` parameter the address
+    goes in through _WithPeer, and ``.app`` is set back to the app the test
+    gave, which is what tests read state from."""
 
     def __init__(self, app, base_url="http://127.0.0.1", *args, **kwargs):
         kwargs.setdefault("client", ("127.0.0.1", 50000))
-        super().__init__(app, base_url, *args, **kwargs)
+        if _TAKES_CLIENT:
+            super().__init__(app, base_url, *args, **kwargs)
+            return
+        peer = kwargs.pop("client")
+        super().__init__(_WithPeer(app, peer), base_url, *args, **kwargs)
+        self.app = app
 
 
 fastapi.testclient.TestClient = _LocalTestClient

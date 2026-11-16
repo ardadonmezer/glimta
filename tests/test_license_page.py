@@ -27,6 +27,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.responses import HTMLResponse
@@ -37,6 +38,7 @@ from glimta.core.license_state import DEFAULT_DEVICE_LABEL, LicenseState, save
 from glimta.core.scanner.mock import MockScanner
 from glimta.web.app import INDEX_HTML, create_app
 
+from browser_run import BROWSER_TZ
 from test_license_client import (  # noqa: F401  (fixtures used by name)
     DEVICE,
     KEY,
@@ -511,7 +513,9 @@ def test_an_active_promo_is_a_trial_with_its_end_date(server_url):
 def test_a_promo_ending_within_two_days_says_the_time_too(server_url):
     ends = (datetime.now(timezone.utc) + timedelta(hours=20)).replace(microsecond=0)
     dom = _promo_page(server_url, promo(promo_ends_at=ends.isoformat().replace("+00:00", "Z")))
-    assert _text(dom, "license-status-line") == f"Trial \u2014 ends {ends.astimezone().strftime('%Y-%m-%d %H:%M')}."
+    # The page says it in the browser's zone, not this process's.
+    local = ends.astimezone(ZoneInfo(BROWSER_TZ))
+    assert _text(dom, "license-status-line") == f"Trial \u2014 ends {local.strftime('%Y-%m-%d %H:%M')}."
 
 
 def test_an_ended_promo_says_so_and_is_community_again(server_url):

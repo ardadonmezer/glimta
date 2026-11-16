@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -489,6 +490,18 @@ def main(argv: list[str] | None = None) -> int:
     server = uvicorn.Server(
         uvicorn.Config(app, host=args.host, port=args.port, log_level="warning")
     )
+    # The signals uvicorn's own handler received. Every uvicorn this runs on
+    # installs server.handle_exit(sig, frame) as that handler when serve()
+    # starts, looking the method up on the instance then, so a wrapper set
+    # here sees each signal and passes it on unchanged.
+    received: list[int] = []
+    handle_exit = server.handle_exit
+
+    def record_and_handle_exit(sig, frame):
+        received.append(sig)
+        handle_exit(sig, frame)
+
+    server.handle_exit = record_and_handle_exit
     try:
         server.run(sockets=[sock])
     except KeyboardInterrupt:
@@ -500,6 +513,12 @@ def main(argv: list[str] | None = None) -> int:
         # an error: quiet, and the shell's own code for "interrupted", 130.
         # SIGTERM is not touched - uvicorn re-raises it after shutdown and
         # the process ends by it, as the desktop window's terminate() expects.
+        return 130
+    # An older uvicorn - 0.27.1, what Ubuntu 24.04 ships - hands nothing
+    # back: run() returns after the shutdown whichever signal asked for it.
+    # Ctrl-C still ends with 130 there; SIGTERM keeps returning 0, as it
+    # always has on that version.
+    if signal.SIGINT in received:
         return 130
     return 0
 

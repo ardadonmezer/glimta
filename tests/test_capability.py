@@ -9,6 +9,7 @@ endpoint itself."""
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -217,14 +218,25 @@ def test_the_endpoint_leaks_nothing(make, names, ssids):
 # --- the endpoint -------------------------------------------------------------------
 
 
-def test_the_endpoint_on_the_recorded_two_card_machine():
+def test_the_endpoint_on_the_recorded_two_card_machine(monkeypatch):
+    # Not root, decided here: a package build can run the suite as root.
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
     obj = TestClient(two_card_app()).get("/api/capabilities").json()
     assert [a["card"] for a in obj["adapters"]] == ["card_1", "card_2"]
     assert all(a["channels"] is not None for a in obj["adapters"])  # both phys recorded
     assert all(a["radio"] == "unknown" for a in obj["adapters"])   # no sysfs root given
-    # direct scanning, not root (the suite does not run as root)
+    # direct scanning, not root
     assert measurement(obj)["reason"] == "permission_insufficient"
     assert obj["tools"]["past_scan"]["reason"] == "no_data"
+
+
+def test_the_endpoint_running_as_root_scans_directly(monkeypatch):
+    """The same machine with the server running as root (uid 0): direct
+    scanning needs no permission it lacks, so a new measurement is there."""
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    obj = TestClient(two_card_app()).get("/api/capabilities").json()
+    assert measurement(obj)["reason"] is None
+    assert measurement(obj)["available"] is True
 
 
 def test_the_endpoint_sees_records_and_activity(tmp_path):
