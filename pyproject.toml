@@ -22,7 +22,9 @@ classifiers = [
 ]
 # Lower bounds, and only lower bounds. They are the versions Ubuntu 24.04
 # packages, measured rather than guessed: the whole suite passes against
-# fastapi 0.101.0 / starlette 0.31.1 / uvicorn 0.27.1, so a distribution build
+# fastapi 0.101.0 / starlette 0.31.1 / uvicorn 0.27.1 (run 2026-11-16 in an
+# ubuntu:24.04 container with the archive's python3-* packages, Python 3.12.3,
+# httpx 0.26.0, pytest 7.4.4; browser tests skip there), so a distribution build
 # can satisfy these from the archive instead of vendoring wheels. No upper
 # bound - nothing here pins behaviour we would notice breaking.
 #
@@ -33,7 +35,8 @@ classifiers = [
 # free, because RPM can express it: the generated
 # Requires: python3.14dist(uvicorn[standard]) made all six mandatory and made
 # the spec's hand-written Recommends: python3-watchfiles a dead letter. Only
-# watchfiles is ever wanted, only for --reload, and it is below in [reload].
+# watchfiles is ever wanted, only for --reload, and it is below in [reload] -
+# and in [dev], because the test suite starts --reload for real.
 dependencies = [
     "fastapi>=0.101",
     "uvicorn>=0.27",

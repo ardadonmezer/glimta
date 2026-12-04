@@ -31,18 +31,18 @@
 #
 #
 # WHAT THIS FILE DID NOT KNOW, AND WHAT ANSWERED IT. Written without a run -
-# the development machine is WSL2 with no debhelper, no rpmbuild and no Actions
-# runner - so nine things below were assumptions with a comment each at the
-# step that would test them. Four dispatch runs settled all nine, a tenth was
-# named for the one path a dispatch cannot reach, and the first real tag
-# settled that too.
+# the machine it was written on had no debhelper, no rpmbuild and no Actions
+# runner at the time - so nine things below were assumptions with a comment
+# each at the step that would test them. Four dispatch runs settled all nine,
+# a tenth was named for the one path a dispatch cannot reach, and the first
+# real tag settled that too.
 #
-# Items 1-10 are CLOSED - not a list of what is unknown but a record of what
+# Items 1-11 are CLOSED - not a list of what is unknown but a record of what
 # was learned, kept for the next person who asks why a line is written the way
-# it is. Item 11 is OPEN: the source tarball asset was added for the AUR
-# package after run 5, and the rule this file set for itself is that anything
-# added later starts the list over - an item, a step comment, and a run that
-# answers it. Two of the three are done; the run is not.
+# it is. Item 11 is the rule this file set for itself at work: the source
+# tarball asset was added for the AUR package after run 5, and anything added
+# later starts the list over - an item, a step comment, and a run that answers
+# it. Runs 7 and 8 answered it.
 #
 #   RUN 1  jobs=rpm, 0.0.2, 41s, FAILED at the tarball step - git refused the
 #          workspace (unknown 9, which was not on this list until it happened).
@@ -58,6 +58,17 @@
 #          time. Both builds in parallel (rpm 61s, deb 59s), then the release
 #          job (13s). Closed 10, the only path a dispatch cannot reach, and
 #          published the release this workflow exists to produce.
+#   RUN 6  jobs=both, 0.0.2, FAILED in both builds' own test step (rpm 4m3s,
+#          deb 15m5s) - nothing on this list: the suite assumed newer
+#          packages than Ubuntu 24.04's archive has, and a non-root user,
+#          which the Fedora container is not. Fixed in the tests and the
+#          application before the tag.
+#   RUN 7  jobs=both, 0.0.2, GREEN (deb 19m44s, rpm 5m48s), artifacts deb,
+#          rpm and source. Closed the first point of 11.
+#   RUN 8  tag v0.1.0, event=push, GREEN (rpm 3m10s, deb 20m13s, release
+#          26s). Closed the other two - the count and the attachment live in
+#          the release job, which only a tag reaches - and published v0.1.0
+#          with its five assets.
 #
 # Run 3 is the one worth remembering. The failure was not in this file at all:
 # dh-python's pybuild exports http_proxy=http://127.0.0.1:9/ to keep a build
@@ -136,29 +147,27 @@
 #      some 700 bytes larger than run 2's, which is what a rebuild from a newer
 #      tree looks like and not a surprise: the tarball carries tests/ and the
 #      regression test added in 5e3a736.
-#  11. OPEN. The source tarball asset, added for the AUR package. Everything
-#      about it is reasoned from runs 1-5 rather than observed, so three
-#      things are unverified:
-#        - whether `cp` from %{_topdir}/SOURCES and the second upload-artifact
-#          put glimta-<version>.tar.gz where the release job's download finds
-#          it. Run 5 proved the mechanism for two artifacts; this is a third
-#          of the same kind, which is why it is expected to work and still
-#          named here;
-#        - whether the dist count of 3 is right. It was 2 and correct in run
-#          5, and an exact count is a check that fails when something extra
-#          appears - so raising it is the only way to add an asset, and the
-#          only way to get it wrong is to raise it by the wrong amount;
-#        - whether action-gh-release attaches a .tar.gz beside the packages.
-#          fail_on_unmatched_files: true turns a missed glob into a failed job
-#          rather than a Release with a hole in it, which is the same
-#          protection the other two globs already have.
-#      A workflow_dispatch with jobs=rpm answers the first two - the release
-#      job is excluded from a dispatch by design, so the third needs a tag.
-#      Locally simulated in full (clone, inject, git ls-files | tar, stage,
-#      assert): the tarball carries debian/, packaging/rpm/ and fixtures/, its
-#      pyproject.toml declares the injected version rather than the committed
-#      0.1.0, and tests/test_packaging.py passes unpacked from it - 66 passed,
-#      2 skipped. A simulation is not a run, which is why this item is open.
+#  11. CLOSED, runs 7 and 8 (dispatch 43946169498, tag 43950200989). The
+#      source tarball asset, added for the AUR package. Everything about it
+#      was reasoned from runs 1-5 rather than observed, so three things were
+#      named in advance, and the two runs answered all three:
+#        - the tarball is staged: `cp` from %{_topdir}/SOURCES and the second
+#          upload-artifact put glimta-<version>.tar.gz where the release
+#          job's download finds it - the dispatch lists a "source" artifact
+#          beside deb and rpm;
+#        - the exact dist count is right, and it is 5, not the 3 this item
+#          used to name: the count moved from 3 to 5 when the desktop
+#          packages were added (980eca3), and the tag run's release job,
+#          which asserts exactly 5 files, passed;
+#        - action-gh-release attaches the .tar.gz: Release v0.1.0 carries
+#          glimta-0.1.0.tar.gz (2734237 bytes) beside the four packages -
+#          draft=false, prerelease=false.
+#      The first rehearsal, run 6 (43930630142), failed in both builds' own
+#      test step for reasons outside this item - tests on Ubuntu 24.04's
+#      packages and as root - and was fixed before the tag. Unpacked, the
+#      published tarball is the tag's tree file for file (333 files, the
+#      same content) and its pyproject.toml declares 0.1.0, as the local
+#      simulation that kept this item open had said it would.
 
 name: release
 

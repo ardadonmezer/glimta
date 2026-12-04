@@ -1,4 +1,4 @@
-# Glimta client <-> server contract, v1.9 (public edition)
+# Glimta client <-> server contract, v1.13 (public edition)
 
 The contract between the Glimta client and the Glimta server: the
 endpoints, the request and response shapes, the error codes and the
@@ -9,7 +9,7 @@ its number and says so.
 ## 1. General
 
 - Base: `https://<host>/v1/...`; the production domain is set at
-  launch. The document version (v1.9) is not part of the path; the path
+  launch. The document version (v1.13) is not part of the path; the path
   stays `/v1`.
 - JSON, UTF-8. Every response carries `server_version` (short git hash of
   the deployed server), error bodies included:
@@ -82,18 +82,21 @@ status `inactive`. Promo licenses have no grace period.
   28th, 29th or 30th in shorter months). Unused credit does not carry
   over.
 - Each Hedy request is charged after it completes, by what it used.
-  `remaining_usd` is rounded down to cents.
+- No answer carries an amount of money (v1.11): no balance, no charge,
+  no price. The client gets the share of the credit left
+  (`remaining_pct`) and the date it renews (`period_resets_at`).
 - `remaining_pct`: the remaining credit as a share of the period's
   credit, an integer, rounded down (floor) and clamped to 0..100.
   `null` when the monthly credit is 0 (not configured). It is in every `credit` object: <License>.credit in 5.1
   and 5.3, the 5.7 200 answer, and the 5.7 `credit_exhausted` body.
-  Clients show this percentage, never an amount; `remaining_usd` stays
-  for diagnostics.
+  Clients show this percentage. (`remaining_usd`, the amount left, was
+  removed in v1.11; no client read it.)
 - Every answered request is charged, whatever the answer says (a short
   refusal of an off-topic question included). The server does not
   inspect answers.
 - A Hedy request is one turn (5.7). Not charged: `upstream_unavailable`,
-  `server_error`, `rate_limited`, and a `declined` turn (5.7.5).
+  `server_error`, `rate_limited`, `region_unavailable`, and a
+  `declined` turn (5.7.5).
   Counted toward the daily cap: every request the model returned a
   result for - an answer, a tool request, a declined turn, and an
   answer that was cut off or not in the required shape. Not counted:
@@ -144,13 +147,12 @@ Errors: `invalid_request`, `invalid_license_key`, `device_not_found`,
       "period_end": "<ISO8601>|null",
       "cancels_at": "<ISO8601>|null",
       "grace_ends_at": "<ISO8601>|null",
-      "credit": { "remaining_usd": "3.87", "remaining_pct": 96,
-                  "period_resets_at": "<ISO8601>" },
+      "credit": { "remaining_pct": 96, "period_resets_at": "<ISO8601>" },
       "daily": { "used": 3, "limit": 20, "resets_at": "<ISO8601>" },
       "activations": { "used": 2, "limit": 3 },
       "server_version": "abc1234" }
 
-Money amounts are decimal strings (no floats). `plan` and `period_end`
+No field carries an amount of money (section 4). `plan` and `period_end`
 may be null; the client shows a null value as unknown.
 `credit.remaining_pct` (section 4) may be null; the client then shows no
 credit line rather than a guessed one.
@@ -383,8 +385,8 @@ An unknown value is treated as "unknown", never refused.
             | { "declined": { "category": <string> | null } },
       "sources": { "<id>": { "title", "publisher", "url" }, ... },
       "prompt_version": "<12 hex characters>",
-      "usage": { "cost_usd" },
-      "credit": { "remaining_usd", "remaining_pct", "period_resets_at" },
+      "usage": { },
+      "credit": { "remaining_pct", "period_resets_at" },
       "daily": { "used", "limit", "resets_at" },
       "server_version" }
 
@@ -392,21 +394,29 @@ An unknown value is treated as "unknown", never refused.
 - `prompt_version`: a short hash of the server's instructions; the
   client stores it with the conversation.
 - An answer or a tool request is charged; a declined turn is not.
-  `usage.cost_usd` is a decimal string with 6 decimals.
+- `usage` is an empty object (v1.11). A development or staging server
+  may put `cost_usd` in it (the charge, a decimal string with 6
+  decimals) for testing; a production server never does, and clients
+  do not read it.
 
 Errors: `unauthorized`, `license_inactive`, `credit_exhausted`,
 `daily_limit_reached`, `rate_limited`, `upstream_unavailable`,
-`payload_too_large`, `invalid_request`, `server_error`.
+`payload_too_large`, `invalid_request`, `server_error`,
+`region_unavailable`.
 `credit_exhausted` carries `credit` next to `error`.
 - `invalid_request`: the body breaks 5.7 (turn order, an unknown role, a
   tool turn without its request).
 - `upstream_unavailable`: the model provider could not be reached or
-  failed, or its output was cut off or not in the required shape.
+  failed, or its output was cut off or not in the required shape, or
+  (v1.11) the provider refused the request for a billing problem on the
+  server's account with it.
 - `server_error`: a configuration error on our side (for example the
   provider refuses our request as malformed).
 - `rate_limited`: 429, more than the per-license limit of Hedy
   requests within a minute, or the per-IP burst limit;
   `retry_after_s` next to `error`.
+- `region_unavailable` (v1.10): 451, the request comes from a region
+  where the model provider does not offer service (section 6).
 None of these is charged. An `upstream_unavailable` for an answer
 that was cut off or not in the required shape is counted toward the
 daily cap (section 4); the others are not counted.
@@ -458,6 +468,7 @@ field next to `error`: `rate_limited` -> `retry_after_s`,
 | upstream_unavailable   | 503  | model provider unreachable                 |
 | unsupported_client     | 426  | client version too old                     |
 | server_error           | 500  |                                            |
+| region_unavailable     | 451  | Hedy is not offered in this region (v1.10) |
 
 `promo_ended` and `key_expired` (v1.6): `promo_ended` is answered by
 activation (5.1), by a new device at the limit and by Hedy (5.7) once
@@ -465,6 +476,14 @@ the promotion of the license has ended; `GET /v1/license` keeps
 answering, with status `inactive`. `key_expired` is answered only by
 activation, for a promo key that was not activated within its redeem
 window.
+
+`region_unavailable` (v1.10) is answered only by Hedy (5.7): the server
+refuses Hedy requests from regions where the model provider does not
+offer service. It is checked after the per-IP burst limit and before
+the request is authenticated or validated. Nothing is charged and
+nothing counts toward the daily cap. Clients up to 0.1.0 do not know
+this code and show their generic server error; a dedicated message
+comes in a later client release.
 
 An unknown path answers HTTP 404 and a known path with a wrong method
 answers HTTP 405 (with an `Allow` header); both carry code
@@ -486,24 +505,60 @@ forget its activation.
 
 ## 7. Privacy - what the server stores
 
-- Stores, per license: the e-mail address, a hash of the license key,
-  the payment provider's references to the customer and the
-  subscription, the subscription state (plan, period dates, payment
-  status), and the credit and daily counters. Per device: the device id,
-  label and platform, the activation date, the last day it was seen and
-  a hash of its token. Per Hedy request, content-free metadata only:
-  when it was made, its size, the model's token counts and the cost, the
-  `kind`, the model, `prompt_version`, how it ended (a fixed outcome
-  code, never text from the conversation or the model) and how long the
-  model call took. A log of payment events without their payload, and
-  rate-limit counters keyed by hashes of license keys or e-mail
-  addresses, never by IP address.
+- Stores, per license: the e-mail address (none for promo keys), a hash
+  of the license key and when the key e-mail was sent, the payment
+  provider's references to the customer, the subscription and the price,
+  the subscription state (plan, period dates, payment status, a
+  scheduled cancellation), for promo keys the promotion's dates, any
+  credit or daily limit an administrator set for the license, a
+  free-text administrator note, whether it is suspended, and since when
+  it has been inactive (v1.12). The credit and daily counters. Per
+  device: the device id, label and platform, the activation date, the
+  last day it was seen and a hash of its token. Per Hedy request,
+  content-free metadata only: when it was made, its size, the model's
+  token counts (cache writes split by how long the cache keeps them,
+  v1.13) and the cost, the `kind`, the model, `prompt_version`,
+  how it ended (a fixed outcome code, never text from the conversation
+  or the model) and how long the model call took. Per payment: the
+  payment provider's transaction and subscription references, the time,
+  the currency and the amounts (subtotal, tax, total, the provider's
+  fee, earnings); no address, payment method or name. Per refund,
+  chargeback or other adjustment of a payment (v1.13): the payment
+  provider's references to it, to the payment and to the subscription,
+  the license it belongs to, its kind (for example a full or partial
+  refund) and state, the currency, the amounts and its dates; never the
+  reason given for it, a name, an address, an e-mail or a payment
+  method. A refund does not change the license by itself. A log of
+  payment events without their payload. A record of every administrator change
+  (who made it, when, and the fields before and after; never a key or
+  token). Rate-limit counters keyed by hashes of license keys or e-mail
+  addresses, or by the license's internal id for the per-minute Hedy
+  limit, never by IP address.
 - Why: to tell a device whether its license is in force, to keep and
-  charge the credit, and to find faults and abuse without reading what
-  was asked or answered.
+  charge the credit, to keep the books, and to find faults and abuse
+  without reading what was asked or answered.
 - Does not store: scan data, the content of Hedy requests or answers,
   IP addresses (beyond transient abuse protection), hostnames, hardware
   identifiers.
+- How long (v1.12), in calendar months: Hedy request metadata, daily
+  counters, credit periods and administrator records are deleted after
+  12 months. A license is deleted 12 months after it stopped being
+  active (past due counts as active until its grace period is over),
+  together with everything that belongs to it, however recent: devices,
+  request metadata, counters and the administrator records about it.
+  It stopped at the end its record shows (cancellation, end of the grace
+  period, end of the promotion, end of an unused promo key's redeem
+  window); where the record shows none (suspended, paused), at the day
+  the server first saw it inactive. A license that becomes active again
+  is not deleted. A subscription license whose subscription is still
+  running at the payment provider (active, past due, paused or in a
+  trial) is not deleted either, however long it has been inactive, for
+  example while suspended (v1.13). Payments, their refunds and other
+  adjustments, and the payment event log are kept for bookkeeping, for
+  a period set separately; when a license is deleted, its payments and
+  their adjustments lose the link to it and keep the subscription
+  reference.
+  Rate-limit counters are deleted after 2 days.
 
 ## 8. Offline behaviour (client)
 
