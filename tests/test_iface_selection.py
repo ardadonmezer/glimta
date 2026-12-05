@@ -258,7 +258,9 @@ def real_scanner(path: Path, link_text: str = "Not connected.\n"):
     from glimta.core.scanner.real import RealScanner
 
     runner = FakeIw(path.read_text(encoding="utf-8"), link_text)
-    return RealScanner(runner=runner, exists=lambda _p: True, sysfs_net=NO_SYSFS), runner
+    # iw_path given: `exists` answers yes to every path here, which would make
+    # the default /usr/sbin/iw, and the calls below are compared as "iw".
+    return RealScanner(runner=runner, iw_path="iw", exists=lambda _p: True, sysfs_net=NO_SYSFS), runner
 
 
 def test_real_scanner_follows_the_connection_while_the_scan_waits_to_be_told():

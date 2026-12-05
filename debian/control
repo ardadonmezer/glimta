@@ -78,7 +78,11 @@ Architecture: all
 # gir1.2-gtk-4.0 is NOT listed: gir1.2-webkit-6.0 depends on it, and the
 # uvicorn[standard] decision was to not write dependencies another one already
 # pulls. gir1.2-glib-2.0 (the Gio typelib) comes the same way, via python3-gi.
-Depends: ${misc:Depends},
+# ${python3:Depends}: /usr/bin/glimta-desktop is a python3 script, and lintian
+# (python3-script-but-no-python3-dep) found the package did not say so;
+# dh_python3 fills it from the script's shebang, as for the base package.
+Depends: ${python3:Depends},
+         ${misc:Depends},
          glimta (= ${binary:Version}),
          python3-gi,
          gir1.2-webkit-6.0

@@ -396,7 +396,8 @@ jobs:
                       ./usr/bin/glimta-scan \
                       ./usr/libexec/glimta-scan-helper \
                       ./usr/share/polkit-1/actions/net.glimta.scan.policy \
-                      ./usr/share/applications/net.glimta.Glimta.desktop; do
+                      ./usr/share/applications/net.glimta.Glimta.desktop \
+                      ./usr/share/metainfo/net.glimta.Glimta.metainfo.xml; do
             grep -qx -- "$path" deb-paths.txt \
               || { echo "::error::${path} is not in ${DEB}"; cat deb-paths.txt; exit 1; }
           done
@@ -643,6 +644,28 @@ jobs:
             }
           ls -l dist
 
+      # The spec's %generate_buildrequires takes the Python build requirements
+      # from pyproject.toml, which `dnf builddep` on the spec above cannot see:
+      # they exist only once %prep has unpacked the tarball. `rpmbuild -br`
+      # runs that far, exits 11 while something it generated is missing, and
+      # writes the list as a .buildreqs.nosrc.rpm that `dnf builddep` can read.
+      # It takes more than one round - the backend (setuptools) has to be
+      # installed before it can name the runtime dependencies - so this loops
+      # until rpmbuild stops answering 11. Measured in containers: fedora:44
+      # took three rounds, almalinux:10 with EPEL and CRB five (it also adds
+      # wheel), so ten leaves room.
+      - name: Install the build dependencies the spec generates
+        run: |
+          TOPDIR=$(rpm --eval '%{_topdir}')
+          for round in 1 2 3 4 5 6 7 8 9 10; do
+            rm -f "${TOPDIR}"/SRPMS/*.buildreqs.nosrc.rpm
+            rc=0
+            rpmbuild -br --define "_topdir ${TOPDIR}" packaging/rpm/glimta.spec || rc=$?
+            [ "$rc" -eq 11 ] || break
+            dnf -y builddep "${TOPDIR}"/SRPMS/*.buildreqs.nosrc.rpm
+          done
+          [ "$rc" -eq 0 ] || { echo "::error::rpmbuild -br still exits ${rc} after ${round} rounds"; exit 1; }
+
       # MEASURED, run 2 (unknown 4): %check reported 848 passed, 3 skipped,
       # with no unpackaged-files warning - so the fixtures symlink was cleaned
       # up before the package was assembled.
@@ -705,7 +728,8 @@ jobs:
                       /usr/bin/glimta-scan \
                       /usr/libexec/glimta-scan-helper \
                       /usr/share/polkit-1/actions/net.glimta.scan.policy \
-                      /usr/share/applications/net.glimta.Glimta.desktop; do
+                      /usr/share/applications/net.glimta.Glimta.desktop \
+                      /usr/share/metainfo/net.glimta.Glimta.metainfo.xml; do
             grep -qx -- "$path" rpm-paths.txt \
               || { echo "::error::${path} is not in ${RPM}"; cat rpm-paths.txt; exit 1; }
           done

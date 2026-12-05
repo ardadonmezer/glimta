@@ -12,7 +12,7 @@
 # is the automation; a CI step that rewrites this line is still worth having,
 # but it is not what stops the drift.
 Name:           glimta
-Version:        0.1.0
+Version:        0.1.1
 Release:        1%{?dist}
 Summary:        Simple, honest WiFi scanning and analysis for Linux
 
@@ -24,31 +24,21 @@ Source0:        %{name}-%{version}.tar.gz
 BuildArch:      noarch
 
 BuildRequires:  python3-devel
-BuildRequires:  pyproject-rpm-macros
-# The build backend, which nothing in this file names: pyproject.toml's
-# [build-system] asks for setuptools and points build-backend at
-# setuptools.build_meta, and %%pyproject_wheel below does nothing but call it.
-# Without the package %%build stops at that import. Easy to leave out for the
-# same reason it is easy to leave out of a mental model - the dependency is
-# reached through pyproject.toml rather than written here - and easy to leave
-# out twice, because any machine that has already built a Python package has
-# setuptools installed and cannot fail this way. That is exactly how it hid:
-# the omission was noticed while the Fedora 44 build tools were being
-# installed by hand, and the line never reached the spec. A clean
-# buildroot populated from this file alone - dnf builddep, mock, koji - would
-# have found it. debian/control carries the same package for the same reason,
-# and a test now holds the two together.
-BuildRequires:  python3-setuptools
+# The rest of the Python build requirements are not written here:
+# %%generate_buildrequires below takes them from pyproject.toml - the build
+# backend from [build-system] (setuptools, and wheel where that setuptools still
+# asks for it) and the runtime dependencies, fastapi and uvicorn, which %%check
+# imports because the suite imports what the application imports. A list kept
+# by hand here was a list that could be short of one: python3-setuptools was,
+# and so was python3-wheel on Enterprise Linux 10.
+#
+# What stays is what %%pyproject_buildrequires does not add: the suite's own
+# tools, and the two validators %%check calls (desktop-file-validate,
+# appstream-util).
 BuildRequires:  python3-pytest
 BuildRequires:  python3-httpx
 BuildRequires:  desktop-file-utils
-# %%check runs the suite, and the suite imports what the application imports,
-# so the runtime dependencies are build dependencies too. Not a guess: the
-# first real .deb build failed exactly this way, with eight test files unable
-# to collect for want of fastapi. The .rpm has not been built yet, but %%pytest
-# runs in the same kind of minimal buildroot and would fail the same way.
-BuildRequires:  python3-fastapi
-BuildRequires:  python3-uvicorn
+BuildRequires:  libappstream-glib
 # Build-time only, and not a Requires - see the Recommends below, which is
 # unchanged. One test starts --reload for real and asserts the watcher thread
 # comes up; without watchfiles that code warns and continues, and the test
@@ -136,6 +126,9 @@ the GUI libraries this subpackage pulls in.
 %prep
 %autosetup
 
+%generate_buildrequires
+%pyproject_buildrequires
+
 %build
 %pyproject_wheel
 # The same generators the .deb and the development installer call, so all
@@ -167,6 +160,10 @@ install -D -m 0644 packaging/net.glimta.Glimta.desktop %{buildroot}%{_datadir}/a
 # console script itself is already put in %%{_bindir} by %%pyproject_install
 # above and is packaged in %%files desktop, not removed like the helper.
 install -D -m 0644 packaging/net.glimta.Glimta.Window.desktop %{buildroot}%{_datadir}/applications/net.glimta.Glimta.Window.desktop
+
+# The AppStream metadata, for software centres. Same component id as the
+# launcher it names (net.glimta.Glimta.desktop).
+install -D -m 0644 packaging/net.glimta.Glimta.metainfo.xml %{buildroot}%{_metainfodir}/net.glimta.Glimta.metainfo.xml
 
 # The application icon, into the theme where the .desktop file's
 # Icon=net.glimta.Glimta is looked up. Nine PNG sizes and the scalable SVG -
@@ -247,6 +244,12 @@ rm -f %{buildroot}%{_bindir}/glimta-scan-authorize-helper
 # removing it does not touch the source fixtures/. Confirming the %%check
 # itself needs rpmbuild: the repo is on a partition Fedora 44 also mounts, so
 # that is a reboot into the other distribution, not a file copy.
+desktop-file-validate %{buildroot}%{_datadir}/applications/net.glimta.Glimta.desktop
+desktop-file-validate %{buildroot}%{_datadir}/applications/net.glimta.Glimta.Window.desktop
+# --nonet: a buildroot has no network, and the screenshot addresses are not
+# this build's to check.
+appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/net.glimta.Glimta.metainfo.xml
+
 ln -sfn "$(pwd)/fixtures" "%{buildroot}%{python3_sitelib}/fixtures"
 trap 'rm -f "%{buildroot}%{python3_sitelib}/fixtures"' EXIT
 %pytest
@@ -300,6 +303,7 @@ fi
 %{_datadir}/polkit-1/actions/net.glimta.scan.policy
 %{_datadir}/polkit-1/actions/net.glimta.authorize.policy
 %{_datadir}/applications/net.glimta.Glimta.desktop
+%{_metainfodir}/net.glimta.Glimta.metainfo.xml
 # One glob, not ten lines: rpm expands it when the package is assembled. It
 # matches files and not the size directories, which is the point - those
 # belong to hicolor-icon-theme, and the Requires above is what gives them an
@@ -321,5 +325,15 @@ fi
 %{_datadir}/applications/net.glimta.Glimta.Window.desktop
 
 %changelog
+* Sat Dec 05 2026 Glimta <maintainer@glimta.app> - 0.1.1-1
+- Debian: Glimta could not find iw, because Debian keeps it in /usr/sbin,
+  which is not on a normal user's PATH. The interface list and the
+  connection panel stayed empty. Glimta now looks in the usual places itself.
+- The glimta-desktop package did not declare that it needs Python.
+- AppStream metadata, so software centres can show Glimta's description,
+  icon and screenshots.
+- The RPM spec takes its build requirements from pyproject.toml, so it also
+  builds on Enterprise Linux 10.
+
 * Sat Aug 22 2026 Glimta <maintainer@glimta.app> - 0.1.0-1
 - Initial packaging release.

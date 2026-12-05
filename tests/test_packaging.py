@@ -357,6 +357,52 @@ def test_desktop_file_validate_accepts_them():
 # files themselves.
 
 
+METAINFO = ROOT / "packaging" / "net.glimta.Glimta.metainfo.xml"
+
+
+def _metainfo():
+    return ElementTree.parse(METAINFO).getroot()
+
+
+def _words(text):
+    return " ".join(text.split())
+
+
+def test_the_metainfo_names_the_launcher_it_describes():
+    """AppStream finds the application through its .desktop file: the
+    component id, the file's own name and the launchable all have to say
+    net.glimta.Glimta, and the launcher has to be the one the base package
+    installs."""
+    root = _metainfo()
+    assert (root.tag, root.get("type")) == ("component", "desktop-application")
+    component_id = root.findtext("id")
+    assert METAINFO.name == f"{component_id}.metainfo.xml"
+    launchable = root.find("launchable")
+    assert launchable.get("type") == "desktop-id"
+    assert launchable.text == f"{component_id}.desktop" == DESKTOP.name
+
+
+def test_the_metainfo_says_what_the_packages_already_say():
+    """No sentence of its own: the summary is pyproject.toml's description and
+    the description is the spec's %description, paragraph by paragraph."""
+    root = _metainfo()
+    assert root.findtext("summary") == PYPROJECT["project"]["description"]
+    paragraphs = [_words(p.text) for p in root.find("description").findall("p")]
+    body = "\n".join(
+        line for line in _spec_sections()["%description"].splitlines()
+        if not line.startswith("#")
+    )
+    spec_paragraphs = [_words(part) for part in body.split("\n\n") if part.strip()]
+    assert paragraphs == spec_paragraphs
+
+
+def test_the_metainfo_provides_commands_the_package_installs():
+    provided = {b.text for b in _metainfo().find("provides").findall("binary")}
+    ordinary, _helpers = _console_scripts()
+    assert provided == {"glimta", "glimta-scan", "glimta-scan-authorize"}
+    assert provided <= set(ordinary)
+
+
 def _png_size(path):
     """The dimensions a PNG actually has, read from its IHDR chunk.
 
@@ -512,6 +558,12 @@ def test_the_desktop_entry_is_installed_where_menus_look():
     line = _read("glimta.install")
     assert "usr/share/applications" in line
     assert "net.glimta.Glimta.desktop" in line
+
+
+def test_the_metainfo_is_installed_where_software_centres_look():
+    """By the base package, beside the launcher it names."""
+    lines = _read("glimta.install").splitlines()
+    assert "packaging/net.glimta.Glimta.metainfo.xml usr/share/metainfo" in lines
 
 
 def test_the_debian_build_stages_the_icons_under_hicolor():
@@ -722,6 +774,9 @@ def test_the_desktop_package_depends_on_the_base_package_and_the_gui_stack():
     assert "glimta (= ${binary:Version})" in depends
     assert "python3-gi" in depends
     assert "gir1.2-webkit-6.0" in depends
+    # /usr/bin/glimta-desktop is a python3 script; lintian's
+    # python3-script-but-no-python3-dep was this line missing.
+    assert "${python3:Depends}" in depends
 
 
 def test_the_desktop_package_does_not_name_what_webkit_already_pulls():
@@ -1029,8 +1084,8 @@ def _spec_sections():
     - gets its own key. A header with a flag - `%files -f %{pyproject_files}` -
     stays the main section.
     """
-    names = ("%description", "%package", "%prep", "%build", "%install",
-             "%check", "%postun", "%files", "%changelog")
+    names = ("%description", "%package", "%prep", "%generate_buildrequires", "%build",
+             "%install", "%check", "%postun", "%files", "%changelog")
     sections, current = {}, None
     for line in _spec().splitlines():
         head = line.split(" ", 1)[0]
@@ -1099,9 +1154,32 @@ def test_every_python_requirement_is_also_a_build_requirement():
     desktop module - so it is deliberately not a BuildRequires and must not be
     read as one here."""
     requires = {r for r in _tag(_spec_preamble(), "Requires") if r.startswith("python3-")}
-    build_requires = set(_tag(_spec(), "BuildRequires"))
+    build_requires = set(_tag(_spec(), "BuildRequires")) | _generated_build_requires()
     missing = requires - build_requires
     assert not missing, f"in Requires but not BuildRequires: {sorted(missing)}"
+
+
+def _generated_build_requires():
+    """What %pyproject_buildrequires adds, by its python3- name: the build
+    backend and the runtime dependencies of pyproject.toml. Empty when the spec
+    does not generate them, so the tests that use this then fall back to the
+    BuildRequires written out by hand."""
+    generate = _spec_sections().get("%generate_buildrequires", "")
+    if "%pyproject_buildrequires" not in generate:
+        return set()
+    names = [re.split(r"[<>=!~\[; ]", dep, maxsplit=1)[0]
+             for dep in [*PYPROJECT["build-system"]["requires"], *PYPROJECT["project"]["dependencies"]]]
+    return {f"python3-{name.lower().replace('_', '-')}" for name in names}
+
+
+def test_the_spec_generates_its_python_build_requirements():
+    """%generate_buildrequires asks pyproject.toml rather than a copy of it:
+    the build backend, whatever that backend asks for itself (wheel, on
+    Enterprise Linux 10's setuptools), and the runtime dependencies %check
+    imports. -R would drop the runtime ones, and the suite would not collect."""
+    generate = _spec_sections()["%generate_buildrequires"]
+    assert "%pyproject_buildrequires" in generate
+    assert "-R" not in generate
 
 
 def test_the_build_backend_is_a_build_requirement_in_both_packagings():
@@ -1126,8 +1204,8 @@ def test_the_build_backend_is_a_build_requirement_in_both_packagings():
     # and Debian and Fedora happen to agree on the python3- prefix for it.
     package = f"python3-{backend.partition('.')[0].replace('_', '-')}"
 
-    assert package in _tag(_spec(), "BuildRequires"), (
-        f"{package} is not a BuildRequires in {SPEC.name}"
+    assert package in set(_tag(_spec(), "BuildRequires")) | _generated_build_requires(), (
+        f"{package} is neither a BuildRequires in {SPEC.name} nor generated from pyproject.toml"
     )
     build_depends = {part.strip() for part in _field(_read("control"), "Build-Depends").split(",")}
     assert package in build_depends, f"{package} is not a Build-Depends in debian/control"
@@ -1149,6 +1227,23 @@ def test_the_desktop_validator_is_a_build_dependency_in_both_packagings():
     assert tool in _tag(_spec(), "BuildRequires"), f"{tool} is not a BuildRequires in {SPEC.name}"
     build_depends = {part.strip() for part in _field(_read("control"), "Build-Depends").split(",")}
     assert tool in build_depends, f"{tool} is not a Build-Depends in debian/control"
+
+
+def test_the_spec_installs_packages_and_validates_the_metainfo():
+    """Fedora's guidelines: an application that ships AppStream metadata runs
+    appstream-util validate-relax on it, with libappstream-glib to build, and
+    validates its .desktop files with desktop-file-validate - here explicitly
+    in %check, not only through the suite's own test, which skips without the
+    tool."""
+    sections = _spec_sections()
+    path = "%{_metainfodir}/net.glimta.Glimta.metainfo.xml"
+    assert f"packaging/net.glimta.Glimta.metainfo.xml %{{buildroot}}{path}" in sections["%install"]
+    assert path in sections["%files"]
+    check = sections["%check"]
+    assert f"appstream-util validate-relax --nonet %{{buildroot}}{path}" in check
+    for launcher in DESKTOP_FILES:
+        assert f"desktop-file-validate %{{buildroot}}%{{_datadir}}/applications/{launcher.name}" in check
+    assert "libappstream-glib" in _tag(_spec(), "BuildRequires")
 
 
 def test_the_spec_and_pyproject_name_the_same_licence():

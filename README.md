@@ -57,22 +57,25 @@ GTK).
 **Debian / Ubuntu**
 
 ```
-sudo apt install ./glimta_0.1.0_all.deb
-sudo apt install ./glimta-desktop_0.1.0_all.deb    # optional window
+sudo apt install ./glimta_0.1.1_all.deb
+sudo apt install ./glimta-desktop_0.1.1_all.deb    # optional window
 ```
 
 **Fedora**
 
 ```
-sudo dnf install ./glimta-0.1.0-1.fc44.noarch.rpm
-sudo dnf install ./glimta-desktop-0.1.0-1.fc44.noarch.rpm    # optional window
+sudo dnf install ./glimta-0.1.1-1.fc44.noarch.rpm
+sudo dnf install ./glimta-desktop-0.1.1-1.fc44.noarch.rpm    # optional window
 ```
 
 **Arch Linux** (AUR)
 
+The AUR package is not published yet. Until it is, build the package from this
+repository:
+
 ```
-git clone https://aur.archlinux.org/glimta.git
-cd glimta && makepkg -si
+git clone https://github.com/ardadonmezer/glimta.git
+cd glimta/packaging/aur && makepkg -si
 ```
 
 The AUR package is a single package; the window's libraries (`python-gobject`,

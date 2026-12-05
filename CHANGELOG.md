@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.1.1] - 2026-12-05
+
+### Fixed
+
+- Debian: Glimta could not find iw, because Debian keeps it in /usr/sbin, which
+  is not on a normal user's PATH. The interface list and the connection panel
+  stayed empty. Glimta now looks in the usual places itself.
+- The glimta-desktop package did not declare that it needs Python.
+
+### Added
+
+- AppStream metadata, so software centres can show Glimta's description, icon
+  and screenshots.
+
+### Packaging
+
+- The RPM spec takes its build requirements from pyproject.toml, so it also
+  builds on Enterprise Linux 10.
+
 ## [0.1.0] - 2026-11-16
 
 The first public release.
@@ -99,3 +118,8 @@ The first public release.
 - Not in this version: speed tests, floor plans and heat maps, connecting to
   networks or changing their settings, lists of connected devices, scheduled
   scans and alerts.
+- On an Intel AX210 we measured that every second scan in a row refreshes only
+  a few of the listed networks, although the card scans every channel. A
+  single Rescan after a pause can therefore show far fewer networks than the
+  next one. Glimta does not mark such entries yet; scan again to get the full
+  list.

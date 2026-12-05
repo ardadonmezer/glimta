@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>net.glimta.Glimta</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+
+  <name>Glimta</name>
+  <summary>Simple, honest WiFi scanning and analysis for Linux</summary>
+  <description>
+    <p>
+      Glimta scans the wireless networks around you and shows what is actually
+      there: signal strength, channel, width, generation and how crowded each band
+      is. It reads what iw reports and nothing more - a field it cannot determine is
+      shown as unknown rather than guessed or interpolated.
+    </p>
+    <p>
+      The interface is a local web page, served on 127.0.0.1 and opened in your
+      browser; there is also a command-line scanner. Scanning needs privilege, and
+      Glimta asks for it through polkit rather than installing a sudoers rule.
+    </p>
+  </description>
+
+  <developer id="net.glimta">
+    <name>Glimta</name>
+  </developer>
+
+  <launchable type="desktop-id">net.glimta.Glimta.desktop</launchable>
+
+  <url type="homepage">https://glimta.app</url>
+  <url type="bugtracker">https://github.com/ardadonmezer/glimta/issues</url>
+  <url type="vcs-browser">https://github.com/ardadonmezer/glimta</url>
+
+  <categories>
+    <category>Network</category>
+    <category>System</category>
+    <category>Monitor</category>
+  </categories>
+
+  <keywords>
+    <keyword>wifi</keyword>
+    <keyword>wireless</keyword>
+    <keyword>scan</keyword>
+    <keyword>network</keyword>
+    <keyword>signal</keyword>
+    <keyword xml:lang="tr">wifi</keyword>
+    <keyword xml:lang="tr">kablosuz</keyword>
+    <keyword xml:lang="tr">tarama</keyword>
+    <keyword xml:lang="tr">ağ</keyword>
+    <keyword xml:lang="tr">sinyal</keyword>
+    <keyword xml:lang="sv">wifi</keyword>
+    <keyword xml:lang="sv">trådlöst</keyword>
+    <keyword xml:lang="sv">skanna</keyword>
+    <keyword xml:lang="sv">skanning</keyword>
+    <keyword xml:lang="sv">nätverk</keyword>
+    <keyword xml:lang="sv">signal</keyword>
+    <keyword xml:lang="de">wifi</keyword>
+    <keyword xml:lang="de">WLAN</keyword>
+    <keyword xml:lang="de">drahtlos</keyword>
+    <keyword xml:lang="de">scannen</keyword>
+    <keyword xml:lang="de">Scan</keyword>
+    <keyword xml:lang="de">Netzwerk</keyword>
+    <keyword xml:lang="de">Signal</keyword>
+  </keywords>
+
+  <provides>
+    <binary>glimta</binary>
+    <binary>glimta-scan</binary>
+    <binary>glimta-scan-authorize</binary>
+  </provides>
+
+  <content_rating type="oars-1.1"/>
+
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/ardadonmezer/glimta/v0.1.1/docs/images/live.png</image>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/ardadonmezer/glimta/v0.1.1/docs/images/walktest.png</image>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/ardadonmezer/glimta/v0.1.1/docs/images/snapshot.png</image>
+    </screenshot>
+  </screenshots>
+
+  <releases>
+    <release version="0.1.1" date="2026-12-05">
+      <description>
+        <ul>
+          <li>Debian: Glimta could not find iw, because Debian keeps it in /usr/sbin, which is not on a normal user's PATH. The interface list and the connection panel stayed empty. Glimta now looks in the usual places itself.</li>
+          <li>The glimta-desktop package did not declare that it needs Python.</li>
+          <li>AppStream metadata, so software centres can show Glimta's description, icon and screenshots.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.1.0" date="2026-11-16"/>
+  </releases>
+</component>

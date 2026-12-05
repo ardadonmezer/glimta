@@ -135,6 +135,9 @@ def _scanner(runner, **kwargs):
     # exists: the helper is not installed on a development machine, and every
     # test here is about what happens AFTER it was found.
     kwargs.setdefault("exists", lambda _path: True)
+    # Named, because `exists` above says yes to every path, which would make the
+    # default /usr/sbin/iw; the argv below are written with a plain "iw".
+    kwargs.setdefault("iw_path", "iw")
     kwargs.setdefault("sysfs_net", "/nonexistent/glimta-sysfs")  # never this machine's cards
     return RealScanner(runner=runner, **kwargs)
 

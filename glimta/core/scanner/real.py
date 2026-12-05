@@ -45,6 +45,7 @@ from glimta.core.scanner.helper import (
     EXIT_IW_FAILED,
     EXIT_NO_IW,
     EXIT_OK,
+    find_iw,
 )
 from glimta.core.scanner.iface import (
     WirelessInterface,
@@ -138,7 +139,7 @@ COMMAND_TIMEOUT_S = 15.0
 class RealScanner(Scanner):
     def __init__(
         self,
-        iw_path: str = "iw",
+        iw_path: str | None = None,
         runner=None,
         scan_via: str = DEFAULT_SCAN_VIA,
         helper_path: str = HELPER_PATH,
@@ -150,6 +151,13 @@ class RealScanner(Scanner):
     ) -> None:
         if scan_via not in SCAN_VIA:
             raise ValueError(f"scan_via must be one of {SCAN_VIA}: {scan_via!r}")
+        # Not a bare "iw" looked up on PATH: Debian keeps iw in /usr/sbin, which
+        # a normal user's PATH does not have, and the interface list, the link
+        # and the station dump all failed there. The helper's own candidates,
+        # in its order, through the same `exists` seam as the helper check;
+        # PATH only when none of them is there. A given path is used as given.
+        if iw_path is None:
+            iw_path = find_iw(exists=exists) or "iw"
         self.iw_path = iw_path
         self._run = runner or _run_command
         self.scan_via = scan_via

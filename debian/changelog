@@ -1,3 +1,15 @@
+glimta (0.1.1) unstable; urgency=medium
+
+  * Debian: Glimta could not find iw, because Debian keeps it in /usr/sbin,
+    which is not on a normal user's PATH. The interface list and the
+    connection panel stayed empty. Glimta now looks in the usual places
+    itself.
+  * The glimta-desktop package did not declare that it needs Python.
+  * AppStream metadata, so software centres can show Glimta's description,
+    icon and screenshots.
+
+ -- Glimta <maintainer@glimta.app>  Sat, 05 Dec 2026 11:11:55 +0100
+
 glimta (0.1.0) unstable; urgency=medium
 
   * Initial packaging release.

@@ -26,7 +26,7 @@
 #          its checksum are unchecked.
 
 pkgname=glimta
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc="Simple, honest WiFi scanning and analysis for Linux"
 arch=('any')
