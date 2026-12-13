@@ -48,25 +48,69 @@ approval. The AI Edition is a subscription; see [glimta.app](https://glimta.app)
 
 ## Install
 
-Packages for each release are on the
-[releases page](https://github.com/ardadonmezer/glimta/releases/latest).
+Glimta is packaged for Debian, Ubuntu and Fedora. Add the Glimta package
+repository once, and your system's normal updates keep Glimta up to date. If
+you prefer not to add a repository, you can still install a single package
+file by hand (see below).
+
 There are two packages: `glimta` (the scanner and the browser interface) and
 `glimta-desktop` (an optional window, so a headless machine does not pull in
 GTK).
 
-**Debian / Ubuntu**
+The repository is signed. The key fingerprint is:
+
+```
+C6FF 5613 F4ED 8F03 E5B1 12F2 1CBB E757 2018 8F62
+```
+
+**Debian / Ubuntu** (Debian 13, Ubuntu 24.04 and 26.04)
+
+```
+sudo install -d -m 0755 /etc/apt/keyrings
+sudo curl -fsSLo /etc/apt/keyrings/glimta.asc https://packages.glimta.app/apt/glimta.asc
+printf 'Types: deb\nURIs: https://packages.glimta.app/apt\nSuites: stable\nComponents: main\nSigned-By: /etc/apt/keyrings/glimta.asc\n' | sudo tee /etc/apt/sources.list.d/glimta.sources > /dev/null
+sudo apt update && sudo apt install glimta
+sudo apt install glimta-desktop    # optional window
+```
+
+If curl is not installed, install it first with `sudo apt install curl`.
+Updates come with the rest of your system: `sudo apt update && sudo apt upgrade`.
+
+**Fedora** (Fedora 43 and 44)
+
+```
+sudo dnf config-manager addrepo --from-repofile=https://packages.glimta.app/rpm/glimta.repo
+sudo dnf install glimta
+sudo dnf install glimta-desktop    # optional window
+```
+
+The first install asks you to import the Glimta key twice: once for the
+repository index, then again for the packages. Both times, check that the
+fingerprint it shows is the one above (dnf prints it without spaces) before
+you answer yes. On Fedora 43 the line
+`repomd.xml GPG signature verification error: Signing key not found` may
+appear before the first question; the key is just not imported yet, and the
+install goes on once you accept it. Updates come with the rest of your
+system: `sudo dnf upgrade`.
+
+**A single package file, without the repository**
+
+The packages of each release are also on the
+[releases page](https://github.com/ardadonmezer/glimta/releases/latest).
+Download the files for your system and install them:
 
 ```
 sudo apt install ./glimta_0.1.1_all.deb
 sudo apt install ./glimta-desktop_0.1.1_all.deb    # optional window
 ```
 
-**Fedora**
-
 ```
 sudo dnf install ./glimta-0.1.1-1.fc44.noarch.rpm
 sudo dnf install ./glimta-desktop-0.1.1-1.fc44.noarch.rpm    # optional window
 ```
+
+Installed this way, Glimta is not updated automatically. Download the new
+files and install them again when a new version comes out.
 
 **Arch Linux** (AUR)
 
@@ -83,6 +127,26 @@ The AUR package is a single package; the window's libraries (`python-gobject`,
 
 Glimta needs Python 3.11 or newer, `iw` and polkit. It has been tested on
 Ubuntu 26.04 and Fedora 44 with iw 6.17.
+
+**Removing Glimta and the repository**
+
+```
+sudo apt remove glimta glimta-desktop
+sudo rm /etc/apt/sources.list.d/glimta.sources /etc/apt/keyrings/glimta.asc
+sudo apt update
+```
+
+```
+sudo dnf remove glimta glimta-desktop
+sudo rm /etc/yum.repos.d/glimta.repo
+sudo rpmkeys --delete c6ff5613f4ed8f03e5b112f21cbbe75720188f62
+```
+
+**Other distributions**
+
+The repository and the package files are built for Debian, Ubuntu and
+Fedora. On other distributions, including openSUSE and AlmaLinux / RHEL,
+they do not install or do not run.
 
 ## First run
 
