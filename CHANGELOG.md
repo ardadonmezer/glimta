@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.2] - 2026-12-15
+
+### Fixed
+
+- On newer kernels, some Intel WiFi cards no longer report the network name in
+  `iw dev`, and Glimta took such a card for not connected. With a second, idle
+  card in the machine, the connection panel showed "No interface is connected"
+  and walk tests would not start; the card list, the automatic scan note and
+  the AI analysis also said the card was not connected. Glimta now reads the
+  network name from `iw dev <card> link` when a card is on a channel but
+  reports no name.
+
 ## [0.1.1] - 2026-12-05
 
 ### Fixed

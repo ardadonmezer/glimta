@@ -100,13 +100,13 @@ The packages of each release are also on the
 Download the files for your system and install them:
 
 ```
-sudo apt install ./glimta_0.1.1_all.deb
-sudo apt install ./glimta-desktop_0.1.1_all.deb    # optional window
+sudo apt install ./glimta_0.1.2_all.deb
+sudo apt install ./glimta-desktop_0.1.2_all.deb    # optional window
 ```
 
 ```
-sudo dnf install ./glimta-0.1.1-1.fc44.noarch.rpm
-sudo dnf install ./glimta-desktop-0.1.1-1.fc44.noarch.rpm    # optional window
+sudo dnf install ./glimta-0.1.2-1.fc44.noarch.rpm
+sudo dnf install ./glimta-desktop-0.1.2-1.fc44.noarch.rpm    # optional window
 ```
 
 Installed this way, Glimta is not updated automatically. Download the new

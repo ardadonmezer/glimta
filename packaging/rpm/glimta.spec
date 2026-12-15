@@ -12,7 +12,7 @@
 # is the automation; a CI step that rewrites this line is still worth having,
 # but it is not what stops the drift.
 Name:           glimta
-Version:        0.1.1
+Version:        0.1.2
 Release:        1%{?dist}
 Summary:        Simple, honest WiFi scanning and analysis for Linux
 
@@ -325,6 +325,9 @@ fi
 %{_datadir}/applications/net.glimta.Glimta.Window.desktop
 
 %changelog
+* Tue Dec 15 2026 Glimta <maintainer@glimta.app> - 0.1.2-1
+- Read the network name from iw link when iw dev omits it.
+
 * Sat Dec 05 2026 Glimta <maintainer@glimta.app> - 0.1.1-1
 - Debian: Glimta could not find iw, because Debian keeps it in /usr/sbin,
   which is not on a normal user's PATH. The interface list and the

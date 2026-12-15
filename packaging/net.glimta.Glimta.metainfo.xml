@@ -83,6 +83,11 @@
   </screenshots>
 
   <releases>
+    <release version="0.1.2" date="2026-12-15">
+      <description>
+        <p>Intel WiFi cards that no longer report the network name in iw dev are shown as connected again.</p>
+      </description>
+    </release>
     <release version="0.1.1" date="2026-12-05">
       <description>
         <ul>

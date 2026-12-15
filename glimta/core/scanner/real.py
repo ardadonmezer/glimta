@@ -23,9 +23,11 @@ from __future__ import annotations
 
 import os
 import subprocess
+from collections.abc import Sequence
 
 from glimta.core.scanner.base import Scanner, parsed
 from glimta.core.scanner.errors import (
+    AmbiguousInterface,
     HelperNotFound,
     IwFailed,
     IwNotFound,
@@ -50,6 +52,7 @@ from glimta.core.scanner.helper import (
 from glimta.core.scanner.iface import (
     WirelessInterface,
     parse_iw_dev,
+    scannable,
     select_interface,
     select_link_interface,
 )
@@ -134,6 +137,42 @@ SCAN_TIMEOUT_S = 120.0
 #: `iw dev`, `iw link` and `iw phy` return immediately. If one of them has not
 #: answered in 15 seconds something is wrong that waiting will not fix.
 COMMAND_TIMEOUT_S = 15.0
+
+
+class _CompletedWhenRead(Sequence):
+    """The cards of the scan choice's AmbiguousInterface (resolve_interface),
+    their network names completed the first time they are read.
+
+    The cards are read only to word the message (messages.describe): the
+    CLI's, /api/scan's, the auto-scan and snapshot starts' refusal. A
+    caller that catches the exception and keeps only "no card" - the link
+    poll's note, the default scan card - never reads them, and so asks no
+    card its link. Completed once; the same objects, in the same order.
+    The exception's type, its fields and its str() are unchanged.
+    """
+
+    def __init__(self, cards, complete) -> None:
+        self._cards = list(cards)
+        self._complete = complete
+
+    def _read(self) -> list:
+        complete, self._complete = self._complete, None
+        if complete is not None:
+            complete(self._cards)
+        return self._cards
+
+    def __getitem__(self, index):
+        return self._read()[index]
+
+    def __iter__(self):
+        return iter(self._read())
+
+    def __len__(self) -> int:
+        return len(self._cards)
+
+    def __repr__(self) -> str:
+        # A developer's view runs no command: the cards as they are now.
+        return repr(self._cards)
 
 
 class RealScanner(Scanner):
@@ -254,7 +293,20 @@ class RealScanner(Scanner):
         return parsed(parse_iw_dev, self._iw("dev"), f"{self.iw_path} dev")
 
     def resolve_interface(self, requested: str | None = None) -> str | None:
-        return select_interface(self.list_interfaces(), requested).name
+        """select_interface over `iw dev`. The choice never depends on which
+        card is connected, but its AmbiguousInterface message says it per
+        card, so the message's cards are completed (_complete_listing) to
+        agree with the card list - when the message is read, not when the
+        exception is raised: the link poll's note
+        (LinkService.scan_interface) and the default scan card
+        (ScanService.default_interface) catch it and keep only "no card",
+        and they cost no command."""
+        found = self.list_interfaces()
+        try:
+            return select_interface(found, requested).name
+        except AmbiguousInterface as exc:
+            exc.interfaces = _CompletedWhenRead(exc.interfaces, self._complete_listing)
+            raise
 
     def resolve_link_interface(self, requested: str | None = None) -> str | None:
         """The associated interface, chosen without asking the user.
@@ -262,8 +314,18 @@ class RealScanner(Scanner):
         Independent of the scan interface: on a machine with a connected onboard
         card and an idle USB adapter, the panel follows the connection while the
         scan is free to run on the adapter that sees more.
+
+        "Connected" is the card list's answer (_complete_listing): a card
+        whose `iw dev` block has a channel but no ssid line is completed
+        from its own link first - but only when the choice depends on it,
+        i.e. no card was asked for and there is more than one managed card
+        (select_link_interface's own rule). One card, a named one, or an
+        idle one (no channel line) costs no command more.
         """
-        chosen = select_link_interface(self.list_interfaces(), requested)
+        found = self.list_interfaces()
+        if requested is None and len(scannable(found)) > 1:
+            self._complete_listing(found)
+        chosen = select_link_interface(found, requested)
         return chosen.name if chosen is not None else None
 
     def raw_scan(self, interface: str | None) -> str:

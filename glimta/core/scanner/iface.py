@@ -226,20 +226,31 @@ def select_link_interface(
 
     Different from the scan rule on purpose. A scan on the wrong adapter shows
     fewer networks than exist and the user may not notice; the link view has no
-    such failure mode, because being associated is a fact `iw dev` already
-    reports. So this one CAN choose, and the user never has to learn a flag:
+    such failure mode, because being associated is a fact the card list
+    already carries. So this one CAN choose, and the user never has to learn a
+    flag:
 
     - one candidate: it, connected or not. There is nothing to be ambiguous
       about, and `iw link` on an idle interface answers "Not connected" -
       which is the right answer, with the adapter named.
     - several candidates, exactly one associated: that one, automatically.
     - several candidates, none associated: None. Not an error - the answer is
-      known already, and no `iw link` call is needed to produce it. None is
-      returned rather than an arbitrary interface because naming one of several
-      idle adapters would be a guess about which the user meant.
+      known already, and no `iw link` call of the reading is made to produce
+      it. None is returned rather than an arbitrary interface because naming
+      one of several idle adapters would be a guess about which the user
+      meant.
     - several associated: AmbiguousLinkInterface. Two connections mean two
       different signals; showing one unlabelled would attribute a reading to the
       wrong adapter.
+
+    "Associated" is each candidate's `connected` as handed in; this function
+    runs no command. `iw dev` alone does not always say it: an associated
+    iwlwifi card can print a channel line but no ssid line (measured
+    2026-12-14). RealScanner.resolve_link_interface therefore completes,
+    before choosing among several cards, each managed card that has a
+    channel but no ssid line from its own `iw dev <if> link`
+    (Scanner._complete_ssids); an idle card has no channel line and is
+    not asked, so with every card idle no link command is run at all.
     """
     if requested is not None:
         for iface in interfaces:

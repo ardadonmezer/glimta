@@ -143,6 +143,7 @@ class Scanner(ABC):
         for iface in found:
             iface.operstate = self.operstate(iface.name)
             iface.admin_up = self.admin_up(iface.name)
+        self._complete_ssids(found)
         text = self.raw_phy()
         if not text:
             return found
@@ -157,6 +158,70 @@ class Scanner(ABC):
         for iface in found:
             iface.bands = bands.get(phy_index(iface.phy))
         return found
+
+    def _complete_listing(self, found: list[WirelessInterface]) -> list[WirelessInterface]:
+        """``found`` - a list_interfaces() answer - with admin_up read and
+        the network names completed (_complete_ssids), for a caller whose
+        answer depends on which card is connected: RealScanner's
+        resolve_link_interface, and resolve_interface's AmbiguousInterface
+        message when that message is read. The same completion interfaces()
+        makes, so the card list, the link view, the walk test and the scan
+        choice give one answer to "is it connected". No operstate and no
+        bands: nothing here decides by them, and the bands would cost an
+        `iw phy` whose failure is not the resolver's.
+        """
+        for iface in found:
+            iface.admin_up = self.admin_up(iface.name)
+        self._complete_ssids(found)
+        return found
+
+    def _complete_ssids(self, found: list[WirelessInterface]) -> None:
+        """The network name of a managed card `iw dev` printed no ssid line
+        for, from that card's own `iw dev <if> link`.
+
+        Called by interfaces() and, through _complete_listing, by the
+        resolvers whose answer depends on it - never by list_interfaces()
+        itself, so a resolver that does not need it costs no command.
+
+        Measured 2026-12-14 (kernel 7.0, iw 6.17): an associated iwlwifi
+        card's `iw dev` block had type and channel but no ssid line, while
+        `iw dev <if> link` said connected - so the card read as not
+        connected (WirelessInterface.connected is "ssid is not None"). The
+        rule stays; the name is taken from where the kernel does print it.
+
+        - Asked only of a card whose type is "managed", that has no ssid,
+          that has a channel, and that is not known to be down (admin_up
+          False). A card with its line, or any other type, costs no
+          command.
+        - The channel: an associated card's block carries a channel line -
+          the measured iwlwifi block without its ssid line has one too -
+          while an idle managed card's has none. So an idle card, the USB
+          adapter waiting beside the onboard card, is never asked: it stays
+          not connected, as `iw dev` says, with no command and no record.
+        - Written only when the reading is connected, has a name, and
+          names this card itself ("(on <if>)"): a recording that belongs to
+          another card - the mock answers every card with its one link
+          recording - is not this card's connection.
+        - Best effort: a ScannerError leaves the card as it was, not
+          connected, the same as before this was asked - with one DEBUG
+          line, never a WARNING (/api/link lists the cards on every poll).
+          Any other exception passes through.
+        """
+        for iface in found:
+            if (iface.type != "managed" or iface.ssid is not None or iface.channel is None
+                    or iface.admin_up is False):
+                continue
+            try:
+                link = self.read_link(iface.name)
+            except ScannerError as exc:
+                detail = " ".join(str(exc).splitlines())
+                if len(detail) > _DETAIL_MAX:
+                    detail = detail[:_DETAIL_MAX] + "..."
+                log.debug("the link of %s could not be read for its network name: %s",
+                          iface.name, detail)
+                continue
+            if link.connected and link.ssid is not None and link.interface == iface.name:
+                iface.ssid = link.ssid
 
     def link_source_label(self, interface: str | None) -> str:
         """Source marker for link data. Defaults to the scan one."""

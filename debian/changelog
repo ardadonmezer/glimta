@@ -1,3 +1,9 @@
+glimta (0.1.2) unstable; urgency=medium
+
+  * Read the network name from iw link when iw dev omits it.
+
+ -- Glimta <maintainer@glimta.app>  Tue, 15 Dec 2026 04:55:00 +0000
+
 glimta (0.1.1) unstable; urgency=medium
 
   * Debian: Glimta could not find iw, because Debian keeps it in /usr/sbin,
