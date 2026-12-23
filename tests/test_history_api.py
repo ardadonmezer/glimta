@@ -299,6 +299,27 @@ def test_list_flat_returns_one_record_per_file(tmp_path):
     assert records[0]["filename"] > records[1]["filename"]
 
 
+def test_an_anonymised_copy_is_not_listed_as_a_record(caplog):
+    """The .anon.json share copy is no scan record: neither beside a manual
+    record nor on its own under imported/ does it appear, as sound or as
+    broken, and the listing logs nothing about it."""
+    root = scans_root()
+    written = write_manual_scan(
+        _result(), ["json", "anon-json"], datetime(2026, 8, 31, 15, 0, 0), root=root)
+    [record_file] = [p for p in written if not p.name.endswith(".anon.json")]
+    [copy] = [p for p in written if p.name.endswith(".anon.json")]
+    (root / IMPORTED_DIRNAME).mkdir()
+    (root / IMPORTED_DIRNAME / copy.name).write_bytes(copy.read_bytes())
+
+    source = LocalFilesystemSource(root)
+    with caplog.at_level("WARNING"):
+        manual = source.list_flat(MANUAL_DIRNAME)
+        imported = source.list_flat(IMPORTED_DIRNAME)
+    assert [(r["filename"], r["broken"]) for r in manual] == [(record_file.name, False)]
+    assert imported == []
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+
 def test_list_flat_marks_a_broken_file_as_broken():
     root = scans_root()
     (root / MANUAL_DIRNAME).mkdir(parents=True)

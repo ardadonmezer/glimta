@@ -47,6 +47,7 @@ from glimta.core.scanner.helper import (
     EXIT_IW_FAILED,
     EXIT_NO_IW,
     EXIT_OK,
+    decoded,
     find_iw,
 )
 from glimta.core.scanner.iface import (
@@ -199,6 +200,8 @@ class RealScanner(Scanner):
             iw_path = find_iw(exists=exists) or "iw"
         self.iw_path = iw_path
         self._run = runner or _run_command
+        # The scan's own output keeps its bytes (_run_scan_command).
+        self._run_scan = runner or _run_scan_command
         self.scan_via = scan_via
         self.helper_path = helper_path
         self.scan_timeout = scan_timeout
@@ -217,15 +220,16 @@ class RealScanner(Scanner):
 
     # --- running commands ---------------------------------------------------
 
-    def _exec(self, argv: list[str], timeout: float, missing: ScannerError):
+    def _exec(self, argv: list[str], timeout: float, missing: ScannerError, run=None):
         """Run one command. Returns (code, stdout, stderr); raises on no-return.
 
         `missing` is the error for "the program is not there" - which is a
         different fact depending on what we were trying to run, and not
-        something this method can work out for itself.
+        something this method can work out for itself. `run` is the scan's
+        runner for a command that prints a scan, the ordinary one otherwise.
         """
         try:
-            return self._run(argv, timeout=timeout)
+            return (run or self._run)(argv, timeout=timeout)
         except FileNotFoundError as exc:
             raise missing from exc
         except subprocess.TimeoutExpired as exc:
@@ -277,6 +281,8 @@ class RealScanner(Scanner):
             argv,
             self.command_timeout if timeout is None else timeout,
             IwNotFound(self.iw_path),
+            # Named for a scan and for nothing else.
+            self._run_scan if scan_interface is not None else None,
         )
         if code != 0:
             # iw's own words are kept verbatim - they are evidence about the
@@ -353,7 +359,7 @@ class RealScanner(Scanner):
         argv = [self.scan_via, self.helper_path, interface]
         command = " ".join(argv)
         code, out, err = self._exec(
-            argv, self.scan_timeout, HelperNotFound(self.scan_via)
+            argv, self.scan_timeout, HelperNotFound(self.scan_via), self._run_scan
         )
         detail = (err or "").strip() or None
 
@@ -442,7 +448,15 @@ class RealScanner(Scanner):
         return f"iw:{interface}" if interface else "iw"
 
 
-def _run_command(argv: list[str], timeout: float | None = None) -> tuple[int, str, str]:
+def _run_scan_command(argv: list[str], timeout: float | None = None) -> tuple[int, str, str]:
+    """_run_command for a command that prints a scan: a carriage return in the
+    output stays one, because iw ends its lines with "\\n" alone."""
+    return _run_command(argv, timeout, keep_cr=True)
+
+
+def _run_command(
+    argv: list[str], timeout: float | None = None, *, keep_cr: bool = False
+) -> tuple[int, str, str]:
     """The single subprocess call site: returns (exit code, stdout, stderr).
 
     `timeout` is part of the seam rather than applied around it: a runner that
@@ -455,7 +469,7 @@ def _run_command(argv: list[str], timeout: float | None = None) -> tuple[int, st
     # SSID it escapes), so one neighbour whose device name is not UTF-8 made
     # every scan die in the decode. The helper reads
     # its own iw the same way (glimta.core.scanner.helper._run).
-    proc = subprocess.run(
-        argv, capture_output=True, encoding="utf-8", errors="backslashreplace", timeout=timeout
-    )
-    return proc.returncode, proc.stdout, proc.stderr
+    # A scan is read as bytes, and decoded() does the same to them.
+    text = {} if keep_cr else {"encoding": "utf-8", "errors": "backslashreplace"}
+    proc = subprocess.run(argv, capture_output=True, timeout=timeout, **text)
+    return decoded(proc) if keep_cr else (proc.returncode, proc.stdout, proc.stderr)

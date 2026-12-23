@@ -45,6 +45,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from glimta.core import bounds
 from glimta.core.models.frequency import band_for_freq
 
 _WIPHY = re.compile(r"^Wiphy\s+(\S+)")
@@ -57,8 +58,8 @@ _WIPHY = re.compile(r"^Wiphy\s+(\S+)")
 # this tool treats as a legitimate answer.
 # Digits bounded in length: a frequency or channel longer than
 # ten digits is no frequency line at all, and a phy "number" longer than
-# that is none (phy_index: None). See iw_parser._NUM.
-_FREQ = re.compile(r"^\s*\*\s*(\d{1,10}(?:\.\d{1,6})?)\s*MHz\s*\[(\d{1,10})\](.*)$")
+# that is none (phy_index: None). See glimta.core.scanner.numbers.
+_FREQ = re.compile(r"^\s*\*\s*([0-9]{1,10}(?:\.[0-9]{1,6})?)\s*MHz\s*\[([0-9]{1,10})\](.*)$")
 _PARENS = re.compile(r"\(([^)]*)\)")
 _INDEX = re.compile(r"(?<!\d)(\d{1,10})(?!\d)")
 
@@ -157,16 +158,17 @@ def parse_iw_phy(text: str) -> list[PhyBands]:
             continue
         # iw prints whole megahertz ("5260.0"); a fractional one would be
         # rounded to the nearest, not truncated.
-        freq = round(float(m.group(1)))
+        freq = bounds.frequency_mhz(round(float(m.group(1))))
+        channel = bounds.octet(int(m.group(2)))
         band = band_for_freq(freq)
-        if band is None:
+        if band is None or channel is None:
             continue  # a frequency in no band we name - not invented into one
 
         flags = _flags(m.group(3))
         current.channels.setdefault(band, []).append(
             PhyChannel(
                 freq_mhz=freq,
-                channel=int(m.group(2)),
+                channel=channel,
                 disabled=DISABLED in flags,
                 no_ir=NO_IR in flags,
                 radar=RADAR in flags,

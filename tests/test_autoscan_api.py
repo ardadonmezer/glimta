@@ -739,3 +739,20 @@ def test_a_scan_asked_for_before_the_session_is_not_a_manual_record(make_app):
         client.post("/api/autoscan", json={"action": "stop"})
     manual = list((scans_root() / MANUAL_DIRNAME).glob("*.json"))
     assert len(manual) == 1
+
+
+def test_a_manual_scan_with_the_anonymised_copy_lists_one_healthy_record(make_app, caplog):
+    """A rescan during a session recording json + anon-json writes
+    <stamp>.json and <stamp>.anon.json; the history lists the record once,
+    not the share copy as a broken record, and logs no warning."""
+    app = make_app(seconds_per_minute=3600.0)
+    with TestClient(app) as client:
+        _start(client, formats=["json", "anon-json"])
+        app.state.autoscan._session.join(1.0)
+        assert client.get("/api/scan").status_code == 200
+        client.post("/api/autoscan", json={"action": "stop"})
+        with caplog.at_level("WARNING"):
+            manual = client.get("/api/history").json()["manual"]
+    assert len(manual) == 1 and manual[0]["broken"] is False
+    assert manual[0]["filename"].endswith(".json") and not manual[0]["filename"].endswith(".anon.json")
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]

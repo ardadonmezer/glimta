@@ -33,6 +33,7 @@ running as root would be a poor habit even if it worked.
 
 from __future__ import annotations
 
+import functools
 import os
 import subprocess
 import sys
@@ -103,6 +104,7 @@ def main(argv: list[str] | None = None, runner=None, iw_path: str | None = None)
         sys.stderr.write(interface + "\n")
         return EXIT_BAD_INTERFACE
 
+    run = runner or functools.partial(_run, keep_cr=True)
     code, out, err = run([iw, "dev", interface, "scan"], SCAN_TIMEOUT_S)
     if code != 0:
         sys.stderr.write(err or out)
@@ -111,7 +113,16 @@ def main(argv: list[str] | None = None, runner=None, iw_path: str | None = None)
     return EXIT_OK
 
 
-def _run(argv: list[str], timeout: float) -> tuple[int, str, str]:
+def decoded(proc: subprocess.CompletedProcess) -> tuple[int, str, str]:
+    """(exit code, stdout, stderr) of a finished scan command that was read as
+    bytes: the decoding of text mode, without its translation of a carriage
+    return into a line end in stdout. iw ends its lines with "\\n" alone; a
+    carriage return there came out of somebody's beacon."""
+    out, err = (raw.decode("utf-8", errors="backslashreplace") for raw in (proc.stdout, proc.stderr))
+    return proc.returncode, out, err.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _run(argv: list[str], timeout: float, *, keep_cr: bool = False) -> tuple[int, str, str]:
     """The helper's own subprocess seam, kept separate from the caller's.
 
     A timeout here as well as in the caller: if the caller is killed, this
@@ -122,12 +133,12 @@ def _run(argv: list[str], timeout: float) -> tuple[int, str, str]:
         # unescaped, and a neighbour's non-UTF-8 device name must not kill the
         # scan here either - this side decodes only, it never parses. Same
         # setting as the caller's seam (glimta.core.scanner.real._run_command).
-        proc = subprocess.run(
-            argv, capture_output=True, encoding="utf-8", errors="backslashreplace", timeout=timeout
-        )
+        # A scan is read as bytes, and decoded() does the same to them.
+        text = {} if keep_cr else {"encoding": "utf-8", "errors": "backslashreplace"}
+        proc = subprocess.run(argv, capture_output=True, timeout=timeout, **text)
     except subprocess.TimeoutExpired:
         return EXIT_IW_FAILED, "", f"timed out after {timeout:g}s\n"
-    return proc.returncode, proc.stdout, proc.stderr
+    return decoded(proc) if keep_cr else (proc.returncode, proc.stdout, proc.stderr)
 
 
 if __name__ == "__main__":  # pragma: no cover

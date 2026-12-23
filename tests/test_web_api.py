@@ -9243,6 +9243,21 @@ def test_g4_walktest_charts_widen_their_axis_for_a_weak_sample_instead_of_clippi
     assert result["above"] is True, (result["weak"], result["floor"])  # the -95 point sits above the -100 floor
 
 
+def test_g4_a_value_that_is_no_signal_does_not_stretch_a_chart_axis():
+    """Both page axes make one grid line per step, so a sample outside
+    -130..30 dBm (glimta/core/bounds.py) must not decide their length."""
+    result = _full_page_js(
+        "",
+        "{ live: fittedDbmAxis([-60, 1e12, -1e12]), walk: walktestAxis([-60, 1e12, -1e12]),"
+        "  ends: walktestAxis([-130, 30]), alone: fittedDbmAxis([1e6]) }",
+        1400,
+    )
+    assert result["live"] == {"top": -50, "bottom": -75, "step": 5}
+    assert result["walk"] == {"top": -40, "bottom": -90}
+    assert result["ends"] == {"top": 30, "bottom": -130}
+    assert result["alone"] == {"top": -40, "bottom": -100, "step": 10}
+
+
 # ---- the link panel stays on Live, legends are lists, one key per word -------------
 
 def _g4_visibility_handler() -> str:

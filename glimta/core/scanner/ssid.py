@@ -13,16 +13,40 @@ import re
 import unicodedata
 
 _ESCAPE = re.compile(r"\\x([0-9a-fA-F]{2})")
+_BACKSLASH = re.compile(r"\\(?!x[0-9a-fA-F]{2})")
 
 #: How iw prints an SSID element longer than the 32 octets a name may have:
 #: the length, then every byte as two lower-case hex digits.
-_OVERLONG = re.compile(r"^<invalid: (\d+) bytes:((?: [0-9a-f]{2})+)>$")
+_OVERLONG = re.compile(r"^<invalid: ([0-9]{1,10}) bytes:((?: [0-9a-f]{2})+)>$")
 SSID_MAX_OCTETS = 32
 
-#: Bidirectional controls (the embeddings, overrides and isolates): a name
-#: holding one can display reversed or swallow what is printed after it, so
-#: such a name keeps its escaped text.
-_BIDI_CONTROLS = frozenset("‪‫‬‭‮⁦⁧⁨⁩")
+#: Characters that steer the text around them: the bidirectional marks,
+#: embeddings, overrides and isolates, and the line and paragraph separators.
+#: A name holding one can display reversed, swallow what is printed after it
+#: or break its line, so such a name keeps its escaped text - like one
+#: holding a control character (category Cc).
+_STEERING = frozenset(
+    chr(code) for code in (0x061C, 0x200E, 0x200F, *range(0x2028, 0x202F), *range(0x2066, 0x206A))
+)
+
+
+def _unsafe(ch: str) -> bool:
+    return ch in _STEERING or unicodedata.category(ch) == "Cc"
+
+
+def escaped(text: str) -> str:
+    """`text` as iw prints a name: every character outside printable ASCII
+    becomes the ``\\xNN`` of each of its UTF-8 bytes, and so do a space at
+    either end and a backslash that starts no escape. Text iw escaped
+    already comes back unchanged, so the same bytes give the same text
+    whether they arrived escaped or raw."""
+    text = _BACKSLASH.sub(r"\\x5c", text)
+    last = len(text) - 1
+    return "".join(
+        ch if " " < ch <= "~" or ch == " " and 0 < at < last
+        else "".join(f"\\x{byte:02x}" for byte in ch.encode("utf-8", "surrogatepass"))
+        for at, ch in enumerate(text)
+    )
 
 
 def ssid_bytes(text: str) -> bytes | None:
@@ -55,9 +79,11 @@ def decode_ssid(text: str) -> str:
     would show a name nobody broadcast. A decoded name is written to the
     terminal by glimta-scan and into CSV files as it is, so a name holding a
     control character (an ESC byte in a hostile network name would start a
-    terminal escape sequence) or a bidirectional control (the name could
-    display reversed) stays escaped.
+    terminal escape sequence) or a character that steers the text around it
+    (a bidirectional control, a line separator) stays escaped - and is
+    escaped here when the text carried it raw.
     """
+    text = escaped(text)
     raw = ssid_bytes(text)
     if raw is None:
         return text
@@ -65,7 +91,7 @@ def decode_ssid(text: str) -> str:
         name = raw.decode("utf-8")
     except UnicodeDecodeError:
         return text
-    if any(unicodedata.category(ch) == "Cc" or ch in _BIDI_CONTROLS for ch in name):
+    if any(_unsafe(ch) for ch in name):
         return text
     return name
 
@@ -94,7 +120,7 @@ def parse_ssid(text: str) -> tuple[str | None, bool]:
     send the empty or all-NUL name that hiding is. iw's placeholder text is
     never stored as the network's name.
     """
-    raw = ssid_bytes(text)
+    raw = ssid_bytes(escaped(text))
     if raw is not None and not raw.strip(b"\x00"):
         return None, True
     if _is_overlong(text):

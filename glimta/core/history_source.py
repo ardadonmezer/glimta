@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Callable
 
 from glimta.core.recording import (
+    ANON_SUFFIX,
     IMPORTED_DIRNAME,
     MANUAL_DIRNAME,
     BrokenSessionMeta,
@@ -277,6 +278,10 @@ class LocalFilesystemSource(Source):
         records: list[dict] = []
         for path in directory.iterdir():
             if path.suffix != ".json" or not path.is_file():
+                continue
+            if path.name.endswith(ANON_SUFFIX):
+                # The anonymised share copy written beside a record: not a
+                # scan record, and not broken - the record is its .json twin.
                 continue
             entry = {"ref": f"{subdir}:{path.name}", "filename": path.name}
             try:

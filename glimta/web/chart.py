@@ -99,9 +99,13 @@ def _r(value: float) -> float:
 
 
 def channel_ticks(panel: str, axis: dict) -> list[dict]:
-    """The 20 MHz channel centres on this axis. label=None means grid line only."""
+    """The 20 MHz channel centres on this axis. label=None means grid line only.
+
+    Only the part of the axis within spectrum.axis_limits() is walked: an axis
+    made elsewhere cannot decide how long this takes."""
     ticks: list[dict] = []
-    low, high = axis["low_mhz"], axis["high_mhz"]
+    lowest, highest = spectrum.axis_limits(panel)
+    low, high = max(axis["low_mhz"], lowest), min(axis["high_mhz"], highest)
     # Step of 1 MHz: the 2.4 GHz channel centres (2412, 2417, ...) do not sit on
     # a 5 MHz grid, so stepping by five from an axis starting at 2400 misses them all.
     for mhz in range(int(low), int(high) + 1):

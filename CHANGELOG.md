@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.1.3] - 2026-12-23
+
+### Security
+
+- A scan result or a stored scan that carried a number far outside any real
+  range could make the scan page stop responding or use a very large amount of
+  memory. Such numbers are now read as unknown.
+- A network name containing raw control or text-direction characters was
+  printed unchanged in the terminal table. Glimta now reads such a name in its
+  escaped form, so new scans show it escaped everywhere. Scans saved by an
+  earlier version keep the name as it was stored.
+
+### Fixed
+
+- A manual scan made while an automatic scan session keeps anonymised copies
+  no longer leaves a broken row in the History list.
+
 ## [0.1.2] - 2026-12-15
 
 ### Fixed

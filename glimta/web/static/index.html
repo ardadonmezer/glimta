@@ -3310,9 +3310,11 @@ const STRIP_TIME_TICKS = 4;
 // The dBm axis fitted to what the window shows: 3 dB of room around the
 // lowest and highest value, bounds on a 5 dB step, at least 25 dB tall
 // (widened by 5 dB at a time, below first), a tick every 10 dB - every 5
-// when the axis is 30 dB or less. With nothing to fit: -100..-40.
+// when the axis is 30 dB or less. With nothing to fit: -100..-40. A value
+// outside -130..30 dBm (glimta/core/bounds.py) is no signal and does not
+// stretch the axis.
 function fittedDbmAxis(values) {
-  const seen = values.filter((v) => v !== null && v !== undefined && Number.isFinite(v));
+  const seen = values.filter((v) => Number.isFinite(v) && v >= -130 && v <= 30);
   if (!seen.length) return { top: -40, bottom: -100, step: 10 };
   let bottom = Math.floor((Math.min(...seen) - 3) / 5) * 5;
   let top = Math.ceil((Math.max(...seen) + 3) / 5) * 5;
@@ -7690,11 +7692,12 @@ function walktestPushStrip(sample, nowMs) {
 
 // The walk-test dBm axis: -40..-90 (WALKTEST_CHART_Y), widened in 10 dB
 // steps when a value in the window falls outside it - never narrowed, and
-// nothing is clipped: a -95 dBm sample moves the floor to -100.
+// nothing is clipped: a -95 dBm sample moves the floor to -100. A value
+// outside -130..30 dBm (glimta/core/bounds.py) does not stretch it.
 function walktestAxis(values) {
   let top = WALKTEST_CHART_Y.top, bottom = WALKTEST_CHART_Y.bottom;
   for (const value of values) {
-    if (value === null || value === undefined) continue;
+    if (!(Number.isFinite(value) && value >= -130 && value <= 30)) continue;
     if (value > top) top = Math.ceil(value / 10) * 10;
     if (value < bottom) bottom = Math.floor(value / 10) * 10;
   }

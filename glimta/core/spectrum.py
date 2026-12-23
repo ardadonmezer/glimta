@@ -18,8 +18,9 @@ from __future__ import annotations
 
 import math
 
+from glimta.core.bounds import CHANNEL_WIDTHS_MHZ, signal_dbm as possible_signal
 from glimta.core.models import Network
-from glimta.core.models.frequency import BAND_2_4, BAND_5, BAND_6
+from glimta.core.models.frequency import BAND_2_4, BAND_5, BAND_6, band_edges
 
 # --- dBm axis --------------------------------------------------------------
 #
@@ -30,7 +31,9 @@ from glimta.core.models.frequency import BAND_2_4, BAND_5, BAND_6
 # The -40 ceiling is deliberate: in practice anything stronger than -40 dBm only
 # happens right next to the antenna, and going all the way to -30 left the top
 # fifth of the panel permanently empty. Nothing is clipped, though - as on the
-# MHz axis, a value outside the range widens the axis.
+# MHz axis, a value outside the range widens the axis - up to the range a
+# signal can have at all (glimta.core.bounds.SIGNAL_DBM): a model holding a
+# value no receiver reports must not decide how many grid lines are made.
 DBM_FLOOR = -100.0
 DBM_TOP = -40.0
 DBM_STEP = 10  # grid spacing
@@ -75,6 +78,14 @@ _PANEL_BANDS = {
     PANEL_6: (BAND_6,),
 }
 
+# How far beyond its band a panel may be widened, on either side. The widest
+# real case is a channel whose centre comes from the largest segment index an
+# octet holds, with half of a 320 MHz channel beyond it: 511 MHz above the
+# 5 GHz band. Twice the widest channel leaves room to spare; content further
+# out is not in this panel's band whatever the model says, and does not
+# stretch the axis.
+AXIS_REACH_MHZ = 2 * CHANNEL_WIDTHS_MHZ[-1]
+
 # Breathing room left when the axis is widened, so content never touches the edge.
 _AXIS_MARGIN_MHZ = 10
 _AXIS_ROUND_MHZ = 10
@@ -86,6 +97,12 @@ def panel_for_band(band: str | None) -> str | None:
         if band in bands:
             return panel
     return None
+
+
+def axis_limits(panel: str) -> tuple[int, int]:
+    """The widest range this panel's axis can cover."""
+    edges = [edge for band in _PANEL_BANDS[panel] for edge in band_edges(band)]
+    return min(edges) - AXIS_REACH_MHZ, max(edges) + AXIS_REACH_MHZ
 
 
 def span_for(network: Network) -> dict:
@@ -142,9 +159,11 @@ def axis_for(spans_: list[dict], panel: str) -> dict:
     """A panel's MHz axis: the base range, WIDENED to fit the content.
 
     It never narrows - the base range is always fully visible, so panels stay at
-    the same scale from one scan to the next.
+    the same scale from one scan to the next. Content outside axis_limits()
+    does not widen it.
     """
     low, high = _PANEL_BASE[panel]
+    lowest, highest = axis_limits(panel)
     extended = False
 
     for span in spans_:
@@ -154,6 +173,8 @@ def axis_for(spans_: list[dict], panel: str) -> dict:
         for rng in span["ranges"]:
             edges.extend((rng["low_mhz"], rng["high_mhz"]))
         for edge in edges:
+            if not lowest <= edge <= highest:
+                continue
             if edge < low:
                 low = _floor_to(edge - _AXIS_MARGIN_MHZ, _AXIS_ROUND_MHZ)
                 extended = True
@@ -178,11 +199,13 @@ def dbm_axis(signals=()) -> dict:
     The base range (-100 / -40) never NARROWS to fit the data; it only widens, in
     10 dB steps, when a signal falls outside it. That way a -84 dBm network sits
     at the same height in every scan, while a -35 dBm one is still not clipped.
+    A value outside glimta.core.bounds.SIGNAL_DBM does not widen it, so there
+    are never more than seventeen grid lines.
     """
     floor, top = DBM_FLOOR, DBM_TOP
     extended = False
     for signal in signals:
-        if signal is None:
+        if possible_signal(signal) is None:
             continue
         if signal > top:
             top = float(_ceil_to(signal, DBM_STEP))

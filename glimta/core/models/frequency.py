@@ -27,6 +27,11 @@ _BAND_RANGES = (
 )
 
 
+def band_edges(band: str) -> tuple[int, int]:
+    """The lowest and the highest megahertz of one of BANDS."""
+    return next((low, high) for low, high, name in _BAND_RANGES if name == band)
+
+
 def band_for_freq(freq_mhz: int | None) -> str | None:
     """Band label for a frequency. None when unknown - never guessed."""
     if freq_mhz is None:

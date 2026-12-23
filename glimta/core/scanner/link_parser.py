@@ -30,7 +30,9 @@ from __future__ import annotations
 
 import re
 
+from glimta.core import bounds
 from glimta.core.models import band_for_freq, channel_for_freq
+from glimta.core.scanner import numbers
 from glimta.core.scanner.iw_parser import CHANNEL_SOURCE_FREQ
 from glimta.core.scanner.ssid import parse_ssid
 from glimta.core.models.link import Bitrate, Link
@@ -46,26 +48,24 @@ _NOT_CONNECTED = re.compile(r"^Not connected\.?\s*$")
 # use one, while "SSID: bvj" uses a space.
 _FIELD = re.compile(r"^\t([^:]+):[ \t]?(.*)$")
 
-# Every number is bounded in length and ASCII-only, with lookarounds so a
-# longer run of digits reads as no number rather than as its first digits -
-# see iw_parser._NUM for why. The byte and packet counters get
+# Numbers are read by glimta.core.scanner.numbers and bounded by
+# glimta.core.bounds. The byte and packet counters get
 # twenty digits (a 64-bit counter has at most twenty); bounding them is also
 # what keeps _COUNTERS linear: unbounded, a long run of digits before a
 # missing "bytes" made the search quadratic (found by fuzzing).
-_NUM = re.compile(r"(?<![\d.])-?\d{1,10}(?:\.\d{1,6})?(?![\d.])")
-_COUNTERS = re.compile(r"(?<!\d)(\d{1,20})\s+bytes\s+\((\d{1,20})\s+packets\)")
+_COUNTERS = re.compile(r"(?<!\d)([0-9]{1,20})\s+bytes\s+\(([0-9]{1,20})\s+packets\)")
 
 # Bitrate detail. iw prints MCS / VHT-MCS / HE-MCS / EHT-MCS depending on the
 # generation, so the prefix is optional in the pattern.
-_MCS = re.compile(r"\b(?:VHT-|HE-|EHT-)?MCS\s+(\d{1,10})(?!\d)")
-_NSS = re.compile(r"\b(?:VHT-|HE-|EHT-)?NSS\s+(\d{1,10})(?!\d)")
-_BW = re.compile(r"\b(\d{1,10})MHz\b")
+_MCS = re.compile(r"\b(?:VHT-|HE-|EHT-)?MCS\s+([0-9]{1,10})(?![\w.])")
+_NSS = re.compile(r"\b(?:VHT-|HE-|EHT-)?NSS\s+([0-9]{1,10})(?![\w.])")
+_BW = re.compile(r"\b([0-9]{1,10})MHz\b")
 
 
 def _fields(text: str) -> dict[str, str]:
     """Key -> value for every field line. A blank line ends nothing."""
     out: dict[str, str] = {}
-    for line in text.splitlines():
+    for line in text.split("\n"):
         m = _FIELD.match(line)
         if m:
             # First occurrence wins; iw does not repeat keys, but a duplicate
@@ -74,18 +74,10 @@ def _fields(text: str) -> dict[str, str]:
     return out
 
 
-def _int(value: str | None) -> int | None:
-    if value is None:
-        return None
-    m = _NUM.search(value)
-    return int(float(m.group())) if m else None
-
-
-def _float(value: str | None) -> float | None:
-    if value is None:
-        return None
-    m = _NUM.search(value)
-    return float(m.group()) if m else None
+def _matched(pattern: re.Pattern, value: str, bound):
+    """The number of an "MCS 13"-shaped part of a bitrate line, or None."""
+    m = pattern.search(value)
+    return bound(int(m.group(1))) if m else None
 
 
 def _parse_bitrate(value: str | None) -> Bitrate:
@@ -97,19 +89,16 @@ def _parse_bitrate(value: str | None) -> Bitrate:
     if value is None:
         return Bitrate()
 
-    mcs = _MCS.search(value)
-    nss = _NSS.search(value)
-    width = _BW.search(value)
     # "short GI" appears when short guard interval is in use. Its absence is not
     # proof of a long GI - some iw versions simply do not print it - so short_gi
     # is True or None, never False.
     short_gi = True if "short GI" in value else None
 
     return Bitrate(
-        mbps=_float(value),
-        mcs=int(mcs.group(1)) if mcs else None,
-        nss=int(nss.group(1)) if nss else None,
-        width_mhz=int(width.group(1)) if width else None,
+        mbps=bounds.rate_mbps(numbers.number(value)),
+        mcs=_matched(_MCS, value, bounds.octet),
+        nss=_matched(_NSS, value, bounds.octet),
+        width_mhz=_matched(_BW, value, bounds.channel_width_mhz),
         short_gi=short_gi,
         raw=value.strip() or None,
     )
@@ -143,7 +132,7 @@ def interface_in_link(text: str) -> str | None:
     inheriting the scan fixture's interface - the two fixtures in this repo were
     captured on different adapters.
     """
-    for line in text.splitlines():
+    for line in text.split("\n"):
         header = _HEADER.match(line)
         if header:
             return header.group("iface") or None
@@ -156,12 +145,12 @@ def parse_link(text: str) -> Link:
     Unparseable or empty input yields Link(connected=False) rather than raising:
     "not connected" is a normal state, and the panel has to keep working.
     """
-    for line in text.splitlines():
+    for line in text.split("\n"):
         if _NOT_CONNECTED.match(line):
             return Link(connected=False)
 
     header = None
-    for line in text.splitlines():
+    for line in text.split("\n"):
         header = _HEADER.match(line)
         if header:
             break
@@ -170,7 +159,8 @@ def parse_link(text: str) -> Link:
 
     fields = _fields(text)
     ssid, hidden = _parse_ssid(fields.get("SSID"))
-    freq_mhz = _int(fields.get("freq"))
+    freq = bounds.frequency_mhz(numbers.number(fields.get("freq")))
+    freq_mhz = None if freq is None else int(freq)
     channel = channel_for_freq(freq_mhz)
 
     link = Link(
@@ -184,13 +174,13 @@ def parse_link(text: str) -> Link:
         channel=channel,
         # `iw link` carries no DS or HT IE, so the frequency is the only source.
         channel_source=CHANNEL_SOURCE_FREQ if channel is not None else None,
-        signal_dbm=_float(fields.get("signal")),
-        signal_avg_dbm=_float(fields.get("signal avg")),
+        signal_dbm=bounds.signal_dbm(numbers.number(fields.get("signal"))),
+        signal_avg_dbm=bounds.signal_dbm(numbers.number(fields.get("signal avg"))),
         rx=_parse_bitrate(fields.get("rx bitrate")),
         tx=_parse_bitrate(fields.get("tx bitrate")),
         bss_flags=_parse_flags(fields.get("bss flags")),
-        dtim_period=_int(fields.get("dtim period")),
-        beacon_int_tu=_int(fields.get("beacon int")),
+        dtim_period=bounds.octet(numbers.integer(fields.get("dtim period"))),
+        beacon_int_tu=bounds.two_octets(numbers.integer(fields.get("beacon int"))),
     )
 
     for key, byte_attr, packet_attr in (
@@ -199,7 +189,7 @@ def parse_link(text: str) -> Link:
     ):
         m = _COUNTERS.search(fields.get(key, ""))
         if m:
-            setattr(link, byte_attr, int(m.group(1)))
-            setattr(link, packet_attr, int(m.group(2)))
+            setattr(link, byte_attr, bounds.counter(int(m.group(1))))
+            setattr(link, packet_attr, bounds.counter(int(m.group(2))))
 
     return link

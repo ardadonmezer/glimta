@@ -49,8 +49,10 @@ from __future__ import annotations
 
 import re
 
+from glimta.core import bounds
 from glimta.core.models.station import Station
-from glimta.core.scanner.link_parser import _float, _int, _parse_bitrate
+from glimta.core.scanner import numbers
+from glimta.core.scanner.link_parser import _parse_bitrate
 
 _HEADER = re.compile(
     r"^Station\s+(?P<mac>[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})"
@@ -116,29 +118,29 @@ def _build_station(header: re.Match, body: str) -> Station:
     station = Station(
         mac=header.group("mac").lower(),
         interface=header.group("iface") or None,
-        inactive_time_ms=_int(fields.get("inactive time")),
-        rx_bytes=_int(fields.get("rx bytes")),
-        rx_packets=_int(fields.get("rx packets")),
-        tx_bytes=_int(fields.get("tx bytes")),
-        tx_packets=_int(fields.get("tx packets")),
-        tx_retries=_int(fields.get("tx retries")),
-        tx_failed=_int(fields.get("tx failed")),
-        rx_drop_misc=_int(fields.get("rx drop misc")),
+        inactive_time_ms=bounds.counter(numbers.integer(fields.get("inactive time"))),
+        rx_bytes=bounds.counter(numbers.integer(fields.get("rx bytes"))),
+        rx_packets=bounds.counter(numbers.integer(fields.get("rx packets"))),
+        tx_bytes=bounds.counter(numbers.integer(fields.get("tx bytes"))),
+        tx_packets=bounds.counter(numbers.integer(fields.get("tx packets"))),
+        tx_retries=bounds.counter(numbers.integer(fields.get("tx retries"))),
+        tx_failed=bounds.counter(numbers.integer(fields.get("tx failed"))),
+        rx_drop_misc=bounds.counter(numbers.integer(fields.get("rx drop misc"))),
         # "signal:  \t-76 [-88, -76] dBm" - the first number is the instant
         # RSSI; the bracketed [min, max] per-chain spread is not parsed, there
         # is no field for it above and inventing one would be a guess about
         # what a caller wants from per-antenna data.
-        signal_dbm=_float(fields.get("signal")),
-        signal_avg_dbm=_float(fields.get("signal avg")),
+        signal_dbm=bounds.signal_dbm(numbers.number(fields.get("signal"))),
+        signal_avg_dbm=bounds.signal_dbm(numbers.number(fields.get("signal avg"))),
         tx_bitrate=_parse_bitrate(fields.get("tx bitrate")),
         rx_bitrate=_parse_bitrate(fields.get("rx bitrate")),
-        beacon_loss=_int(fields.get("beacon loss")),
-        beacon_rx=_int(fields.get("beacon rx")),
-        beacon_signal_avg_dbm=_float(fields.get("beacon signal avg")),
-        connected_time_s=_int(fields.get("connected time")),
-        associated_at_boottime_s=_float(fields.get("associated at [boottime]")),
-        dtim_period=_int(fields.get("DTIM period")),
-        beacon_int_tu=_int(fields.get("beacon interval")),
+        beacon_loss=bounds.counter(numbers.integer(fields.get("beacon loss"))),
+        beacon_rx=bounds.counter(numbers.integer(fields.get("beacon rx"))),
+        beacon_signal_avg_dbm=bounds.signal_dbm(numbers.number(fields.get("beacon signal avg"))),
+        connected_time_s=bounds.counter(numbers.integer(fields.get("connected time"))),
+        associated_at_boottime_s=bounds.seconds(numbers.seconds(fields.get("associated at [boottime]"))),
+        dtim_period=bounds.octet(numbers.integer(fields.get("DTIM period"))),
+        beacon_int_tu=bounds.two_octets(numbers.integer(fields.get("beacon interval"))),
         authorized=_bool(fields.get("authorized")),
         authenticated=_bool(fields.get("authenticated")),
         associated=_bool(fields.get("associated")),

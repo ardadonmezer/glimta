@@ -10,15 +10,19 @@ Notes on the output format (verified against the fixtures, iw 5.19):
 - Some IE headers carry no value ("Information elements from Probe Response
   frame:"), others carry one right after the tab ("RSN:\t * Version: 1"). Both
   go through the same code path.
+- "\\n" is the only line end: it is the one iw prints. str.splitlines() ends
+  a line at ten other characters too, and a field iw prints unescaped can
+  hold any of them.
 """
 
 from __future__ import annotations
 
 import re
 
+from glimta.core import bounds
 from glimta.core.models import Network, band_for_freq, channel_for_freq
 from glimta.core.models.frequency import BAND_2_4, BAND_5, BAND_6
-from glimta.core.scanner import suites
+from glimta.core.scanner import numbers, suites
 from glimta.core.scanner.generation import infer_generation
 from glimta.core.scanner.ssid import parse_ssid
 from glimta.core.vendor import (
@@ -37,23 +41,17 @@ _BSS_HEADER = re.compile(
     r"(?P<tail>.*)$"
 )
 
-# Numbers are bounded (fuzzing found the cases): at most ten integer
-# and six fractional digits, and nothing but ASCII digits. iw prints these
-# fields with %d/%u, so a real value never comes near the bound; a 310-digit
-# one (a hand-edited recording, a corrupted file) used to overflow
-# int(float()), and 4300 digits trip Python's own int() limit. The
-# lookarounds matter: without them a bounded pattern would read the FIRST ten
-# digits of a long run as a number, and a wrong value is worse than none.
-# Out of bounds reads as unknown (None), the rule for every unreadable field.
-_NUM = re.compile(r"(?<![\d.])-?\d{1,10}(?:\.\d{1,6})?(?![\d.])")
-_CHANNEL_NUMBER = re.compile(r"channel\s+(\d{1,10})(?!\d)")
+_CHANNEL_NUMBER = re.compile(r"channel\s+([0-9]{1,10})(?![\w.])")
+_HEX = re.compile(r"[0-9a-fA-F]+")
 
 
 def _ascii_int(value: str | None) -> int | None:
     """A plain non-negative integer of at most ten ASCII digits, else None.
 
     Not str.isdigit(): that is true of "\u00b2" and "\u0663" too, and int()
-    then raises on the first and silently reads the second as 3.
+    then raises on the first and silently reads the second as 3. The digit
+    limit is glimta.core.scanner.numbers'. What the number may be is the
+    caller's to say, through glimta.core.bounds.
     """
     if value is None or not value.isascii() or not value.isdigit() or len(value) > 10:
         return None
@@ -64,7 +62,7 @@ def split_blocks(text: str) -> list[str]:
     """Split raw output into BSS blocks (edge case 4: the last ends at EOF)."""
     blocks: list[str] = []
     current: list[str] | None = None
-    for line in text.splitlines():
+    for line in text.split("\n"):
         if _BSS_HEADER.match(line):
             if current is not None:
                 blocks.append("\n".join(current))
@@ -83,7 +81,7 @@ def _entries(block: str) -> list[tuple[str, str, list[str]]]:
     8). Lines that are not in "key: value" shape are ignored (edge cases 16, 19).
     """
     out: list[tuple[str, str, list[str]]] = []
-    for line in block.splitlines()[1:]:
+    for line in block.split("\n")[1:]:
         if not line.startswith("\t"):
             continue
         if line.startswith("\t\t"):
@@ -185,8 +183,7 @@ def _parse_signal(entries) -> float | None:
     found = _first(entries, "signal")
     if found is None:
         return None
-    m = _NUM.search(found[0])
-    return float(m.group()) if m else None
+    return bounds.signal_dbm(numbers.number(found[0]))
 
 
 def _parse_last_seen_boottime(entries) -> float | None:
@@ -207,8 +204,7 @@ def _parse_last_seen_boottime(entries) -> float | None:
     """
     for key, value, _children in entries:
         if key == "last seen" and "[boottime]" in value:
-            m = _NUM.search(value)
-            return float(m.group()) if m else None
+            return bounds.seconds(numbers.seconds(value))
     return None
 
 
@@ -217,8 +213,8 @@ def _parse_freq(entries) -> int | None:
     found = _first(entries, "freq")
     if found is None:
         return None
-    m = _NUM.search(found[0])
-    return int(float(m.group())) if m else None
+    freq = bounds.frequency_mhz(numbers.number(found[0]))
+    return None if freq is None else int(freq)
 
 
 def _parse_channel(entries, freq_mhz: int | None) -> tuple[int | None, str | None]:
@@ -230,12 +226,13 @@ def _parse_channel(entries, freq_mhz: int | None) -> tuple[int | None, str | Non
     found = _first(entries, "DS Parameter set")
     if found is not None:
         m = _CHANNEL_NUMBER.search(found[0])
-        if m:
-            return int(m.group(1)), CHANNEL_SOURCE_DS
+        channel = bounds.octet(int(m.group(1))) if m else None
+        if channel is not None:
+            return channel, CHANNEL_SOURCE_DS
 
     found = _first(entries, "HT operation")
     if found is not None:
-        primary = _ascii_int(_child(found[1], "primary channel"))
+        primary = bounds.octet(_ascii_int(_child(found[1], "primary channel")))
         if primary is not None:
             return primary, CHANNEL_SOURCE_HT
 
@@ -250,7 +247,7 @@ _SEGMENT_BASE = {BAND_5: 5000, BAND_6: 5950}
 
 def _segment_center(band: str | None, segment: int) -> int | None:
     base = _SEGMENT_BASE.get(band or "")
-    return None if base is None else base + 5 * segment
+    return None if base is None else bounds.frequency_mhz(base + 5 * segment)
 
 
 def _vht_geometry(entries, band: str | None):
@@ -274,10 +271,10 @@ def _vht_geometry(entries, band: str | None):
 
     raw_width = _child(found[1], "channel width")
     code = raw_width.split()[0] if raw_width else None
-    s1 = _ascii_int(_child(found[1], "center freq segment 1"))
+    s1 = bounds.octet(_ascii_int(_child(found[1], "center freq segment 1")))
     if s1 is None:
         return None
-    s2 = _ascii_int(_child(found[1], "center freq segment 2")) or 0
+    s2 = bounds.octet(_ascii_int(_child(found[1], "center freq segment 2"))) or 0
     if s1 == 0:
         return None  # no segment - no geometry can come from VHT
 
@@ -361,12 +358,9 @@ def _he_6ghz_octets(children: list[str]) -> list[int] | None:
     if raw is None or not raw.lower().startswith("0x"):
         return None
     digits = raw[2:]
-    if len(digits) != _HE_6GHZ_OCTETS * 2:
+    if len(digits) != _HE_6GHZ_OCTETS * 2 or not _HEX.fullmatch(digits):
         return None
-    try:
-        return [int(digits[i : i + 2], 16) for i in range(0, len(digits), 2)]
-    except ValueError:
-        return None
+    return [int(digits[i : i + 2], 16) for i in range(0, len(digits), 2)]
 
 
 def _he_6ghz_agrees(children: list[str], octets: list[int]) -> bool:
@@ -522,12 +516,9 @@ def _eht_octets(children: list[str]) -> list[int] | None:
     if raw is None or not raw.lower().startswith("0x"):
         return None
     digits = raw[2:]
-    if len(digits) not in (_EHT_OCTETS * 2, _EHT_OCTETS_WITH_BITMAP * 2):
+    if len(digits) not in (_EHT_OCTETS * 2, _EHT_OCTETS_WITH_BITMAP * 2) or not _HEX.fullmatch(digits):
         return None
-    try:
-        return [int(digits[i : i + 2], 16) for i in range(0, _EHT_OCTETS * 2, 2)]
-    except ValueError:
-        return None
+    return [int(digits[i : i + 2], 16) for i in range(0, _EHT_OCTETS * 2, 2)]
 
 
 def _eht_agrees(children: list[str], octets: list[int]) -> bool:
@@ -664,7 +655,7 @@ def _parse_geometry(entries, band: str | None, freq_mhz: int | None):
         offset = _child(found[1], "secondary channel offset")
         if offset in ("above", "below") and freq_mhz is not None:
             shift = 10 if offset == "above" else -10
-            return 40, freq_mhz + shift, None, CENTER_SOURCE_HT
+            return 40, bounds.frequency_mhz(freq_mhz + shift), None, CENTER_SOURCE_HT
         if offset == "no secondary":
             return 20, freq_mhz, None, (CENTER_SOURCE_PRIMARY if freq_mhz is not None else None)
     return None, None, None, None
@@ -679,7 +670,9 @@ def _rsn_akms(children: list[str]) -> list[str]:
     suites). A missing Authentication suites field means the standard default,
     802.1X - the element is still there, and says what it says."""
     line = _child(children, "Authentication suites")
-    return list(suites.DEFAULT_AKM) if line is None else suites.parse_akms(line)
+    if line is None:
+        return list(suites.DEFAULT_AKM)
+    return [akm for akm in suites.parse_akms(line) if akm is not None]
 
 
 #: The security labels, the closed set a Network.security value comes from:
@@ -776,7 +769,9 @@ def _parse_rsn_details(entries) -> dict:
         mfp = MFP_CAPABLE
     else:
         mfp = MFP_NONE
-    # A field the element leaves out is the standard default.
+    # A field the element leaves out is the standard default. A suite whose
+    # number no selector can carry is unknown: it leaves the lists, and a
+    # group cipher that is one stays None rather than becoming the default.
     group = _child(children, "Group cipher")
     group_names = suites.parse_ciphers(group) if group is not None else []
     pairwise = _child(children, "Pairwise ciphers")
@@ -784,7 +779,9 @@ def _parse_rsn_details(entries) -> dict:
         "mfp": mfp,
         "group_cipher": group_names[0] if group_names else suites.DEFAULT_GROUP,
         "pairwise_ciphers": (
-            list(suites.DEFAULT_PAIRWISE) if pairwise is None else suites.parse_ciphers(pairwise)
+            list(suites.DEFAULT_PAIRWISE)
+            if pairwise is None
+            else [c for c in suites.parse_ciphers(pairwise) if c is not None]
         ),
         "akm_suites": _rsn_akms(children),
     }
@@ -848,8 +845,8 @@ def _parse_bss_load(entries) -> tuple[int | None, int | None]:
         return None, None
     children = found[1]
     return (
-        _bss_load_int(children, "station count"),
-        _bss_load_int(children, "channel utilisation"),
+        bounds.two_octets(_bss_load_int(children, "station count")),
+        bounds.octet(_bss_load_int(children, "channel utilisation")),
     )
 
 
@@ -880,7 +877,7 @@ def parse_block(block: str, vendor: VendorInfo | None = None) -> Network | None:
     plain OUI lookup on the BSSID alone - basis "oui" or "unknown", never
     "inferred-from-bssid".
     """
-    header = _BSS_HEADER.match(block.splitlines()[0])
+    header = _BSS_HEADER.match(block.split("\n", 1)[0])
     if header is None:
         return None
     bssid = header.group("bssid").lower()
@@ -942,7 +939,7 @@ def interface_in_scan(text: str) -> str | None:
     """
     names = set()
     for block in split_blocks(text):
-        header = _BSS_HEADER.match(block.splitlines()[0])
+        header = _BSS_HEADER.match(block.split("\n", 1)[0])
         if header is not None and header.group("iface"):
             names.add(header.group("iface"))
     return names.pop() if len(names) == 1 else None
@@ -958,14 +955,14 @@ def parse_scan(text: str) -> list[Network]:
     # only reads the header line of each block.
     bssids = []
     for block in blocks:
-        header = _BSS_HEADER.match(block.splitlines()[0])
+        header = _BSS_HEADER.match(block.split("\n", 1)[0])
         if header is not None:
             bssids.append(header.group("bssid").lower())
     vendors = vendors_for_scan(bssids)
 
     networks = []
     for block in blocks:
-        header = _BSS_HEADER.match(block.splitlines()[0])
+        header = _BSS_HEADER.match(block.split("\n", 1)[0])
         vendor = vendors.get(header.group("bssid").lower()) if header else None
         network = parse_block(block, vendor)
         if network is not None:

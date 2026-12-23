@@ -29,6 +29,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from glimta.core import bounds
 from glimta.core.scanner.errors import (
     AmbiguousInterface,
     AmbiguousLinkInterface,
@@ -38,7 +39,7 @@ from glimta.core.scanner.errors import (
 from glimta.core.scanner.ssid import decode_ssid
 
 # Digits bounded in length and ASCII-only, as in every parser (see
-# iw_parser._NUM): a longer run is not a number, and the field stays unknown.
+# glimta.core.scanner.numbers): a longer run is not a number, and the field stays unknown.
 _PHY = re.compile(r"^phy#(\d{1,10})(?!\d)")
 _INTERFACE = re.compile(r"^\tInterface\s+(\S+)")
 # Any other block header at the same depth. iw 6.17 prints
@@ -48,8 +49,8 @@ _INTERFACE = re.compile(r"^\tInterface\s+(\S+)")
 # machine would turn the real card into a P2P-device and remove it from the
 # candidate list entirely.
 _OTHER_BLOCK = re.compile(r"^\t(?!Interface\s)\S")
-_CHANNEL = re.compile(r"^(\d{1,10})\s+\((\d{1,10})\s*MHz\)")
-_WIDTH = re.compile(r"width:\s*(\d{1,10})\s*MHz")
+_CHANNEL = re.compile(r"^([0-9]{1,10})\s+\(([0-9]{1,10})\s*MHz\)")
+_WIDTH = re.compile(r"width:\s*([0-9]{1,10})\s*MHz")
 
 # Only recognised fields are read; everything else - the multicast TXQ table
 # included - is ignored.
@@ -124,7 +125,7 @@ def parse_iw_dev(text: str) -> list[WirelessInterface]:
     phy: str | None = None
     current: WirelessInterface | None = None
 
-    for line in text.splitlines():
+    for line in text.split("\n"):
         m = _PHY.match(line)
         if m:
             phy = f"phy#{m.group(1)}"
@@ -178,11 +179,11 @@ def _apply_field(iface: WirelessInterface, key: str, value: str) -> None:
     elif key == "channel":
         m = _CHANNEL.match(value)
         if m:
-            iface.channel = int(m.group(1))
-            iface.freq_mhz = int(m.group(2))
+            iface.channel = bounds.octet(int(m.group(1)))
+            iface.freq_mhz = bounds.frequency_mhz(int(m.group(2)))
         m = _WIDTH.search(value)
         if m:
-            iface.width_mhz = int(m.group(1))
+            iface.width_mhz = bounds.channel_width_mhz(int(m.group(1)))
 
 
 def scannable(interfaces: list[WirelessInterface]) -> list[WirelessInterface]:

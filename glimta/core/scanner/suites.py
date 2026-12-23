@@ -24,6 +24,9 @@ from __future__ import annotations
 
 import re
 
+from glimta.core import bounds
+from glimta.core.scanner.ssid import escaped
+
 IEEE_OUI = "00-0F-AC"
 WFA_OUI = "50-6F-9A"
 
@@ -119,7 +122,9 @@ DEFAULT_AKM = ["802.1X"]
 DEFAULT_PAIRWISE = ["CCMP-128"]
 DEFAULT_GROUP = "CCMP-128"
 
-_RAW = re.compile(r"([0-9A-Fa-f]{2}-[0-9A-Fa-f]{2}-[0-9A-Fa-f]{2}):(\d+)$")
+_RAW = re.compile(r"([0-9A-Fa-f]{2}-[0-9A-Fa-f]{2}-[0-9A-Fa-f]{2}):([0-9]+)$")
+#: Digits a suite number is read from; the number itself is one octet.
+_DIGITS_MAX = 10
 
 
 def from_selector(oui: str, number: int, table: dict) -> str:
@@ -128,13 +133,23 @@ def from_selector(oui: str, number: int, table: dict) -> str:
     return table.get((oui, number), f"{oui}:{number}")
 
 
-def _parse(text: str, iw_names: dict, table: dict) -> list[str]:
+def _from_raw(oui: str, digits: str, table: dict) -> str | None:
+    """from_selector over the text of a selector; None when the number is not
+    one a selector can carry (its suite type is one octet)."""
+    number = bounds.octet(int(digits)) if len(digits) <= _DIGITS_MAX else None
+    return None if number is None else from_selector(oui, number, table)
+
+
+def _parse(text: str, iw_names: dict, table: dict) -> list[str | None]:
     """Names in the order iw printed them. iw names can contain spaces ("IEEE
     802.1X"), so the line is matched against the known names, longest first,
     never split on spaces. A token that is neither a known name nor a raw
-    selector is kept verbatim - nothing is guessed, nothing is dropped."""
+    selector is kept as it stands, with anything but printable ASCII escaped
+    - nothing is guessed, nothing is dropped. A
+    selector with a number no selector can carry is None: a suite is there,
+    and which one is unknown."""
     names = sorted(iw_names, key=len, reverse=True)
-    out: list[str] = []
+    out: list[str | None] = []
     rest = text.strip()
     while rest:
         for name in names:
@@ -146,15 +161,15 @@ def _parse(text: str, iw_names: dict, table: dict) -> list[str]:
             token, _, rest = rest.partition(" ")
             rest = rest.lstrip()
             raw = _RAW.match(token)
-            out.append(from_selector(raw.group(1), int(raw.group(2)), table) if raw else token)
+            out.append(_from_raw(raw.group(1), raw.group(2), table) if raw else escaped(token))
     return out
 
 
-def parse_akms(text: str) -> list[str]:
+def parse_akms(text: str) -> list[str | None]:
     return _parse(text, IW_AKM, AKM)
 
 
-def parse_ciphers(text: str) -> list[str]:
+def parse_ciphers(text: str) -> list[str | None]:
     return _parse(text, IW_CIPHER, CIPHER)
 
 

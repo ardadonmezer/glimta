@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from glimta.core import bounds
 from glimta.core.models import SCHEMA_VERSION, ScanResult
 
 #: The schema version this build writes and knows how to validate.
@@ -286,6 +287,22 @@ class LoadedRecord:
     original_schema_version: int
 
 
+#: Every number of a stored network and the range it must be in. The types
+#: are validate()'s; this is about values of the right type.
+_NETWORK_BOUNDS = {
+    "freq_mhz": bounds.frequency_mhz,
+    "channel": bounds.octet,
+    "width_mhz": bounds.channel_width_mhz,
+    "center_freq_mhz": bounds.frequency_mhz,
+    "center_freq2_mhz": bounds.frequency_mhz,
+    "signal_dbm": bounds.signal_dbm,
+    "last_seen_boottime_s": bounds.seconds,
+    "generation": bounds.octet,
+    "station_count": bounds.two_octets,
+    "channel_utilisation": bounds.octet,
+}
+
+
 def read_record(data: object) -> LoadedRecord:
     """Parsed JSON scan record -> ``LoadedRecord``, or raise.
 
@@ -296,10 +313,18 @@ def read_record(data: object) -> LoadedRecord:
       gate, not buried under a pile of "missing key".
     - validate before from_dict, because ``from_dict`` is trusting and would
       build a half-populated object from a malformed record without complaint.
+
+    A number of the right type that no card could have reported is not a
+    malformed record: that field becomes None, unknown, and the scan opens.
+    The file is not rewritten.
     """
     upgraded = upgrade(data)
     validate(upgraded)
+    result = ScanResult.from_dict(upgraded)
+    for network in result.networks:
+        for name, bound in _NETWORK_BOUNDS.items():
+            setattr(network, name, bound(getattr(network, name)))
     return LoadedRecord(
-        result=ScanResult.from_dict(upgraded),
+        result=result,
         original_schema_version=upgraded[ORIGINAL_SCHEMA_KEY],
     )

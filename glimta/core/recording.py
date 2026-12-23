@@ -95,6 +95,10 @@ def create_session_dir(
             counter += 1
 
 
+#: The name ending of the anonymised share copy (``<stem>.anon.json``). Not a
+#: scan record (no schema_version): every listing of records skips it.
+ANON_SUFFIX = ".anon.json"
+
 #: Flat manual recordings live here, one directory below the sessions.
 MANUAL_DIRNAME = "manual"
 
@@ -132,7 +136,7 @@ def _write_formats(
             # Plain anonymise, no rule findings: this file is a share format,
             # not Hedy input (the Hedy payload is glimta.core.hedy_payload).
             anon_payload, _ = anonymise(result.networks, source=result.source)
-            name = f"{stem}.anon.json"
+            name = f"{stem}{ANON_SUFFIX}"
             text = json.dumps(anon_payload, **_JSON_DUMP) + "\n"
         path = target_dir / name
         atomic_write_text(path, text)
