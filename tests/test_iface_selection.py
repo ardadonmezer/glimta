@@ -34,6 +34,7 @@ from glimta.core.scanner.iface import (
     select_interface,
     select_link_interface,
 )
+from scanner_seam import entry, kernel_has
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
@@ -346,13 +347,14 @@ def test_the_web_app_leaves_the_link_interface_unset_by_default():
 # --- over HTTP --------------------------------------------------------------
 
 
-def client_for(path: Path, link_text: str = "Not connected.\n"):
+def client_for(path: Path, link_text: str = "Not connected.\n", **kwargs):
     from fastapi.testclient import TestClient
     from glimta.core.scanner.real import RealScanner
     from glimta.web.app import create_app
 
     runner = FakeIw(path.read_text(encoding="utf-8"), link_text)
-    return TestClient(create_app(RealScanner(runner=runner, exists=lambda _p: True, sysfs_net=NO_SYSFS))), runner
+    return TestClient(create_app(RealScanner(runner=runner, exists=lambda _p: True, sysfs_net=NO_SYSFS,
+                                             **kwargs))), runner
 
 
 def test_ambiguous_link_is_a_panel_state_not_a_failure():
@@ -410,7 +412,7 @@ def test_choosing_a_scan_interface_does_not_move_the_panel():
     Scanning is pointed at the idle adapter; the panel stays on the connected
     one, and the payload says so rather than leaving the user to notice.
     """
-    client, _ = client_for(REAL_TWO, link_text=LINK_TEXT)
+    client, _ = client_for(REAL_TWO, link_text=LINK_TEXT, **kernel_has(entry(1)))
     with client as c:
         scan = c.get("/api/scan", params={"interface": "wlx025a563e91c4"}).json()
         link = c.get("/api/link").json()
@@ -605,7 +607,7 @@ def test_the_link_poll_carries_the_whole_interface_list():
 def test_the_note_follows_the_scan_that_actually_ran():
     """Before any scan there is nothing to compare against; after one, the note
     describes what is on screen rather than what is merely selected."""
-    client, _ = client_for(REAL_TWO, link_text=LINK_TEXT)
+    client, _ = client_for(REAL_TWO, link_text=LINK_TEXT, **kernel_has(entry(1)))
     with client as c:
         assert c.get("/api/link").json()["interfaces"]["differ"] is False
         c.get("/api/scan", params={"interface": "wlx025a563e91c4"})

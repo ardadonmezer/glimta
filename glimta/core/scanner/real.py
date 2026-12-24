@@ -17,14 +17,29 @@ one fails is a path whose use depends on the weather: on a machine with a
 misconfigured polkit, an unprivileged server would suddenly start asking for a
 sudo password, which is the thing v1.3 exists to stop. So `scan_via` is an
 explicit setting, it is reported to the user, and a failure is a failure.
+
+Whichever way the scan was asked for, its results are then read from the
+kernel's own table, over netlink and with no privilege
+(glimta.core.scanner.nl80211 and .bss). The text the scan command printed only
+says that the scan finished. It is parsed only on a system where the table
+cannot be read that way (TableUnusable), and a warning is logged once per
+process. No other failure leads there: a card that is gone or down is an error
+on either way of reading.
+
+nl80211 and bss are imported where they are used, not at the top: the
+privileged helper imports this package, and with it this module, and what it
+loads stays as it is (tests/test_helper_modules.py).
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
+from glimta.core.models import ScanResult
 from glimta.core.scanner.base import Scanner, parsed
 from glimta.core.scanner.errors import (
     AmbiguousInterface,
@@ -57,6 +72,7 @@ from glimta.core.scanner.iface import (
     select_interface,
     select_link_interface,
 )
+from glimta.core.scanner.iw_parser import parse_scan
 from glimta.core.scanner.radio import (
     RADIO_OFF_HARD,
     RADIO_OFF_SOFT,
@@ -64,6 +80,11 @@ from glimta.core.scanner.radio import (
     SYSFS_ROOT,
 )
 from glimta.core.scanner.radio import radio_state as read_radio_state
+
+if TYPE_CHECKING:
+    from glimta.core.scanner import nl80211
+
+log = logging.getLogger(__name__)
 
 # What `iw dev` prints when the kernel has no nl80211 support - no wireless
 # driver loaded, or no wireless hardware at all.
@@ -89,6 +110,18 @@ _SCAN_FAILURES = (
 # "command failed: Network is down (-100)". Only this errno; nothing else is
 # inferred from a number.
 _INTERFACE_DOWN = "network is down"
+
+#: What the errors of the table read name as their command: the request, and
+#: no card. ScanInterfaceDown and ScanRadioOff carry the card as they do for
+#: a scan command.
+TABLE_READ = "nl80211 get-scan"
+
+# The kernel's error numbers with a class of their own here, as Linux numbers
+# them. The same three failures the words above tell apart.
+_EPERM, _EBUSY, _ENETDOWN = 1, 16, 100
+
+#: What an interrupted table read has to show for itself.
+_TABLE_CHANGED = "NLM_F_DUMP_INTR"
 
 #: How the scan gets its privilege.
 SCAN_VIA_PKEXEC = "pkexec"
@@ -140,6 +173,19 @@ SCAN_TIMEOUT_S = 120.0
 COMMAND_TIMEOUT_S = 15.0
 
 
+#: Whether this process has logged that the kernel's table cannot be read.
+_text_warning_logged = False
+
+
+def _log_text_fallback(why: nl80211.TableUnusable) -> None:
+    """One WARNING per process that scan results are read from iw's text."""
+    global _text_warning_logged
+    if not _text_warning_logged:
+        _text_warning_logged = True
+        log.warning("the kernel's scan table cannot be read on this system (%s); "
+                    "scan results are read from the text iw prints", why)
+
+
 class _CompletedWhenRead(Sequence):
     """The cards of the scan choice's AmbiguousInterface (resolve_interface),
     their network names completed the first time they are read.
@@ -188,6 +234,8 @@ class RealScanner(Scanner):
         exists=os.path.exists,
         sysfs_net: str = SYSFS_NET,
         sysfs_root: str | None = None,
+        scan_table=None,
+        ifindex_of=None,
     ) -> None:
         if scan_via not in SCAN_VIA:
             raise ValueError(f"scan_via must be one of {SCAN_VIA}: {scan_via!r}")
@@ -217,6 +265,12 @@ class RealScanner(Scanner):
         if sysfs_root is None and sysfs_net == SYSFS_NET:
             sysfs_root = str(SYSFS_ROOT)
         self.sysfs_root = sysfs_root
+        # The kernel's scan table for an interface index and a timeout, and
+        # the index of a card's name; seams so that no test reads a real
+        # table. Looked up when used, not here: nothing is opened until a
+        # scan has results to read.
+        self._scan_table = scan_table
+        self._ifindex_of = ifindex_of
 
     # --- running commands ---------------------------------------------------
 
@@ -256,22 +310,27 @@ class RealScanner(Scanner):
         """
         folded = (detail or "").casefold()
         if interface is not None and _INTERFACE_DOWN in folded:
-            # The same words for a radio switched off and a card that is down
-            # for any other reason (a crashed firmware, measured 2026-09-17).
-            # rfkill tells them apart; read only when it can say "off".
-            radio = self.radio_state(interface)
-            if radio in (RADIO_OFF_SOFT, RADIO_OFF_HARD):
-                return ScanRadioOff(
-                    command=command, detail=detail, exit_code_from_iw=code, interface=interface,
-                    switch="hard" if radio == RADIO_OFF_HARD else "soft",
-                )
-            return ScanInterfaceDown(
-                command=command, detail=detail, exit_code_from_iw=code, interface=interface
-            )
+            return self._card_down(command, detail, code, interface)
         for fragment, failure in _SCAN_FAILURES:
             if fragment in folded:
                 return failure(command=command, detail=detail, exit_code_from_iw=code)
         return IwFailed(command=command, detail=detail, exit_code_from_iw=code)
+
+    def _card_down(self, command: str, detail: str | None, code: int | None,
+                   interface: str) -> ScanInterfaceDown:
+        """The error of a scan that found its card down. The kernel says the
+        same for a radio switched off and a card that is down for any other
+        reason (a crashed firmware, measured 2026-09-17). rfkill tells them
+        apart; read only when it can say "off"."""
+        radio = self.radio_state(interface)
+        if radio in (RADIO_OFF_SOFT, RADIO_OFF_HARD):
+            return ScanRadioOff(
+                command=command, detail=detail, exit_code_from_iw=code, interface=interface,
+                switch="hard" if radio == RADIO_OFF_HARD else "soft",
+            )
+        return ScanInterfaceDown(
+            command=command, detail=detail, exit_code_from_iw=code, interface=interface
+        )
 
     def _iw(
         self, *args: str, timeout: float | None = None, scan_interface: str | None = None
@@ -334,7 +393,50 @@ class RealScanner(Scanner):
         chosen = select_link_interface(found, requested)
         return chosen.name if chosen is not None else None
 
+    def scan(self, requested: str | None = None) -> ScanResult:
+        """Scanner.scan(): the scan is asked for (raw_scan), and its results
+        are read from the kernel's table - or, where that cannot be read at
+        all, from the text the scan command printed (the module docstring)."""
+        from glimta.core.scanner import nl80211
+        from glimta.core.scanner.bss import networks_of
+        interface = self.resolve_interface(requested)
+        printed = self.raw_scan(interface)
+        try:
+            parser, read = networks_of, self._read_table(interface)
+        except nl80211.TableUnusable as why:
+            _log_text_fallback(why)
+            parser, read = parse_scan, printed
+        source = self.source_label(interface)
+        return ScanResult(networks=parsed(parser, read, source), interface=interface, source=source)
+
+    def _read_table(self, interface: str) -> list[nl80211.BssEntry]:
+        """The kernel's scan table for one card, its failures as the errors
+        a scan command's failures are. TableUnusable passes through: it is
+        about this system, not about this scan."""
+        from glimta.core.scanner import nl80211
+        ifindex_of = self._ifindex_of or nl80211.interface_index
+        scan_table = self._scan_table or nl80211.scan_table
+        try:
+            return scan_table(ifindex_of(interface), self.command_timeout)
+        except nl80211.TableRefused as refused:
+            raise self._table_refused(refused, interface) from refused
+        except nl80211.TableTimedOut as exc:
+            raise ScanTimedOut(TABLE_READ, self.command_timeout) from exc
+        except nl80211.TableInterrupted as exc:
+            raise IwFailed(TABLE_READ, _TABLE_CHANGED) from exc
+
+    def _table_refused(self, refused: nl80211.TableRefused, interface: str) -> IwFailed:
+        """Which failure the kernel's error number is: the classes
+        _classify gives iw's words for the same number."""
+        detail = str(refused)
+        if refused.errno == _ENETDOWN:
+            return self._card_down(TABLE_READ, detail, None, interface)
+        kind = {_EBUSY: ScanDeviceBusy, _EPERM: ScanNotAuthorised}
+        return kind.get(refused.errno, IwFailed)(TABLE_READ, detail)
+
     def raw_scan(self, interface: str | None) -> str:
+        """One scan by the way scan_via says, returning when it is done, and
+        the text its command printed."""
         if interface is None:
             raise NoScanInterface()
         if self.scan_via == SCAN_VIA_DIRECT:

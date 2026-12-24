@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.4] - 2026-12-24
+
+### Changed
+
+- Glimta reads scan results from the kernel directly instead of from the text
+  that iw prints. Where that is not possible it reads the text as before. What
+  a scan shows and saves changes only in these rare cases:
+  - The width and the centre frequency are unknown when the network's own
+    elements about them are cut short or contradict each other.
+  - A signal that is not a whole number of dBm is shown; it was left out.
+  - Channel 2 of the 6 GHz band has its centre at 5935 MHz, not 5960 MHz.
+  - With a connection over several links, every network it uses is marked as
+    connected; before, none was.
+
 ## [0.1.3] - 2026-12-23
 
 ### Security

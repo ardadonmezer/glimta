@@ -1,0 +1,426 @@
+{
+  "name": "glimta-security-label-vectors",
+  "version": 1,
+  "contract": "shared export schema v1, section 5.3a (rev 3)",
+  "source": "SEMA-V1c, 2026-10-12: rows run through the real Linux functions iw_parser._parse_security / _rsn_label at commit f71679a; results identical via parse_block",
+  "inputs": {
+    "rsn_present": "RSN element (48) present",
+    "akm_suites_field_present": "RSN 'Authentication suites' field present; null when rsn_present is false",
+    "akm_suites": "canonical AKM names (section 5.4), raw selector when not in the list; null when the field is absent or there is no RSN",
+    "wpa_present": "WPA vendor element (00-50-F2:1) present",
+    "privacy": "Privacy bit of Capability Information"
+  },
+  "not_inputs": "MFP and ciphers never change the label (checked in V1c: SAE x {no MFP, capable, required} x {CCMP, TKIP, GCMP-256} -> always WPA3)",
+  "change_rule": "Changed only together by Linux and Android, as one coordinated change (planned: Linux 0.2.0, e.g. WPA3-Enterprise). Bump version on any change.",
+  "vectors": [
+    {
+      "id": 1,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "PSK"
+      ],
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": "WPA2",
+      "expected_encrypted": true
+    },
+    {
+      "id": 2,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "SAE"
+      ],
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": "WPA3",
+      "expected_encrypted": true
+    },
+    {
+      "id": 3,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "PSK",
+        "SAE"
+      ],
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": "WPA2/WPA3",
+      "expected_encrypted": true
+    },
+    {
+      "id": 4,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "PSK",
+        "PSK-SHA256",
+        "SAE",
+        "SAE-EXT-KEY"
+      ],
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": "WPA2/WPA3",
+      "expected_encrypted": true
+    },
+    {
+      "id": 5,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "SAE",
+        "SAE-EXT-KEY"
+      ],
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": "WPA3",
+      "expected_encrypted": true
+    },
+    {
+      "id": 6,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "SAE-EXT-KEY"
+      ],
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": "WPA3",
+      "expected_encrypted": true
+    },
+    {
+      "id": 7,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "PSK-SHA256"
+      ],
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": "WPA2",
+      "expected_encrypted": true
+    },
+    {
+      "id": 8,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "FT-PSK"
+      ],
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": "WPA2",
+      "expected_encrypted": true
+    },
+    {
+      "id": 9,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "FT-SAE"
+      ],
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": "WPA3",
+      "expected_encrypted": true
+    },
+    {
+      "id": 10,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "SAE",
+        "FT-SAE"
+      ],
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": "WPA3",
+      "expected_encrypted": true
+    },
+    {
+      "id": 11,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "FT-SAE-EXT-KEY"
+      ],
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": "WPA3",
+      "expected_encrypted": true
+    },
+    {
+      "id": 12,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "OWE"
+      ],
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": "OWE",
+      "expected_encrypted": true
+    },
+    {
+      "id": 13,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "802.1X"
+      ],
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": "WPA2-Enterprise",
+      "expected_encrypted": true
+    },
+    {
+      "id": 14,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "802.1X-SHA256"
+      ],
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": "WPA2-Enterprise",
+      "expected_encrypted": true,
+      "note": "v1 limitation: WPA3-Enterprise mode, labelled WPA2-Enterprise"
+    },
+    {
+      "id": 15,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "FT-802.1X"
+      ],
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": "WPA2-Enterprise",
+      "expected_encrypted": true
+    },
+    {
+      "id": 16,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "802.1X-SUITE-B"
+      ],
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": "WPA2-Enterprise",
+      "expected_encrypted": true
+    },
+    {
+      "id": 17,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "802.1X-SUITE-B-192"
+      ],
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": "WPA2-Enterprise",
+      "expected_encrypted": true,
+      "note": "v1 limitation: WPA3-Enterprise 192-bit, labelled WPA2-Enterprise"
+    },
+    {
+      "id": 18,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "PSK",
+        "802.1X"
+      ],
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": "WPA2-Enterprise",
+      "expected_encrypted": true,
+      "note": "precedence: 802.1X before PSK"
+    },
+    {
+      "id": 19,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "00-0F-AC:21"
+      ],
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": null,
+      "expected_encrypted": true,
+      "note": "raw selector (PASN), matches no set"
+    },
+    {
+      "id": 20,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [],
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": null,
+      "expected_encrypted": true,
+      "note": "suites field present but empty"
+    },
+    {
+      "id": 21,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "PSK",
+        "SAE"
+      ],
+      "wpa_present": true,
+      "privacy": true,
+      "expected_label": "WPA/WPA2/WPA3",
+      "expected_encrypted": true
+    },
+    {
+      "id": 22,
+      "rsn_present": false,
+      "akm_suites_field_present": null,
+      "akm_suites": null,
+      "wpa_present": true,
+      "privacy": true,
+      "expected_label": "WPA",
+      "expected_encrypted": true,
+      "note": "WPA element only; its own AKMs are never read"
+    },
+    {
+      "id": 23,
+      "rsn_present": false,
+      "akm_suites_field_present": null,
+      "akm_suites": null,
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": null,
+      "expected_encrypted": true,
+      "note": "Privacy bit, no RSN/WPA: encrypted, type undeterminable"
+    },
+    {
+      "id": 24,
+      "rsn_present": false,
+      "akm_suites_field_present": null,
+      "akm_suites": null,
+      "wpa_present": false,
+      "privacy": false,
+      "expected_label": "Open",
+      "expected_encrypted": false
+    },
+    {
+      "id": 25,
+      "rsn_present": true,
+      "akm_suites_field_present": false,
+      "akm_suites": null,
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": "WPA2-Enterprise",
+      "expected_encrypted": true,
+      "note": "RSN without Authentication suites field: default [802.1X]"
+    },
+    {
+      "id": 26,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "OWE"
+      ],
+      "wpa_present": true,
+      "privacy": true,
+      "expected_label": "WPA/OWE",
+      "expected_encrypted": true
+    },
+    {
+      "id": 27,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "802.1X"
+      ],
+      "wpa_present": true,
+      "privacy": true,
+      "expected_label": "WPA/WPA2-Enterprise",
+      "expected_encrypted": true
+    },
+    {
+      "id": 28,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "00-0F-AC:21"
+      ],
+      "wpa_present": true,
+      "privacy": true,
+      "expected_label": null,
+      "expected_encrypted": true,
+      "note": "RSN label null -> WPA presence not visible"
+    },
+    {
+      "id": 29,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "SAE",
+        "OWE"
+      ],
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": "WPA3",
+      "expected_encrypted": true,
+      "note": "precedence: SAE before OWE"
+    },
+    {
+      "id": 30,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "OWE",
+        "802.1X"
+      ],
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": "OWE",
+      "expected_encrypted": true,
+      "note": "precedence: OWE before 802.1X"
+    },
+    {
+      "id": 31,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "50-6F-9A:2"
+      ],
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": null,
+      "expected_encrypted": true,
+      "note": "DPP (WFA vendor suite). V1c ran Linux's internal name for DPP; the result does not depend on the spelling, since it matches no set and does not contain 802.1X"
+    },
+    {
+      "id": 32,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "FILS-SHA256"
+      ],
+      "wpa_present": false,
+      "privacy": true,
+      "expected_label": null,
+      "expected_encrypted": true
+    },
+    {
+      "id": 33,
+      "rsn_present": true,
+      "akm_suites_field_present": true,
+      "akm_suites": [
+        "PSK"
+      ],
+      "wpa_present": false,
+      "privacy": false,
+      "expected_label": "WPA2",
+      "expected_encrypted": true,
+      "note": "RSN present, Privacy bit off: still encrypted"
+    }
+  ]
+}

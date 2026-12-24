@@ -83,6 +83,11 @@
   </screenshots>
 
   <releases>
+    <release version="0.1.4" date="2026-12-24">
+      <description>
+        <p>Scan results are read from the kernel directly instead of from the text that iw prints. Where that is not possible, the text is read as before.</p>
+      </description>
+    </release>
     <release version="0.1.3" date="2026-12-23">
       <description>
         <p>Numbers far outside any real range in scan data no longer make the scan page stop responding, and control characters in a network name are shown in escaped form.</p>

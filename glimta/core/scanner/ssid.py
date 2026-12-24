@@ -6,6 +6,10 @@ byte - anything outside 0x21-0x7e, a backslash, a space at either end - as
 as "Çay" reaches the parsers as ``\\xc3\\x87ay``. This module turns that text
 back into the name when it can do so honestly, and leaves the escaped text
 exactly as iw printed it when it cannot.
+
+A scanner that has the bytes themselves calls ssid_of(): the same rule over
+the same escaped text, so one name reads the same whichever way it came.
+Nothing here belongs to one platform.
 """
 from __future__ import annotations
 
@@ -126,3 +130,27 @@ def parse_ssid(text: str) -> tuple[str | None, bool]:
     if _is_overlong(text):
         return None, False
     return decode_ssid(text), False
+
+
+def as_printed(octets: bytes) -> str:
+    """The octets of a name the way iw prints them: printable ASCII as
+    itself, a space at either end, a backslash and every other octet as
+    ``\\xNN``."""
+    last = len(octets) - 1
+    return "".join(
+        chr(octet) if 0x21 <= octet <= 0x7E and octet != 0x5C or octet == 0x20 and 0 < at < last
+        else f"\\x{octet:02x}"
+        for at, octet in enumerate(octets)
+    )
+
+
+def ssid_of(octets: bytes | None) -> tuple[str | None, bool]:
+    """(ssid, hidden) for the body of an SSID element, None when a BSS sent
+    no such element: what parse_ssid() answers for the text iw prints for
+    it. No element at all reads as hidden, and one longer than a name may be
+    is no name and not hidden."""
+    if octets is None:
+        return None, True
+    if len(octets) > SSID_MAX_OCTETS:
+        return None, False
+    return parse_ssid(as_printed(octets))

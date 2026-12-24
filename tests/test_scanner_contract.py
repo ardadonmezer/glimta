@@ -25,6 +25,7 @@ from glimta.core.scanner import errors
 from glimta.core.scanner.base import Scanner
 from glimta.core.scanner.iface import WirelessInterface
 from glimta.core.scanner.real import SCAN_VIA_DIRECT, RealScanner, _run_command
+from scanner_seam import kernel_unreadable
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
@@ -91,9 +92,10 @@ def test_run_command_keeps_bytes_that_are_not_utf8_as_escapes():
 def test_a_neighbour_whose_wps_name_is_not_utf8_does_not_end_the_scan(tmp_path):
     """The whole scan path through the real seam: `iw dev`, then a direct
     `iw dev wlp2s0 scan` whose output holds the raw bytes. The scan succeeds,
-    every network is listed, and the device name is readable as escapes."""
+    every network is listed, and the device name is readable as escapes.
+    Read from the text: the kernel's table cannot be read here."""
     scanner = RealScanner(iw_path=fake_iw(tmp_path), scan_via=SCAN_VIA_DIRECT,
-                          exists=lambda _p: True, sysfs_net=str(tmp_path))
+                          exists=lambda _p: True, sysfs_net=str(tmp_path), **kernel_unreadable())
     assert "* Device name: \\xff\\xfeWR-1000" in scanner.raw_scan("wlp2s0")
     result = scanner.scan("wlp2s0")
     assert result.interface == "wlp2s0" and len(result.networks) == 10

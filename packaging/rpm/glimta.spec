@@ -12,7 +12,7 @@
 # is the automation; a CI step that rewrites this line is still worth having,
 # but it is not what stops the drift.
 Name:           glimta
-Version:        0.1.3
+Version:        0.1.4
 Release:        1%{?dist}
 Summary:        Simple, honest WiFi scanning and analysis for Linux
 
@@ -325,6 +325,10 @@ fi
 %{_datadir}/applications/net.glimta.Glimta.Window.desktop
 
 %changelog
+* Thu Dec 24 2026 Glimta <maintainer@glimta.app> - 0.1.4-1
+- Read scan results from the kernel directly; read the text iw prints where
+  that is not possible.
+
 * Wed Dec 23 2026 Glimta <maintainer@glimta.app> - 0.1.3-1
 - Read out-of-range numbers in scan data as unknown; show control characters
   in a network name in escaped form.

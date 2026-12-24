@@ -25,6 +25,7 @@ from pathlib import Path
 import pytest
 
 from glimta.core import xdg
+from glimta.core.scanner import nl80211, real
 
 from child_procs import end as _end_process
 
@@ -234,6 +235,22 @@ def _no_privileged_subprocess():
     for _test, proc in _started:
         _end_process(proc, grace=5)
     _started.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_scan_table(monkeypatch):
+    """No test reads this machine's scan table: a RealScanner that scans is
+    given its reader (scan_table, ifindex_of), or the reader its socket.
+    pytest.fail raises a BaseException, so the scanner cannot take the
+    refusal for a system without netlink and quietly read text instead."""
+    def refused(*_args):
+        pytest.fail("a test tried to read the kernel's scan table for real: give RealScanner "
+                    "scan_table= and ifindex_of=, or scan_table() open_socket=", pytrace=False)
+
+    monkeypatch.setattr(nl80211, "_name_to_index", refused)
+    monkeypatch.setattr(nl80211, "_netlink_socket", refused)
+    # Logged once per process: every test starts as a new one.
+    monkeypatch.setattr(real, "_text_warning_logged", False)
 
 
 @pytest.fixture(autouse=True)
