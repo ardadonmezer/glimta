@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.5] - 2026-12-24
+
+### Security
+
+- CSV export and CSV recording: text that starts with =, +, -, @, a tab or a line break is
+  written with an apostrophe (') in front, so that a spreadsheet program does not read it as a
+  formula. Numbers are written as before. If you read these files with a program of your own,
+  expect the apostrophe in such cells.
+
 ## [0.1.4] - 2026-12-24
 
 ### Changed

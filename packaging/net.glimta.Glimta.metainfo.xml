@@ -83,6 +83,11 @@
   </screenshots>
 
   <releases>
+    <release version="0.1.5" date="2026-12-24">
+      <description>
+        <p>In CSV files, text that starts like a formula is written with an apostrophe in front.</p>
+      </description>
+    </release>
     <release version="0.1.4" date="2026-12-24">
       <description>
         <p>Scan results are read from the kernel directly instead of from the text that iw prints. Where that is not possible, the text is read as before.</p>

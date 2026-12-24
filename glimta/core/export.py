@@ -77,6 +77,17 @@ _SCAN_KEYS = ("scanned_at", "interface", "source")
 _LINE_ENDING = "\r\n"
 
 
+#: A spreadsheet program reads a cell that starts with one of these as a formula.
+_FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r", "\n")
+
+
+def text_cell(text: str) -> str:
+    """Text for a CSV cell: with an apostrophe in front when it starts with
+    =, +, -, @, a tab or a line break, unchanged otherwise. For text only - a
+    number is written as it is, so -67 stays -67."""
+    return "'" + text if text.startswith(_FORMULA_STARTS) else text
+
+
 def _cell(value) -> str:
     """One CSV cell.
 
@@ -84,6 +95,7 @@ def _cell(value) -> str:
       and a spreadsheet would sort and filter it as text.
     - Booleans are written as in the JSON, lowercase, so the two exports agree.
     - Floats drop a trailing ".0" so -63.0 reads as -63, as it does in the table.
+    - Text goes through text_cell; numbers never do.
     """
     if value is None:
         return ""
@@ -91,6 +103,8 @@ def _cell(value) -> str:
         return "true" if value else "false"
     if isinstance(value, float):
         return f"{value:g}"
+    if isinstance(value, str):
+        return text_cell(value)
     return str(value)
 
 
