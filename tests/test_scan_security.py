@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 
 import pytest
+from fixture_files import every_recording
 
 from glimta.core.models import Network, ScanResult
 from glimta.core.models.network import OPTIONAL_SECURITY_FIELDS
@@ -169,7 +170,7 @@ def test_wps_and_80211kvr_counts(name):
 
 
 def _all_scans():
-    for path in sorted(FIXTURES.glob("*.txt")):
+    for path in every_recording():
         text = path.read_text(encoding="utf-8")
         if any(line.startswith("BSS ") for line in text.splitlines()):
             yield path.name, parse_scan(text)

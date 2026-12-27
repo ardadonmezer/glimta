@@ -9,25 +9,24 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from pathlib import Path
 
 import pytest
+from fixture_files import every_recording
 
 from glimta.core.scanner import suites
 from glimta.core.scanner.iw_parser import parse_scan
 
-ROOT = Path(__file__).resolve().parents[1]
-FIXTURES = ROOT / "fixtures"
 
 # Every Authentication suites / cipher string in the recorded fixtures (grep
-# over fixtures/*.txt), mapped by hand to the canonical names.
+# over fixtures/*.txt and glimta/core/scanner/mock_fixtures/*.txt, the files
+# every_recording() reads), mapped by hand to the canonical names.
 _SEEN_AKM = {"PSK": "PSK", "SAE": "SAE", "FT/SAE": "FT-SAE",
              "PSK/SHA-256": "PSK-SHA256", "SAE-EXT-KEY": "SAE-EXT-KEY"}
 _SEEN_CIPHER = {"CCMP": "CCMP-128", "GCMP-256": "GCMP-256"}
 
 
 def _scans():
-    for path in sorted(FIXTURES.glob("*.txt")):
+    for path in every_recording():
         text = path.read_text(encoding="utf-8")
         if any(line.startswith("BSS ") for line in text.splitlines()):
             yield path.name, text

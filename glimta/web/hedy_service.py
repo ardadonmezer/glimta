@@ -35,12 +35,14 @@ import threading
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Callable
 
 from glimta import i18n
 from glimta.core import hedy_store
 from glimta.core.anonymise import Mapping, deanonymise, tokenise_addresses, tokenise_text
 from glimta.core.capability import MAX_SERIES_S, UnknownCard
+from glimta.core.card_label import card_of, without_card_names
 from glimta.core.hedy_payload import (
     PayloadLeak,
     build_scan_payload,
@@ -71,13 +73,14 @@ from glimta.core.history_source import (
     load_record,
 )
 from glimta.core.license_client import KIND_PROMO, PLATFORM, ContractError, LicenseError
-from glimta.core.recording import PLANNED_MAX, BrokenSessionMeta, read_session_meta, scans_root
+from glimta.core.recording import PLANNED_MAX, SESSION_META_NAME, BrokenSessionMeta, read_session_meta, scans_root
 from glimta.core.scan_schema import ScanRecordError, read_record
-from glimta.core.scanner.errors import ScanNotAuthorised
+from glimta.core.scanner.errors import ScanRefused
 from glimta.core.session_summary import load_session, summarize_loaded
 from glimta.core.snapshot_report import SnapshotUnreadable, read_snapshot_scans
 from glimta.core.snapshots import (
     AREAS_DIRNAME,
+    SNAPSHOT_META_NAME,
     SNAPSHOTS_DIRNAME,
     BrokenSnapshotMeta,
     UnknownArea,
@@ -86,10 +89,10 @@ from glimta.core.snapshots import (
     sites_root,
     snapshot_is_readable,
 )
-from glimta.core.walktests import BrokenWalktestAreaMeta, BrokenWalktestMeta
+from glimta.core.walktests import WALKTEST_META_NAME, BrokenWalktestAreaMeta, BrokenWalktestMeta, walktest_path
 from glimta.i18n import t
 from glimta.version import version
-from glimta.web.hedy_labels import Labeller
+from glimta.web.hedy_labels import Labeller, nameless_labels
 from glimta.web.license_api import error_view
 from glimta.web.license_service import LicenseService, LicenseUnavailable
 
@@ -165,21 +168,29 @@ HEDY_MESSAGE_KEYS = (
     "web.hedy_declined",
     "web.hedy_title_default",
     "web.hedy_hidden_network",
+    "web.hedy_unnamed_network",
+    "web.hedy_measurement_unavailable.wifi_off_card",
 )
 
 
 #: The reasons new_measurement can be unavailable that have a sentence of
 #: their own (web.hedy_measurement_unavailable.<reason>); every other reason
 #: code reads as .failed.
-MEASUREMENT_UNAVAILABLE_REASONS = ("wifi_off", "device_busy", "no_adapter", "permission_insufficient", "failed")
+MEASUREMENT_UNAVAILABLE_REASONS = ("wifi_off", "device_busy", "no_adapter", "permission_insufficient",
+                                   "location_off", "failed")
 
 #: How long a background step (a finished series being sent) waits for the
 #: conversation's lock - a turn the user started can hold it for a while.
 LOCK_WAIT_S = 300.0
 
 
-def measurement_unavailable(reason: str | None) -> "HedyFailure":
+def measurement_unavailable(reason: str | None, card_named: bool = False) -> "HedyFailure":
+    """`card_named`: the request named the card the reason is about. Only then
+    does "wifi_off" speak of that card; without it every card may be off, and
+    the sentence speaks of the computer. The reason code is the same."""
     known = reason if reason in MEASUREMENT_UNAVAILABLE_REASONS else "failed"
+    if known == "wifi_off" and card_named:
+        known = "wifi_off_card"
     return HedyFailure("measurement_unavailable", 409, f"web.hedy_measurement_unavailable.{known}",
                        reason=reason or "failed")
 
@@ -350,6 +361,9 @@ class HedyService:
         self._cards = cards
         self._records = records
         self._measurements = measurements
+        #: Conversation id -> the card its series is measured on. In memory
+        #: only: the conversation's file holds the card's label.
+        self._measured_on: dict[str, str] = {}
         #: Session ids a cancel is finishing itself: their end listener steps aside.
         self._cancelling: set[str] = set()
         #: Set by shutdown(): a series that ends now is kept as result_ready,
@@ -411,7 +425,7 @@ class HedyService:
                 raise HedyFailure("tool_unsupported", 400, _OUR_SIDE)
             measurement = self._capabilities_for(interface)["tools"]["new_measurement"]
             if not measurement.get("available"):
-                raise measurement_unavailable(measurement.get("reason"))
+                raise measurement_unavailable(measurement.get("reason"), card_named=interface is not None)
             if params.get("mode") == "series":
                 if not measurement.get("series"):
                     raise measurement_unavailable(measurement.get("reason") or "failed")
@@ -492,6 +506,7 @@ class HedyService:
         conversation.measurement = None
         conversation.pending_result = None
         hedy_store.save(conversation, root=self._root)
+        self._measured_on.pop(conversation.id, None)
         return conversation
 
     def _check_data(self, body: dict, mapping: Mapping) -> None:
@@ -527,8 +542,8 @@ class HedyService:
         try:
             self._measurements.scan(interface)
             data, source = self._attach({"kind": "live"}, conversation.mapping)
-        except ScanNotAuthorised as error:
-            turn["result"] = "user_declined" if error.refused_by == "polkit" else "failed"
+        except ScanRefused as error:
+            turn["result"] = "user_declined" if error.by_user else "failed"
         except HedyFailure:
             turn["result"] = "failed"
         except Exception:  # noqa: BLE001 - any scan failure is a failed measurement, not a 500
@@ -554,11 +569,13 @@ class HedyService:
         session_id = self._measurements.start_series(
             used_s / 60, interface, used_count,
             lambda meta: self._on_series_end(conversation_id, request_id, meta))
-        conversation.measurement = {
+        if interface is not None:
+            self._measured_on[conversation_id] = interface
+        conversation.measurement = without_card_names({
             "request_id": request_id, "mode": "series", "session_id": session_id, "interface": interface,
             "count": used_count, "count_asked": count, "interval_s": used_s, "interval_asked_s": interval_s,
             "started_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-        }
+        })
         hedy_store.save(conversation, root=self._root)
         return conversation
 
@@ -629,7 +646,7 @@ class HedyService:
             conversation.pending_result = pending
             hedy_store.save(conversation, root=self._root)
             return conversation
-        interface = (conversation.measurement or {}).get("interface")
+        interface = self._card_measured_on(conversation)
         try:
             client, token = self._bearer()
             turn: dict = {"role": "tool", "request_id": request_id, "result": result}
@@ -649,6 +666,21 @@ class HedyService:
             fresh.pending_result = {**pending, "error": failure.view()}
             hedy_store.save(fresh, root=self._root)
             raise
+
+    def _card_measured_on(self, conversation: Conversation) -> str | None:
+        """The card of the conversation's series, for the request that sends
+        the result. After a restart only the file is left: a name in it that
+        is a card of this machine is that card; a label, or a card that is
+        gone, is no card, and the request is sent without one."""
+        name = self._measured_on.get(conversation.id)
+        if name is not None:
+            return name
+        name = (conversation.measurement or {}).get("interface")
+        try:
+            return name if name in self._cards() else None
+        except Exception:  # noqa: BLE001 - as _card_token: "not known", not a failed turn
+            log.warning("hedy: the card list could not be read", exc_info=True)
+            return None
 
     def cancel(self, conversation_id: str) -> Conversation:
         """Stop the series being measured and send what it collected."""
@@ -796,28 +828,34 @@ class HedyService:
     def _card_map(self, body: dict) -> dict:
         """card token -> {"interface", "bands"} for the adapters of the
         capability object ``body`` carries: the names this machine's cards
-        have right now, the bands as the object says them. Empty when the
+        have right now - as the conversation's file may hold them
+        (glimta.core.card_label) -, the bands as the object says them. Empty when the
         card list cannot be read - the tokens are then shown as written."""
         try:
             names = {token: name for name, token in self._cards().items()}
             adapters = body["capabilities"]["adapters"]
-            return {a["card"]: {"interface": names[a["card"]], "bands": a.get("bands")}
-                    for a in adapters if isinstance(a, dict) and a.get("card") in names}
+            return without_card_names({a["card"]: {"interface": names[a["card"]], "bands": a.get("bands")}
+                                       for a in adapters if isinstance(a, dict) and a.get("card") in names})
         except Exception:  # noqa: BLE001 - a label is a nicety; the turn is not
             log.warning("hedy: the card map could not be built", exc_info=True)
             return {}
 
-    def _card_token(self, interface) -> str | None:
+    def _card_token(self, interface, written: Path | None = None) -> str | None:
         """The capability object's token for the interface a record was
         taken on - the numbering every request's capability object uses
         (glimta.core.capability.card_tokens) - or None: the record names no
         interface, or one that is not a card of this machine (a record from
-        another computer, a dongle since unplugged). The name itself is
-        never sent."""
+        another computer, a dongle since unplugged). ``written`` is the
+        file the record was read from: a card's label in it is the card again
+        when this process wrote the file and it has not changed
+        (glimta.core.card_label.card_of). The name itself is never sent."""
         if not isinstance(interface, str):
             return None
         try:
-            return self._cards().get(interface)
+            cards = self._cards()
+            if interface not in cards and written is not None:
+                interface = card_of(written, interface)
+            return cards.get(interface)
         except Exception:  # noqa: BLE001 - a card that cannot be named is "not known", not a failed turn
             log.warning("hedy: the card list could not be read", exc_info=True)
             return None
@@ -836,7 +874,7 @@ class HedyService:
             # (the conversation with the data it used, in
             # one local file) - its card draws it later.
             return data, {"kind": "scan", "ref": "live", "captured_at": result.scanned_at,
-                          "record": result.to_dict()}
+                          "record": without_card_names(result.to_record())}
         if kind == "scan":
             ref = attach.get("ref")
             if not isinstance(ref, str):
@@ -844,7 +882,9 @@ class HedyService:
             try:
                 if ScanRef.parse(ref).scheme not in _SCAN_SCHEMES:
                     raise HedyFailure("attach_unsupported", 400, "web.hedy_error_attach_unsupported")
-                loaded = load_record(ref, self._registry())
+                registry = self._registry()
+                loaded = load_record(ref, registry)
+                written = registry.path_of(ScanRef.parse(ref))
             except (InvalidScanRef, InvalidScanPath):
                 raise HedyFailure("attach_invalid", 400, "api.history_ref_invalid") from None
             except ScanNotFound:
@@ -853,7 +893,8 @@ class HedyService:
                 raise HedyFailure("attach_unreadable", 400, "api.history_record_invalid") from None
             result = loaded.result
             data, _ = build_scan_payload(result.networks, source=result.source, mapping=mapping,
-                                         scanned_at=result.scanned_at, card=self._card_token(result.interface))
+                                         scanned_at=result.scanned_at,
+                                         card=self._card_token(result.interface, written))
             return data, {"kind": "scan", "ref": ref, "captured_at": result.scanned_at}
         if kind in ("session", "snapshot", "walktest") and self._records is not None:
             return getattr(self, f"_attach_{kind}")(attach, mapping)
@@ -876,10 +917,15 @@ class HedyService:
         # clock. No tz: each instant takes its own offset (a summer scan
         # stays +02:00 in winter); a tzinfo taken from now() is one fixed offset.
         summary = summarize_loaded(loaded)
+        if meta.interface:
+            card = self._card_token(meta.interface, scans_root() / session_id / SESSION_META_NAME)
+        else:
+            last = ScanRef.parse(f"{ref}/{loaded.indices[-1]}")
+            card = self._card_token(loaded.scans[-1].interface, self._registry().path_of(last))
         data, _ = build_session_payload(summary, last_scan=loaded.scans[-1], mapping=mapping,
                                         started_at=meta.started_at,
                                         ended_at=meta.ended_at or loaded.scans[-1].scanned_at,
-                                        card=self._card_token(meta.interface or loaded.scans[-1].interface))
+                                        card=card)
         return data, {"kind": "session", "ref": ref, "captured_at": loaded.scans[-1].scanned_at,
                       "details": {"scan_count": summary.scan_count, "duration_s": summary.duration_s,
                                   "started_at": meta.started_at, "ended_at": meta.ended_at}}
@@ -905,12 +951,12 @@ class HedyService:
         # The scans exactly as the Snapshots page reads them (area_report):
         # the warm-up first, as detection_rate's unscored reference frame, so
         # N is the meta's scan_count and Hedy's X/N is the page's X/N. The
-        # block's networks and findings are the last measurement scan's.
+        # block's networks and findings are of the same access points.
         scans = read
         data, _ = build_snapshot_payload(scans, meta.snapshot_id, connection_start=meta.connection_start,
                                          connection_end=meta.connection_end, mapping=mapping,
                                          started_at=meta.started_at, ended_at=meta.ended_at,
-                                         card=self._card_token(meta.interface))
+                                         card=self._card_token(meta.interface, folder / SNAPSHOT_META_NAME))
         names = self._area_names(site_id)
         # Names the block does not carry, into the map after it, so a typed
         # question naming the area or the site is tokenised.
@@ -941,7 +987,9 @@ class HedyService:
         data, _ = build_walktest_payload(reports, mapping=mapping,
                                          area_names={a: names[a] for a in reports if a in names},
                                          started_at=summary.get("started_at"),
-                                         card=self._card_token(summary.get("interface")))
+                                         card=self._card_token(
+                                             summary.get("interface"),
+                                             walktest_path(site_id, walktest_id) / WALKTEST_META_NAME))
         # The run's other areas (planned, not read) and its site: their
         # names are not in the block, but a typed question may name them.
         self._learn_places(mapping, [names.get(a) for a in summary.get("planned_areas", []) if a not in reports],
@@ -1146,13 +1194,14 @@ class HedyService:
         if not loaded.scans:
             raise _not_found()
         summary = summarize_loaded(loaded)
-        connected = {ap.ssid for ap in summary.aps if ap.connected_in > 0 and ap.ssid}
+        connected = {b for scan in summary.scans for b in scan.own_bssids}
+        names = {ap.ssid for ap in summary.aps if ap.bssid in connected and ap.ssid}
         return {
             "session": {"scan_count": summary.scan_count, "duration_s": summary.duration_s,
                         "interval_s_median": summary.interval_s_median, "started_at": meta.started_at},
             # Per AP as the session summary computes it; "own" marks the APs
             # of the network(s) the computer was connected to.
-            "aps": [{**ap.to_dict(), "own": ap.connected_in > 0 or ap.ssid in connected} for ap in summary.aps],
+            "aps": [{**ap.to_dict(), "own": ap.bssid in connected or ap.ssid in names} for ap in summary.aps],
             "last_scan": self._records.scan_payload(loaded.scans[-1]),
         }
 
@@ -1270,6 +1319,7 @@ class HedyService:
             existed = hedy_store.delete(conversation_id, root=self._root)
             if not existed:
                 raise HedyFailure("conversation_not_found", 404)
+            self._measured_on.pop(conversation_id, None)
         finally:
             lock.release()
             self._forget_lock(conversation_id, lock)
@@ -1296,8 +1346,8 @@ def _pending(conversation: Conversation, request_id: str) -> dict:
 # --- the display model ---------------------------------------------------------------
 
 
-def _names(mapping: Mapping, hidden_label: str) -> Callable[[str], str]:
-    return lambda text: deanonymise(text, mapping, hidden_label=hidden_label) if isinstance(text, str) else text
+def _names(mapping: Mapping, nameless: dict[str, str]) -> Callable[[str], str]:
+    return lambda text: deanonymise(text, mapping, nameless=nameless) if isinstance(text, str) else text
 
 
 def _deep(value, name: Callable[[str], str]):
@@ -1310,7 +1360,7 @@ def _deep(value, name: Callable[[str], str]):
     return value
 
 
-def _card(data, source: dict | None, mapping: Mapping, hidden_label: str) -> dict | None:
+def _card(data, source: dict | None, mapping: Mapping, nameless: dict[str, str]) -> dict | None:
     if not isinstance(data, dict):
         return None
     source = source or {}
@@ -1321,7 +1371,7 @@ def _card(data, source: dict | None, mapping: Mapping, hidden_label: str) -> dic
         connected = token
         if token in mapping.ssids:
             ssid = mapping.ssids[token]
-            connected = ssid if ssid is not None else hidden_label
+            connected = ssid if ssid is not None else nameless.get(token)
     results = (data.get("findings") or {}).get("results") or {}
     highlights = [
         {"rule": rule, "class": results[rule]["class"]}
@@ -1393,9 +1443,11 @@ def _request_view(request: dict, labeller: Labeller, cards: dict | None = None) 
     return view
 
 
-def display(conversation: Conversation, hidden_label: str, progress: dict | None = None,
+def display(conversation: Conversation, hidden_label: str, unnamed_label: str, progress: dict | None = None,
             intervals_s=None) -> dict:
     """What the page shows of ``conversation``: real names, item by item.
+    ``hidden_label`` and ``unnamed_label`` name a network without a name
+    (hedy_labels.nameless_labels).
     ``progress`` is HedyService.progress() for a series being measured;
     ``intervals_s`` the intervals a series can be measured at
     (HedyService.series_intervals()), for a request's ``plan``.
@@ -1404,20 +1456,21 @@ def display(conversation: Conversation, hidden_label: str, progress: dict | None
     point is a short label with its full BSSID beside it, for the tooltip.
     What the user wrote is shown as before, every token as its real name."""
     mapping = conversation.mapping
-    name = _names(mapping, hidden_label)
-    labeller = Labeller(conversation.turns, mapping, hidden_label)
     turns = conversation.turns
+    nameless = nameless_labels(turns, mapping, hidden_label, unnamed_label)
+    name = _names(mapping, nameless)
+    labeller = Labeller(turns, mapping, nameless)
     items: list[dict] = []
     for index, turn in enumerate(turns):
         role = turn.get("role")
         source = conversation.data_sources.get(index)
         if role == "user":
             items.append({"type": "user", "turn": index, "text": name(turn.get("text", "")),
-                          "data": _card(turn.get("data"), source, mapping, hidden_label)})
+                          "data": _card(turn.get("data"), source, mapping, nameless)})
         elif role == "tool":
             items.append({"type": "tool_result", "turn": index, "request_id": turn.get("request_id"),
                           "result": turn.get("result"),
-                          "data": _card(turn.get("data"), source, mapping, hidden_label)})
+                          "data": _card(turn.get("data"), source, mapping, nameless)})
         elif "answer" in turn:
             answer = turn["answer"] if isinstance(turn["answer"], dict) else {}
             items.append({"type": "answer", **{

@@ -16,7 +16,7 @@ import pytest
 
 from glimta.core import bounds, spectrum
 from glimta.core.models import Network, ScanResult
-from glimta.core.scan_schema import InvalidScanRecord, read_record
+from glimta.core.scan_schema import InvalidScanRecord, read_record, validate
 from glimta.core.scanner.iface import parse_iw_dev
 from glimta.core.scanner.iw_parser import parse_scan
 from glimta.core.scanner.link_parser import parse_link
@@ -42,6 +42,7 @@ RANGES = [
     (bounds.frequency_mhz, 100, 100_000),
     (bounds.octet, 0, 255),
     (bounds.two_octets, 0, 65_535),
+    (bounds.mlo_link_id, 0, 14),
     (bounds.seconds, 0, 9_999_999_999),
     (bounds.rate_mbps, 0, 100_000),
     (bounds.counter, 0, 2**64 - 1),
@@ -195,16 +196,17 @@ def test_the_other_iw_readings_pass_the_same_bounds():
 STORED = {
     "freq_mhz": 9_999_999_999, "channel": 256, "width_mhz": 10**9, "center_freq_mhz": 9_999_999_999,
     "center_freq2_mhz": 9_999_999_999, "signal_dbm": 9_999_999_999, "last_seen_boottime_s": 1e300,
-    "generation": 256, "station_count": 65_536, "channel_utilisation": 256,
+    "age_s": 1e300, "generation": 256, "station_count": 65_536, "channel_utilisation": 256,
 }
 
 
 def stored(**changed: object) -> dict:
     """A record as json.loads gives it, its first network changed."""
     good = Network(bssid=OWN, ssid="Lantern", freq_mhz=5180, band="5", channel=36, width_mhz=80, center_freq_mhz=5210,
-                   center_freq2_mhz=5530, signal_dbm=-50.0, last_seen_boottime_s=4990.0, generation=6,
-                   station_count=3, channel_utilisation=30)
-    record = ScanResult(networks=[good, Network(bssid=AFTER, ssid="Harbour", freq_mhz=5220, band="5", signal_dbm=-60.0)],
+                   center_freq2_mhz=5530, signal_dbm=-50.0, last_seen_boottime_s=4990.0, age_s=1.5, generation=6,
+                   generation_basis={"ie": "he", "ignored": None}, station_count=3, channel_utilisation=30)
+    record = ScanResult(networks=[good, Network(bssid=AFTER, ssid="Harbour", freq_mhz=5220, band="5", signal_dbm=-60.0,
+                                                generation_basis={"ie": "no-generation-ie", "ignored": None})],
                         interface="wlan0", source="iw:wlan0", scanned_at="2026-01-01T10:00:00+00:00").to_dict()
     record["networks"][0].update(changed)
     return json.loads(json.dumps(record))
@@ -221,16 +223,19 @@ def test_an_out_of_range_number_in_a_stored_scan_is_unknown_and_the_scan_opens(f
     scan_payload(result)
 
 
-@pytest.mark.parametrize("field, value", [("signal_dbm", math.nan), ("signal_dbm", math.inf), ("last_seen_boottime_s", math.inf),
+@pytest.mark.parametrize("field, value", [("signal_dbm", math.nan), ("signal_dbm", math.inf), ("age_s", math.inf),
                                           ("center_freq2_mhz", "5530")])
 def test_what_is_not_a_finite_number_in_a_stored_scan_is_unknown_too(field, value):
     assert getattr(read_record(stored(**{field: value})).result.networks[0], field) is None
 
 
-@pytest.mark.parametrize("field, value", [("signal_dbm", "strong"), ("channel", True), ("freq_mhz", 5180.5)])
+@pytest.mark.parametrize("field, value", [("signal_dbm", "strong"), ("channel", True), ("freq_mhz", 5180.5), ("age_s", -1)])
 def test_a_value_the_gate_refused_before_is_still_refused(field, value):
+    """By validate(), the strict check. Reading a file no longer refuses it:
+    the value is unknown and the scan opens, like every number out of range."""
     with pytest.raises(InvalidScanRecord):
-        read_record(stored(**{field: value}))
+        validate(stored(**{field: value}))
+    assert getattr(read_record(stored(**{field: value})).result.networks[0], field) is None
 
 
 def test_a_stored_scan_in_range_is_read_unchanged():

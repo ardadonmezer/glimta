@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from pathlib import PureWindowsPath
 
 import pytest
 
@@ -107,9 +108,18 @@ def _site(root, name="Ev") -> SiteMeta:
 # --- sites_root ---------------------------------------------------------
 
 
+@pytest.mark.linux_only(reason="the XDG data home: Windows reads no XDG variable (glimta/core/dirs.py)")
 def test_sites_root_follows_xdg_data_home(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
     assert sites_root() == tmp_path / "glimta" / "sites"
+
+
+def test_on_windows_sites_root_follows_glimta_records_dir(windows_dirs, monkeypatch):
+    """The Windows counterpart: the records folder, and Documents\\Glimta
+    without it."""
+    assert PureWindowsPath(sites_root()) == PureWindowsPath(windows_dirs.documents / "Glimta" / "sites")
+    monkeypatch.setenv("GLIMTA_RECORDS_DIR", r"D:\Glimta records")
+    assert PureWindowsPath(sites_root()) == PureWindowsPath(r"D:\Glimta records\sites")
 
 
 def test_sites_root_is_not_scans_root(monkeypatch, tmp_path):

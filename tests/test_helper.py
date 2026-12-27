@@ -264,6 +264,7 @@ def test_run_keeps_bytes_that_are_not_utf8_as_escapes():
     assert out == "\t\t * Device name: \\xff\\xfe\n"
 
 
+@pytest.mark.linux_only(reason="the privileged iw scan helper: it runs iw, faked here by a shebang script")
 def test_a_scan_whose_wps_name_is_not_utf8_reaches_stdout_escaped(tmp_path, capsys):
     """The whole helper through a real child: `iw dev`, the interface check,
     `iw dev wlp2s0 scan` with raw bytes in the output - exit 0, the scan on

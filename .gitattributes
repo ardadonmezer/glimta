@@ -1,0 +1,9 @@
+# Line endings: every text file is LF in the index and checks out as LF on
+# every platform, Windows included.
+* text=auto eol=lf
+# The raw IEEE registries tools/refresh_vendor_data.py downloads into
+# vendor-data/ are kept byte for byte: vendor-data/meta.json records their
+# size and sha256, and they arrive with CRLF.
+vendor-data/*.csv -text
+*.png binary
+*.ico binary

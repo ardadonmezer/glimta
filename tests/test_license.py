@@ -168,7 +168,8 @@ def client():
 
 def test_api_interfaces_carries_the_licence_beside_the_server_report(client):
     body = client.get("/api/interfaces").json()
-    assert set(body) == {"interfaces", "scan_interface", "server", "license", "version", "scan_via"}
+    assert set(body) == {"interfaces", "scan_interface", "server", "license", "version", "scan_via",
+                         "scan_route"}
     assert body["license"] == {"tier": 1, "ai": False}
     # The neighbours are still there and still their own thing.
     assert "stale" in body["server"]
@@ -188,10 +189,9 @@ def test_the_endpoint_reports_whatever_checker_it_was_given():
 
 
 def test_the_default_application_ships_tier_1():
-    """`uvicorn glimta.web.app:app` gets the free answer without being asked."""
-    from glimta.web.app import app as module_app
-
-    assert module_app.state.license.to_dict() == {"tier": 1, "ai": False}
+    """An application built without a licence argument gets the free answer
+    without being asked."""
+    assert create_app(MockScanner()).state.license.to_dict() == {"tier": 1, "ai": False}
 
 
 # --- what the page does with it ---------------------------------------------

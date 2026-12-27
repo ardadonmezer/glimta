@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -97,6 +98,45 @@ def test_a_package_install_is_seen_even_though_it_preserves_the_mtime(tmp_path):
     old = 1_600_000_000  # 2020: "the build"
     os.utime(tmp_path / "app.py", (old, old))
     assert (tmp_path / "app.py").stat().st_mtime < started
+    assert freshness.status(started_at=started, root=tmp_path)["stale"] is True
+
+
+@pytest.mark.parametrize("mtime, ctime, windows, expected", [
+    (200.0, 100.0, True, 200.0),    # Windows, an edit in place: the mtime moved
+    (100.0, 200.0, True, 200.0),    # Windows, a new file: the ctime (creation)
+    (200.0, 100.0, False, 100.0),   # elsewhere the ctime alone, as before
+    (100.0, 200.0, False, 200.0),
+])
+def test_the_change_time_of_a_file_per_platform(mtime, ctime, windows, expected):
+    """On Windows st_ctime is the creation time, which an edit in place does
+    not move; there the newer of the two counts. Injected stat values, so
+    the rule is tested on every platform."""
+    st = SimpleNamespace(st_mtime=mtime, st_ctime=ctime)
+    assert freshness.change_time(st, windows=windows) == expected
+
+
+def test_an_edit_in_place_makes_the_server_stale(tmp_path):
+    """The file was there before the process started and is written over in
+    place after it - the same file, not a new one. On Windows its st_ctime
+    (the creation time) stays before the start; the edit is seen anyway."""
+    path = tmp_path / "app.py"
+    path.write_text("x = 1\n")
+    started = _started_after_writing()
+    time.sleep(0.05)
+    with open(path, "r+", encoding="utf-8") as fh:
+        fh.write("x = 2\n")
+    assert freshness.status(started_at=started, root=tmp_path)["stale"] is True
+
+
+def test_a_delete_and_recreate_of_the_same_name_makes_the_server_stale(tmp_path):
+    """Within 15 seconds Windows gives a re-created name its old creation
+    time back; the new mtime still shows it."""
+    path = tmp_path / "app.py"
+    path.write_text("x = 1\n")
+    started = _started_after_writing()
+    time.sleep(0.05)
+    path.unlink()
+    path.write_text("x = 2\n")
     assert freshness.status(started_at=started, root=tmp_path)["stale"] is True
 
 

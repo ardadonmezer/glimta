@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import socket
 import sys
 from pathlib import Path
@@ -25,6 +26,7 @@ import pytest
 
 from glimta.i18n import t
 from glimta.web import serve
+from scanner_seam import build_with
 
 #: What FastAPI serves at /openapi.json, cut down to the part the probe reads.
 GLIMTA_OPENAPI = json.dumps(
@@ -63,7 +65,10 @@ def no_browser(monkeypatch):
 def taken_port() -> tuple[socket.socket, int]:
     """A port that is definitely in use, and the socket holding it."""
     holder = socket.socket()
-    holder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    if sys.platform != "win32":
+        # Windows: a holder with SO_REUSEADDR is not how a program holds a
+        # port there, and it changes what a second bind is told.
+        holder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     holder.bind(("127.0.0.1", 0))
     holder.listen(1)
     return holder, holder.getsockname()[1]
@@ -123,7 +128,13 @@ def served(request):
 def test_bind_returns_a_listening_socket():
     sock = serve.bind("127.0.0.1", 0)
     try:
-        assert sock.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR)
+        if sys.platform == "win32":
+            # Exclusive there: SO_REUSEADDR would let a second glimta bind
+            # the same listening port (serve.bind).
+            assert sock.getsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE)
+            assert not sock.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR)
+        else:
+            assert sock.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR)
         assert sock.getsockname()[0] == "127.0.0.1"
         # Listening, not merely bound: a client can connect straight away.
         with socket.create_connection(sock.getsockname(), timeout=2):
@@ -639,6 +650,14 @@ def test_real_mode_prints_no_mock_notes(fake_uvicorn, no_browser, capsys, monkey
     """Without --mock the scanner is the real one, and nothing claims otherwise."""
     from glimta.core.scanner.real import RealScanner
 
+    # Its commands answer from a script: the startup line asks the scanner
+    # for a card and a route, and no test runs iw or busctl for real.
+    def nothing_answers(argv, timeout=None):
+        return 1, "", "not here"
+
+    build_with(monkeypatch, lambda settings: RealScanner(
+        runner=nothing_answers, scan_via=settings.scan_via, exists=lambda _p: False,
+        sysfs_net="/nonexistent/glimta-sysfs"))
     assert serve.main(["--no-browser", "--port", "0"]) == 0
     fake_uvicorn["sockets"][0].close()
     assert "mock" not in capsys.readouterr().err
@@ -690,7 +709,7 @@ def test_reload_starts_a_daemon_watcher_on_the_package(fake_uvicorn, no_browser,
     assert watcher.target is serve.watch_and_restart
     # Daemon: it re-execs the process, so there is nothing to shut down cleanly.
     assert watcher.daemon is True
-    assert watcher.args[0][0].endswith("/glimta")
+    assert watcher.args[0][0].endswith(os.sep + "glimta")
 
 
 def test_the_watcher_re_execs_with_the_same_arguments(monkeypatch, capsys):
@@ -808,11 +827,19 @@ def _serve_until(signum: int) -> tuple[int, str]:
     probe.bind(("127.0.0.1", 0))
     port = probe.getsockname()[1]
     probe.close()
+    # Windows: no preexec_fn, and Ctrl-C cannot be sent to one process
+    # alone. The child gets its own process group, and SIGINT is sent as
+    # CTRL_BREAK_EVENT - the console interrupt a group can receive. SIGTERM
+    # there is Popen's TerminateProcess, as for the desktop's terminate().
+    windows = sys.platform == "win32"
+    if windows:
+        group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    else:
+        group = {"preexec_fn": lambda: signal.signal(signal.SIGINT, signal.SIG_DFL)}
     proc = subprocess.Popen(
         [sys.executable, "-m", "glimta.web.serve", "--mock", "--no-browser",
          "--host", "127.0.0.1", "--port", str(port)],
-        cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
+        cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **group,
     )
     try:
         for _ in range(80):
@@ -824,7 +851,7 @@ def _serve_until(signum: int) -> tuple[int, str]:
         else:
             proc.kill()
             pytest.fail("the server never answered: " + proc.communicate(timeout=5)[1][-500:])
-        proc.send_signal(signum)
+        proc.send_signal(signal.CTRL_BREAK_EVENT if windows and signum == signal.SIGINT else signum)
         _out, err = proc.communicate(timeout=20)
     finally:
         if proc.poll() is None:
@@ -851,6 +878,8 @@ def test_sigint_ends_the_server_quietly_with_exit_code_130():
     assert "Traceback" not in err and "KeyboardInterrupt" not in err, err[-800:]
 
 
+@pytest.mark.linux_only(reason="a catchable terminate signal: on Windows Popen.terminate() is TerminateProcess, "
+                               "which ends the server without letting it run any code")
 def test_sigterm_is_not_reported_as_an_interrupt():
     """SIGTERM - what the desktop window's terminate() sends - is not Ctrl-C:
     never 130, and no traceback. Its code is uvicorn's own and differs by

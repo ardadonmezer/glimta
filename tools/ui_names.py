@@ -60,7 +60,7 @@ COMPOSED = {
     "Hedy requests today": ("web.license_daily", {}, "label"),
     "Devices in use": ("web.license_slots", {}, "label"),
     "Trial — ends <date>": ("license.trial_active", {"date": "<date>"}, "stop"),
-    "v0.1.0": ("web.footer_version", {"version": "0.1.0"}, None),
+    "v0.2.0": ("web.footer_version", {"version": "0.2.0"}, None),
 }
 
 _CUTS = {

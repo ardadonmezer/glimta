@@ -43,24 +43,33 @@ Three decisions worth stating:
   comparison (``glimta.core.detection_rate``).
 - Connection segments (which BSSID, from when to when) are DERIVED from the
   sample sequence, not written as their own event log.
+
+A multi-link (WiFi 7) connection has several links and says of none that the
+sample's signal is its own: ``bssid`` is null, and ``mld_address`` (the address
+of the whole connection, which is no BSSID) and ``link_bssids`` say which
+connection it is. Both keys are written only for such a connection. What tells
+one connection from another is ``key`` (glimta.core.models.link), so a change
+of its links is no roam.
 """
 
 from __future__ import annotations
 
 import json
 import logging
-import os
-import shutil
 from dataclasses import dataclass, fields
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Sequence
 
+from glimta.core.card_label import without_card_names, wrote
+from glimta.core.inplace import put_in_place, remove_tree
 from glimta.core.models import ScanResult
-from glimta.core.models.link import Link
+from glimta.core.models.frequency import band_for_freq
+from glimta.core.models.link import ConnectionIdentity, Link
 from glimta.core.models.station import Station
+from glimta.core.network_name import hidden_key
 from glimta.core.recording import write_scan as _write_recording_scan
-from glimta.core.snapshots import SNAPSHOT_STATUSES, UnknownSite, safe_child, sites_root
+from glimta.core.snapshots import SNAPSHOT_STATUSES, UnknownSite, known_fields, safe_child, sites_root
 from glimta.core.record_codes import load_meta
 from glimta.core.run_state import displayed_status
 
@@ -169,7 +178,7 @@ def delete_walktest_dir(walktest_dir: Path) -> None:
         raise ValueError(
             f"refusing to delete outside sites_root(): {resolved} not under {root}"
         )
-    shutil.rmtree(resolved)
+    remove_tree(resolved)
 
 
 class UnknownWalktest(Exception):
@@ -226,7 +235,7 @@ def delete_walktest(site_id: str, walktest_id: str, root: Path | None = None) ->
     walktest_dir = walktest_path(site_id, walktest_id, root=root)
     if not walktest_dir.is_dir():
         raise UnknownWalktest(walktest_id)
-    shutil.rmtree(walktest_dir)
+    remove_tree(walktest_dir)
 
 
 def delete_walktest_area_dir(area_dir: Path) -> None:
@@ -248,7 +257,7 @@ def delete_walktest_area_dir(area_dir: Path) -> None:
         raise ValueError(
             f"refusing to delete outside sites_root(): {resolved} not under {root}"
         )
-    shutil.rmtree(resolved)
+    remove_tree(resolved)
 
 
 # --- walktest-meta.json --------------------------------------------------
@@ -371,8 +380,10 @@ def write_walktest_meta(walktest_dir: Path, meta: WalktestMeta) -> Path:
     reasoning as ``snapshots.write_snapshot_meta``."""
     target = Path(walktest_dir) / WALKTEST_META_NAME
     tmp = Path(walktest_dir) / (WALKTEST_META_NAME + ".tmp")
-    tmp.write_text(json.dumps(meta.to_dict(), **_JSON_DUMP) + "\n", encoding="utf-8")
-    os.replace(tmp, target)
+    tmp.write_text(json.dumps(without_card_names(meta.to_dict()), **_JSON_DUMP) + "\n",
+                   encoding="utf-8", newline="\n")
+    put_in_place(tmp, target)
+    wrote(target, meta.interface)
     return target
 
 
@@ -496,25 +507,28 @@ class BrokenWalktestAreaMeta(Exception):
 
 
 @dataclass(frozen=True)
-class ConnectionSegment:
-    """One unbroken stretch of the walk during which the device stayed
-    associated to one BSSID (a change of AP is a roam).
+class ConnectionSegment(ConnectionIdentity):
+    """One unbroken stretch of the walk during which the device kept one
+    connection (a change of it is a roam).
 
-    ``bssid`` is never None here - a disconnected stretch is a gap between
+    ``key`` is never None here - a disconnected stretch is a gap between
     segments, not a segment of its own (see ``derive_connection_segments``).
+    ``bssid`` is None for a multi-link connection, unless it had the same one
+    link throughout; ``link_bssids`` is every link it had in the stretch.
     """
 
-    bssid: str
+    bssid: str | None
     from_utc: str
     to_utc: str
+    mld_address: str | None = None
+    link_bssids: tuple[str, ...] = ()
 
     def to_dict(self) -> dict:
-        return {"bssid": self.bssid, "from_utc": self.from_utc, "to_utc": self.to_utc}
+        return {"bssid": self.bssid, "from_utc": self.from_utc, "to_utc": self.to_utc, **self.multi_link_keys()}
 
     @classmethod
     def from_dict(cls, data: dict) -> "ConnectionSegment":
-        known = {f.name for f in fields(cls)}
-        return cls(**{key: value for key, value in data.items() if key in known})
+        return cls(**known_fields(cls, data))
 
 
 @dataclass
@@ -605,8 +619,9 @@ def write_walktest_area_meta(area_dir: Path, meta: WalktestAreaMeta) -> Path:
     ``write_walktest_meta``/``snapshots.write_snapshot_meta``."""
     target = Path(area_dir) / WALKTEST_AREA_META_NAME
     tmp = Path(area_dir) / (WALKTEST_AREA_META_NAME + ".tmp")
-    tmp.write_text(json.dumps(meta.to_dict(), **_JSON_DUMP) + "\n", encoding="utf-8")
-    os.replace(tmp, target)
+    tmp.write_text(json.dumps(without_card_names(meta.to_dict()), **_JSON_DUMP) + "\n",
+                   encoding="utf-8", newline="\n")
+    put_in_place(tmp, target)
     return target
 
 
@@ -624,9 +639,9 @@ def read_walktest_area_meta(area_dir: Path) -> WalktestAreaMeta:
 
 
 @dataclass(frozen=True)
-class WalkSample:
+class WalkSample(ConnectionIdentity):
     """One instant's reading, `iw link` and `station dump` merged (link
-    picked the BSSID, the matching station supplied the rest - see
+    picked the connection, the matching station supplied the rest - see
     ``build_walk_sample``).
 
     Every counter below (``tx_retries``, ``tx_failed``, ``beacon_loss``,
@@ -663,9 +678,26 @@ class WalkSample:
     #: iw printed a legacy rate with no MCS.
     rx_mcs: int | None = None
     tx_mcs: int | None = None
+    #: A scan of this process ran while the sample was read (Scanner.
+    #: scan_window). The scan can take the radio off the connection, so a
+    #: marked sample that is not connected is no drop (walktest_report).
+    #: False also when the scanner cannot tell. Written only when true: a line
+    #: without the key says nothing about a scan.
+    during_scan: bool = False
+    #: Whether the network of a connection without a name hid it (Link.hidden).
+    #: None: the name is known, there is no connection, or nobody recorded it.
+    #: Written only for a connection without a name (network_name.hidden_key).
+    hidden: bool | None = None
+    #: A multi-link connection only: the address of the whole and the BSSIDs
+    #: of its links (Link.mld_address, Link.link_bssids). Written only for one.
+    mld_address: str | None = None
+    link_bssids: tuple[str, ...] = ()
+    #: The bands of those links, for the live row of a recording screen.
+    #: Never written: a sample read back has none.
+    link_bands: tuple[str, ...] = ()
 
     def to_dict(self) -> dict:
-        return {
+        data = {
             "at_utc": self.at_utc,
             "connected": self.connected,
             "bssid": self.bssid,
@@ -684,11 +716,33 @@ class WalkSample:
             "tx_bytes": self.tx_bytes,
             "associated_at_boottime_s": self.associated_at_boottime_s,
         }
+        if self.during_scan:
+            data["during_scan"] = True
+        if self.connected:
+            data.update(hidden_key(self.ssid, self.hidden))
+            data.update(self.multi_link_keys())
+        return data
 
     @classmethod
     def from_dict(cls, data: dict) -> "WalkSample":
-        known = {f.name for f in fields(cls)}
-        return cls(**{key: value for key, value in data.items() if key in known})
+        return cls(**known_fields(cls, data))
+
+
+def multi_link_of(samples: Sequence[WalkSample]) -> dict:
+    """What `samples`, all of one multi-link connection, say together; empty
+    for an ordinary one. ``link_bssids``: every link any of them had, in the
+    order first seen. ``bssid`` and ``freq_mhz``: the one link's, when all of
+    them were on that one link and it kept its frequency; else None."""
+    first = samples[0]
+    if first.mld_address is None:
+        return {}
+    return {
+        "bssid": first.bssid if all(s.bssid == first.bssid for s in samples) else None,
+        "freq_mhz": first.freq_mhz if all((s.bssid, s.freq_mhz) == (first.bssid, first.freq_mhz) for s in samples)
+        else None,
+        "mld_address": first.mld_address,
+        "link_bssids": tuple(dict.fromkeys(bssid for s in samples for bssid in s.link_bssids)),
+    }
 
 
 def build_walk_sample(
@@ -698,15 +752,17 @@ def build_walk_sample(
     WalkSample.
 
     ``link`` decides identity (``connected``, ``bssid``); the station whose
-    ``mac`` matches ``link.bssid`` supplies every performance field - `iw
+    ``mac`` matches ``link.key`` (the BSSID, or the address of a multi-link
+    connection as a whole, which is what its station entry carries) supplies every performance field - `iw
     link` does not print retransmissions, beacon loss or an averaged signal
-    at all. ``stations`` is the WHOLE list
-    ``station_parser.parse_station_dump`` returned - matched here by BSSID
-    rather than assumed to hold one entry, because an AP interface's
-    ``station dump`` can legitimately list more than one.
+    at all. ``stations`` is the WHOLE list the scanner's ``stations()``
+    returned for the interface (glimta.core.scanner.base.Scanner.stations,
+    Station models) - matched here by address rather than assumed to hold
+    one entry, because an AP interface's ``station dump`` can legitimately
+    list more than one.
 
     Disconnected (``link.connected`` is False) or no station matches
-    ``link.bssid`` (the two commands ran a moment apart; the association can
+    ``link.key`` (the two commands ran a moment apart; the association can
     have dropped in between) both leave every performance field ``None`` -
     an honest "not known this tick", never a stale or guessed value.
     """
@@ -730,8 +786,13 @@ def build_walk_sample(
         )
 
     station = next(
-        (s for s in stations if link.bssid is not None and s.mac == link.bssid), None
+        (s for s in stations if link.key is not None and s.mac == link.key), None
     )
+    multi = {} if link.mld_address is None else {
+        "mld_address": link.mld_address,
+        "link_bssids": link.link_bssids,
+        "link_bands": tuple(dict.fromkeys(band for part in link.links if (band := band_for_freq(part.freq_mhz)))),
+    }
     if station is None:
         return WalkSample(
             at_utc=resolved_at,
@@ -749,6 +810,8 @@ def build_walk_sample(
             associated_at_boottime_s=None,
             ssid=link.ssid,
             freq_mhz=link.freq_mhz,
+            **multi,
+            **hidden_key(link.ssid, link.hidden),
         )
 
     return WalkSample(
@@ -769,6 +832,8 @@ def build_walk_sample(
         freq_mhz=link.freq_mhz,
         rx_mcs=station.rx_bitrate.mcs,
         tx_mcs=station.tx_bitrate.mcs,
+        **multi,
+        **hidden_key(link.ssid, link.hidden),
     )
 
 
@@ -783,7 +848,9 @@ def append_walk_sample(area_dir: Path, sample: WalkSample) -> None:
     auto-scan/snapshot shape) was chosen at all.
     """
     path = Path(area_dir) / SAMPLES_NAME
-    with open(path, "a", encoding="utf-8") as fh:
+    # newline="\n": one "\n" per line on every platform, as Linux writes it
+    # (text mode on Windows would write "\r\n").
+    with open(path, "a", encoding="utf-8", newline="\n") as fh:
         fh.write(json.dumps(sample.to_dict(), ensure_ascii=False) + "\n")
         fh.flush()
 
@@ -894,6 +961,14 @@ class SampleDelta:
     field's delta is unknown while the others are still computed - the same
     per-field honesty ``Station`` itself already applies (nothing here
     reconstructs a missing driver field by assuming zero).
+
+    ``reason`` None means both samples were connected under the same
+    association, and each delta is "this sample minus the one before" as
+    read - not a promise that it is a real difference. A driver can reset
+    a counter without a new association; the delta is then NEGATIVE with
+    ``reason`` still None, and nothing here marks it. Its reader decides:
+    ``walktest_report.reliability`` skips a whole step in which tx_retries,
+    tx_failed or beacon_loss went down, and counts it as a skipped step.
     """
 
     tx_retries: int | None
@@ -901,7 +976,9 @@ class SampleDelta:
     beacon_loss: int | None
     rx_bytes: int | None
     tx_bytes: int | None
-    #: None when the deltas above are real differences. Otherwise, why not:
+    #: None when the deltas above were computed - same association on both
+    #: sides; a delta may still be negative (see the class docstring).
+    #: Otherwise, why none were:
     #: "no_predecessor" (first sample), "disconnected" (this or the previous
     #: sample was not connected), "missing_boottime" (associated_at_boottime_s
     #: unknown on one side, so a reset cannot be ruled out), "reassociation"
@@ -975,45 +1052,35 @@ def compute_sample_deltas(samples: Sequence[WalkSample]) -> list[SampleDelta]:
 
 
 def derive_connection_segments(samples: Sequence[WalkSample]) -> list[ConnectionSegment]:
-    """Which BSSID the device was associated to, from when to when, over one
-    area's samples (a BSSID change is an AP change/roam; this function only
+    """Which connection the device had, from when to when, over one
+    area's samples (a change of its ``key`` - the BSSID, or the address of a
+    multi-link connection as a whole - is an AP change/roam; this function only
     reports the spans, the boundary between two neighbouring segments already
     IS that event).
 
     A disconnected sample is a gap, not a segment of its own - only
-    connected stretches produce a ConnectionSegment, so ``bssid`` on the
+    connected stretches produce a ConnectionSegment, so ``key`` on the
     result is never None. Meant to be called ONCE, when an area finishes,
     and the result stored in ``WalktestAreaMeta.connection_segments`` - not
     recomputed on every read (see the module and WalktestAreaMeta
     docstrings: this is a derived summary, not a live event stream).
     """
     segments: list[ConnectionSegment] = []
-    current_bssid: str | None = None
-    current_from: str | None = None
-    current_to: str | None = None
+    stretch: list[WalkSample] = []
+
+    def close() -> None:
+        if stretch:
+            multi = multi_link_of(stretch)
+            segments.append(ConnectionSegment(
+                bssid=multi.pop("bssid", stretch[0].bssid), from_utc=stretch[0].at_utc, to_utc=stretch[-1].at_utc,
+                mld_address=multi.get("mld_address"), link_bssids=multi.get("link_bssids", ())))
+            stretch.clear()
 
     for sample in samples:
-        bssid = sample.bssid if sample.connected else None
-        if bssid == current_bssid and bssid is not None:
-            current_to = sample.at_utc
-            continue
-        if current_bssid is not None:
-            segments.append(
-                ConnectionSegment(
-                    bssid=current_bssid, from_utc=current_from, to_utc=current_to
-                )
-            )
-        if bssid is not None:
-            current_bssid = bssid
-            current_from = sample.at_utc
-            current_to = sample.at_utc
-        else:
-            current_bssid = None
-            current_from = None
-            current_to = None
-
-    if current_bssid is not None:
-        segments.append(
-            ConnectionSegment(bssid=current_bssid, from_utc=current_from, to_utc=current_to)
-        )
+        key = sample.key if sample.connected else None
+        if stretch and key != stretch[0].key:
+            close()
+        if key is not None:
+            stretch.append(sample)
+    close()
     return segments

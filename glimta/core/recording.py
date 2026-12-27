@@ -1,10 +1,11 @@
 """Where recordings live on disk.
 
 The auto-scan recorder writes scan sessions here and the history viewer
-reads them back. The location follows the XDG Base Directory spec: honour
+reads them back. The location is decided in glimta.core.dirs, with every
+other kind of file: on Linux it follows the XDG Base Directory spec (honour
 ``$XDG_DATA_HOME``, fall back to ``~/.local/share`` when it is unset, empty, or
-not an absolute path (the spec says a relative value is invalid and must be
-ignored) - glimta.core.xdg.data_home(), shared with every data kind.
+not an absolute path - the spec says a relative value is invalid and must be
+ignored), on Windows it is the records folder (``<Documents>\\Glimta``).
 
 Nothing here creates the directory - that is the writer's job, at the moment
 it has something to write.
@@ -13,20 +14,21 @@ it has something to write.
 from __future__ import annotations
 
 import json
-import os
+# Not called here any more (glimta.core.inplace makes the call), but kept:
+# tests patch glimta.core.recording.os.replace - the os module's own attribute,
+# which inplace.put_in_place calls.
+import os  # noqa: F401
 from dataclasses import dataclass, field, fields
 from datetime import datetime
 from pathlib import Path
 
-from glimta.core import export
+from glimta.core import dirs, export
 from glimta.core.anonymise import anonymise
+from glimta.core.card_label import without_card_names, wrote
+from glimta.core.inplace import put_in_place
 from glimta.core.models import ScanResult
 from glimta.core.record_codes import load_meta
 from glimta.core.run_state import displayed_status as _displayed_status
-from glimta.core.xdg import data_home
-
-# Recordings are data, not config, so this hangs off the DATA home.
-_SUBPATH = ("glimta", "scans")
 
 #: The recording formats a user may select. No anon-csv: anonymisation is for
 #: sharing, CSV is for a user's own analysis of their own data, and the two do
@@ -37,12 +39,13 @@ _JSON_DUMP = dict(indent=2, ensure_ascii=False)
 
 
 def scans_root() -> Path:
-    """The directory recordings are written under: ``<data home>/glimta/scans``.
+    """The directory recordings are written under: ``<data home>/glimta/scans``
+    on Linux, ``<records>\\scans`` on Windows (``glimta.core.dirs.scans_dir``).
 
     Derived on every call, never cached: the environment is the source of
     truth and a long-lived process has no reason to hold a stale copy.
     """
-    return data_home().joinpath(*_SUBPATH)
+    return dirs.scans_dir()
 
 
 def _interval_label(interval_minutes: int | float) -> str:
@@ -123,15 +126,14 @@ def _write_formats(
     if unknown:
         raise ValueError(f"unknown recording format(s): {unknown}")
 
-    payload = result.to_dict()
     written: list[Path] = []
     for fmt in FORMATS:
         if fmt not in formats:
             continue
         if fmt == "json":
-            name, text = f"{stem}.json", export.scan_to_json(payload)
+            name, text = f"{stem}.json", export.scan_to_json(result.to_record())
         elif fmt == "csv":
-            name, text = f"{stem}.csv", export.scan_to_csv(payload)
+            name, text = f"{stem}.csv", export.scan_to_csv(result.to_dict())
         else:  # anon-json
             # Plain anonymise, no rule findings: this file is a share format,
             # not Hedy input (the Hedy payload is glimta.core.hedy_payload).
@@ -140,6 +142,8 @@ def _write_formats(
             text = json.dumps(anon_payload, **_JSON_DUMP) + "\n"
         path = target_dir / name
         atomic_write_text(path, text)
+        if fmt == "json":
+            wrote(path, result.interface)
         written.append(path)
     return written
 
@@ -239,8 +243,12 @@ def atomic_write_text(path: Path, text: str) -> Path:
     avoidable)."""
     path = Path(path)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    # newline="\n": the text is written as it is, on every platform. Text
+    # mode on Windows would turn each "\n" into "\r\n" - a JSON record would
+    # differ from the one Linux writes, and a CSV, whose rows already end in
+    # "\r\n" (glimta.core.export._LINE_ENDING), would get "\r\r\n".
+    tmp.write_text(text, encoding="utf-8", newline="\n")
+    put_in_place(tmp, path)
     return path
 
 #: Most turns an auto-scan session runs before it stops itself. This counts
@@ -368,8 +376,10 @@ def write_session_meta(session_dir: Path, meta: SessionMeta) -> Path:
     """
     target = session_dir / SESSION_META_NAME
     tmp = session_dir / (SESSION_META_NAME + ".tmp")
-    tmp.write_text(json.dumps(meta.to_dict(), **_JSON_DUMP) + "\n", encoding="utf-8")
-    os.replace(tmp, target)
+    tmp.write_text(json.dumps(without_card_names(meta.to_dict()), **_JSON_DUMP) + "\n",
+                   encoding="utf-8", newline="\n")
+    put_in_place(tmp, target)
+    wrote(target, meta.interface)
     return target
 
 

@@ -253,5 +253,7 @@ def test_the_walktest_digest():
     assert set(digest) == {"connection", "signal", "events", "surroundings"}
     assert digest["connection"]["drops"]["count"] == 1
     assert (digest["signal"]["min_dbm"], digest["signal"]["max_dbm"]) == (-78.0, -60.0)
+    assert digest["signal"]["unknown_count"] == 0
+    assert walktest_summary(area_report([*samples, _sample(4, signal=None)]))["signal"]["unknown_count"] == 1
     assert digest["events"][0]["from_dbm"] == -78.0
     assert digest["surroundings"] is None

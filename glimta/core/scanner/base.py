@@ -1,55 +1,102 @@
-"""The scanner contract.
+"""The scanner contract: what every scanner gives the layers above it.
 
-RealScanner and MockScanner implement the same contract. Where the raw text
-comes from - a subprocess or a fixture file - is the subclass's business;
-parsing and building the ScanResult happen here, so the two paths never diverge.
+Scanner names the calls a scanner of any platform answers, with models and
+never with text: the networks of a scan, the link, the station records, the
+cards and their bands. A scanner that reads `iw` text derives from
+IwTextScanner (glimta.core.scanner.iwtext), where the parsers are called;
+this module imports none of them.
 """
 
 from __future__ import annotations
 
 import logging
+import time
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from glimta.core.models import ScanResult
+from glimta.core.models.interface import WirelessInterface
 from glimta.core.models.link import Link
-from glimta.core.scanner.errors import IwOutputUnreadable, ScannerError
-from glimta.core.scanner.iface import WirelessInterface
-from glimta.core.scanner.iw_parser import parse_scan
-from glimta.core.scanner.link_parser import parse_link
-from glimta.core.scanner.phy_parser import bands_by_phy, phy_index
+from glimta.core.models.network import PLATFORM_LINUX
+from glimta.core.models.phy import PhyBands
+from glimta.core.models.station import Station
+from glimta.core.scanner.errors import ScannerError
+
+if TYPE_CHECKING:  # named for type checking only: the contract's modules stay what they are
+    from glimta.core.permission_flow import PermissionFlow
 
 log = logging.getLogger(__name__)
 
-#: How much of a parser exception's own text travels as the diagnostic.
-_DETAIL_MAX = 200
+
+def boottime_clock() -> float | None:
+    """This machine's CLOCK_BOOTTIME in seconds - the clock iw's "last seen:
+    <T>s [boottime]" is on - or None where there is no such clock (Windows,
+    macOS). Read through time's attribute, so the module loads everywhere."""
+    clock = getattr(time, "CLOCK_BOOTTIME", None)
+    if clock is None:
+        return None
+    return time.clock_gettime(clock)
 
 
-def parsed(parser, text: str, source: str):
-    """``parser(text)``, with a failure of the parser itself turned into a
-    scan failure (IwOutputUnreadable) and logged with its traceback.
+def age_of(last_seen_boottime_s: float | None, read_at: float | None) -> float | None:
+    """How long before `read_at` the platform last updated its entry for a
+    BSS (`last_seen_boottime_s`), both on CLOCK_BOOTTIME, to the millisecond. None when either
+    is unknown, or when the difference is negative - a reading from
+    another boot, or a clock that is not the one iw used, is not an age."""
+    if last_seen_boottime_s is None or read_at is None:
+        return None
+    age = read_at - last_seen_boottime_s
+    if age < 0:
+        return None
+    return round(age, 3)
 
-    The parsers are written never to raise - unreadable input is unknown,
-    not an error - but a parser is a few hundred lines of regular
-    expressions over text a stranger's beacon or a hand-edited recording
-    controls, and the fuzzer found inputs that got through (a 310-digit
-    frequency, a Unicode digit). Whatever slips past them is a scan
-    that failed, with the same exit code and the same HTTP status as any
-    other, rather than a traceback on the CLI or a 500 on the web. Every
-    parser call of a scanner goes through here, so the rule exists once.
 
-    ``source`` names where the text came from (the scanner's source label).
-    A ScannerError the parser raised on purpose passes through unchanged.
+@dataclass(frozen=True)
+class ScanRoute:
+    """Which door a scan goes through, as the scanner says it: a plain
+    record of five fields. This module names no route; the examples below
+    are the Linux scanner's (glimta.core.scanner.real), which decides per
+    scan for scan_via "auto" and "nm" and has a fixed route for the others.
+
+    - `route`: for the Linux scanner "nm", "pkexec", "sudo" or "direct";
+      None for a scanner that needs no door at all (the mock).
+    - `reason`: why the NetworkManager route is NOT the one taken (auto) or
+      cannot be taken (nm): "no_nm", "unmanaged", "not_local", "refused"
+      (glimta.core.scanner.errors.ScanRouteUnavailable); None otherwise.
+    - `authorisation`: "per_scan" when the route asks for authorisation on
+      each scan (pkexec, sudo), "none" when it asks nothing (nm, direct).
+    - `can_grant`: whether this route has a way to give a permanent
+      permission, so that a scan stops asking - for the Linux scanner,
+      pkexec only. What that way is, is not part of the field: it is the
+      scanner's permission flow (Scanner.permission_flow).
+    - `blocked_by`: on this route a scan cannot happen until the user fixes
+      something OUTSIDE the application; None when nothing blocks it. The
+      value is a short opaque code the scanner chooses. It is not `reason`
+      (why the NetworkManager route is not the one taken) and not
+      `authorisation` (what a scan will ask for).
+
+    For the layers above core, `route` and `reason` are opaque text: they
+    are not counted or compared, only turned into a message key or passed
+    on as they are. Scanners on other platforms add their own values. The
+    set of `authorisation` values is open as well: a value not listed here
+    is not an error, and a reader that does not know it treats it as "asks
+    for something" - only "none" says that a scan asks nothing.
+
+    A scanner builds its routes itself, with the values its own routes
+    need: the Linux scanner derives `authorisation` and `can_grant` from
+    its route names (glimta.core.scanner.real.route_of).
     """
-    try:
-        return parser(text)
-    except ScannerError:
-        raise
-    except Exception as exc:
-        log.exception("the output of %s could not be read", source)
-        detail = f"{type(exc).__name__}: {exc}"
-        if len(detail) > _DETAIL_MAX:
-            detail = detail[:_DETAIL_MAX] + "..."
-        raise IwOutputUnreadable(source, detail) from exc
+
+    route: str | None
+    reason: str | None = None
+    authorisation: str = "none"
+    can_grant: bool = False
+    blocked_by: str | None = None
+
+
+#: What probe_route answers for a scanner that goes through no door.
+NO_ROUTE = ScanRoute(route=None, reason=None, authorisation="none", can_grant=False)
 
 
 class Scanner(ABC):
@@ -60,6 +107,93 @@ class Scanner(ABC):
     #: from what failed.
     scan_via: str | None = None
 
+    #: The route the last scan was decided to take, set by the scanner when
+    #: it decides (so a scan that then failed still says which door it
+    #: tried); None before any scan. A scanner that has no doors (the mock)
+    #: says so after a scan with a ScanRoute whose route is None.
+    _last_route: ScanRoute | None = None
+
+    @property
+    def platform(self) -> str:
+        """Which platform's scanner this is, as the word a record carries in
+        ScanResult.source_platform: one of the words a record may carry
+        (glimta.core.scan_schema.SUPPORTED_PLATFORMS). It is not the key
+        the scanner was chosen by (glimta.core.scanner.choice), which is the
+        raw sys.platform.
+
+        The default is PLATFORM_LINUX, what every record has always said. A
+        scanner for another platform overrides it. A scanner that builds its
+        own results sets their source_platform from it."""
+        return PLATFORM_LINUX
+
+    @property
+    def last_route(self) -> ScanRoute | None:
+        """The last scan's ScanRoute, or None when there was none yet."""
+        return self._last_route
+
+    @property
+    def last_scan_read_text(self) -> bool:
+        """Whether the last scan's results were read from a program's text
+        because the scanner's preferred way of reading them does not work on
+        this system. False before any scan, and always for a scanner that
+        has one way only - the default."""
+        return False
+
+    def scan_window(self, interface: str | None = None) -> tuple[float, float | None] | None:
+        """When the last scan request on the card `interface` began and
+        ended, on time.monotonic(): (start, end). end is None while it runs.
+        None: this scanner cannot tell - the default - or that card has not
+        scanned. Without a card: the last request on any card.
+
+        A walk-test sample read while its card scanned is marked with it, and
+        the Live chart shows it for the card it follows: a scan can take the
+        radio off the connection for a moment. The window must
+        close when the request is over, however it ended (failed, timed out,
+        refused): one left open marks every sample after it. A scan that
+        ended before a sample's reading began does not mark that sample."""
+        return None
+
+    @property
+    def permission_flow(self) -> PermissionFlow | None:
+        """How this scanner's standing permission to scan is read, made and
+        withdrawn (glimta.core.permission_flow.PermissionFlow), or None:
+        this scanner has no permission flow. The default is None. Asking
+        for it asks nothing of the user and starts nothing."""
+        return None
+
+    def probe_route(self, interface: str | None = None) -> ScanRoute:
+        """The route a scan on `interface` would take now, without scanning.
+        `interface` is None when no card can be chosen yet.
+
+        The contract, binding on every implementation:
+
+        (a) it does not start a scan;
+        (b) it does not change the state of the network;
+        (c) it asks the user nothing and opens no prompt;
+        (d) it raises NO exception - a route that cannot be used is said
+            with a ScanRoute (its `reason`), never with an error;
+        (e) it does not change last_route;
+        (f) it keeps nothing: every call answers for the state of the
+            system at that moment.
+
+        The default is a scanner that needs no door at all: route None,
+        authorisation "none", nothing to grant. The mock keeps it.
+        """
+        return NO_ROUTE
+
+    def setting_with_route(self, interface: str | None) -> str | None:
+        """The scan setting for the start-up line ("Scans go through: ..."),
+        for `interface` - None when no card can be chosen yet.
+
+        What it returns is display text for that line and nothing else:
+        nothing above the scanner compares it or reads a route out of it.
+        Like probe_route it scans nothing and asks nothing.
+
+        The default is the setting alone, scan_via (None for a scanner that
+        needs no door). A scanner whose setting decides the route per scan
+        may say that route as well."""
+        return self.scan_via
+
     @abstractmethod
     def list_interfaces(self) -> list[WirelessInterface]:
         """Wireless interfaces present on the system."""
@@ -69,48 +203,79 @@ class Scanner(ABC):
         """Name of the interface to scan on, or None when it cannot be derived."""
 
     @abstractmethod
-    def raw_scan(self, interface: str | None) -> str:
-        """Raw `iw scan` text."""
-
-    @abstractmethod
-    def raw_link(self, interface: str | None) -> str:
-        """Raw `iw link` text.
-
-        Kept separate from raw_scan because the two commands differ in cost and
-        in privilege: `iw scan` takes seconds and needs root, `iw link` is
-        immediate and does not.
-        """
-
-    def raw_station_dump(self, interface: str | None) -> str:
-        """Raw `iw dev <interface> station dump` text - raw_link's sibling.
-
-        Same cost and privilege profile as raw_link (immediate, no root). Not
-        an abstractmethod like raw_scan/raw_link: existing minimal Scanner
-        subclasses used only in tests predate this method and are not expected
-        to grow it. RealScanner and MockScanner both override it; nothing else
-        calls this yet, so the default only exists to
-        fail loudly rather than silently for whatever does not.
-        """
-        raise NotImplementedError("raw_station_dump")
-
-    @abstractmethod
     def source_label(self, interface: str | None) -> str:
-        """Where the data came from: "iw:wlp7s0" or "mock:fixtures/...".
+        """Where the data came from: "iw:wlp7s0" or "mock:<file name>".
 
         Written into the JSON output so mock data cannot pass for a real scan.
         """
 
-    def raw_phy(self) -> str | None:
-        """Raw `iw phy` text, or None when this scanner cannot supply it.
+    @abstractmethod
+    def scan(self, requested: str | None = None) -> ScanResult:
+        """One scan on the interface `requested` resolves to
+        (resolve_interface), as a model: a ScanResult with the networks
+        heard, that interface and source_label(interface). This is the way
+        networks reach the layers above the scanner; they never get text."""
 
-        Optional on purpose: band support is an enrichment, and everything works
-        without it. Like `iw link` and unlike `iw scan`, it needs no root.
+    @abstractmethod
+    def read_link(self, interface: str) -> Link:
+        """The link of an interface that is ALREADY resolved, as a model:
+        no listing of the cards and no re-resolving. Its source is
+        link_source_label(interface); when the reading names no interface,
+        the one asked.
+
+        For a caller that polls one known card (the walk-test sampler), and
+        the reading link() takes once it has resolved a card."""
+
+    @abstractmethod
+    def stations(self, interface: str) -> list[Station]:
+        """The station records of one interface that is ALREADY resolved,
+        as models (glimta.core.models.station). This is the way station
+        records reach the layers above the scanner; they never get text.
+
+        The contract:
+
+        - Not connected, nothing associated: an empty list, never an error.
+        - Several records may be returned, in the scanner's own order.
+          Choosing the one of the connection is the caller's job; ``mac``
+          is the field a caller matches on. Every other field may be None,
+          which means unknown.
+        - A failure is not "nothing associated" and is not hidden: it is
+          raised, never answered with an empty list.
         """
+
+    def boottime_now(self) -> float | None:
+        """CLOCK_BOOTTIME now, in seconds, on the clock the scan text's
+        boottime values are on - or None when this scanner cannot say,
+        which is the default: a scanner reading text from somewhere else
+        has no clock that text was written against. RealScanner reads this
+        machine's; MockScanner answers for its recording."""
         return None
+
+    def card_bands(self) -> dict[str, PhyBands]:
+        """What each wireless card can listen on, as a model: {interface
+        name: PhyBands} - the bands of a card and, per band, its channels
+        with their regulatory flags (glimta.core.models.phy). This is the
+        way bands reach the layers above the scanner; they never get text.
+
+        The contract:
+
+        - The key is the card's interface name, as list_interfaces() gives
+          it. The value is a PhyBands, never text.
+        - A card whose bands are unknown is ABSENT, never present with an
+          empty or another card's entry; a scanner that knows no bands at
+          all returns {}. Unknown is a normal answer, and nothing here
+          raises for it.
+        - Each call reads afresh and keeps nothing.
+        - A failure is not "unknown" and is not hidden: it is raised. The
+          callers decide what a failure costs them.
+
+        This default knows no bands at all: {}.
+        """
+        return {}
 
     def operstate(self, interface: str) -> str | None:
         """The kernel's operational state of one interface, raw, or None when
-        this scanner cannot say. Optional like raw_phy: the mock has no such
+        this scanner cannot say. Optional: the mock has no such
         recording and answers None for every card, which the page treats as a
         normal card - there is nothing honest to invent about a recording.
         """
@@ -135,97 +300,40 @@ class Scanner(ABC):
         """Interfaces with band support, operstate and admin_up filled in
         wherever they can be derived.
 
-        The join is by phy number, which `iw dev` prints as "phy#1" and `iw phy`
-        as "phy2". That number is not stable across replugs, so a card missing
-        from the phy recording keeps bands=None - unknown, never another card's.
+        This default lists the cards (list_interfaces()), asks operstate()
+        and admin_up() for each, and takes the bands from card_bands() by
+        interface name: a card absent from that answer has bands None -
+        unknown, never another card's.
+
+        Band support is an enrichment: a ScannerError from card_bands()
+        leaves every card's bands unknown, the same as no answer at all,
+        and is logged as one line. Any other exception passes through.
         """
         found = self.list_interfaces()
         for iface in found:
             iface.operstate = self.operstate(iface.name)
             iface.admin_up = self.admin_up(iface.name)
-        self._complete_ssids(found)
-        text = self.raw_phy()
-        if not text:
-            return found
         try:
-            bands = parsed(bands_by_phy, text, "iw phy")
-        except IwOutputUnreadable:
-            # Band support is an enrichment (raw_phy: "a failure is not
-            # fatal"); a phy listing the parser cannot read leaves every
-            # card's bands unknown, the same as no listing at all. Logged by
-            # parsed() already.
-            return found
+            bands = self.card_bands()
+        except ScannerError as exc:
+            log.warning("card bands could not be read: %s", exc)
+            bands = {}
         for iface in found:
-            iface.bands = bands.get(phy_index(iface.phy))
+            entry = bands.get(iface.name)
+            iface.bands = entry.bands if entry is not None else None
         return found
-
-    def _complete_listing(self, found: list[WirelessInterface]) -> list[WirelessInterface]:
-        """``found`` - a list_interfaces() answer - with admin_up read and
-        the network names completed (_complete_ssids), for a caller whose
-        answer depends on which card is connected: RealScanner's
-        resolve_link_interface, and resolve_interface's AmbiguousInterface
-        message when that message is read. The same completion interfaces()
-        makes, so the card list, the link view, the walk test and the scan
-        choice give one answer to "is it connected". No operstate and no
-        bands: nothing here decides by them, and the bands would cost an
-        `iw phy` whose failure is not the resolver's.
-        """
-        for iface in found:
-            iface.admin_up = self.admin_up(iface.name)
-        self._complete_ssids(found)
-        return found
-
-    def _complete_ssids(self, found: list[WirelessInterface]) -> None:
-        """The network name of a managed card `iw dev` printed no ssid line
-        for, from that card's own `iw dev <if> link`.
-
-        Called by interfaces() and, through _complete_listing, by the
-        resolvers whose answer depends on it - never by list_interfaces()
-        itself, so a resolver that does not need it costs no command.
-
-        Measured 2026-12-14 (kernel 7.0, iw 6.17): an associated iwlwifi
-        card's `iw dev` block had type and channel but no ssid line, while
-        `iw dev <if> link` said connected - so the card read as not
-        connected (WirelessInterface.connected is "ssid is not None"). The
-        rule stays; the name is taken from where the kernel does print it.
-
-        - Asked only of a card whose type is "managed", that has no ssid,
-          that has a channel, and that is not known to be down (admin_up
-          False). A card with its line, or any other type, costs no
-          command.
-        - The channel: an associated card's block carries a channel line -
-          the measured iwlwifi block without its ssid line has one too -
-          while an idle managed card's has none. So an idle card, the USB
-          adapter waiting beside the onboard card, is never asked: it stays
-          not connected, as `iw dev` says, with no command and no record.
-        - Written only when the reading is connected, has a name, and
-          names this card itself ("(on <if>)"): a recording that belongs to
-          another card - the mock answers every card with its one link
-          recording - is not this card's connection.
-        - Best effort: a ScannerError leaves the card as it was, not
-          connected, the same as before this was asked - with one DEBUG
-          line, never a WARNING (/api/link lists the cards on every poll).
-          Any other exception passes through.
-        """
-        for iface in found:
-            if (iface.type != "managed" or iface.ssid is not None or iface.channel is None
-                    or iface.admin_up is False):
-                continue
-            try:
-                link = self.read_link(iface.name)
-            except ScannerError as exc:
-                detail = " ".join(str(exc).splitlines())
-                if len(detail) > _DETAIL_MAX:
-                    detail = detail[:_DETAIL_MAX] + "..."
-                log.debug("the link of %s could not be read for its network name: %s",
-                          iface.name, detail)
-                continue
-            if link.connected and link.ssid is not None and link.interface == iface.name:
-                iface.ssid = link.ssid
 
     def link_source_label(self, interface: str | None) -> str:
         """Source marker for link data. Defaults to the scan one."""
         return self.source_label(interface)
+
+    def station_source_label(self, interface: str) -> str:
+        """Where the station records of `interface` came from: what a
+        failure to read them names (the command of the error, and the log
+        line). Defaults to the link one, so a scanner that gives no label
+        of its own names its link source; the scanners that read a station
+        listing of their own override it."""
+        return self.link_source_label(interface)
 
     def resolve_link_interface(self, requested: str | None = None) -> str | None:
         """Interface for the link query - chosen independently of the scan one.
@@ -242,43 +350,16 @@ class Scanner(ABC):
         """
         return self.resolve_interface(requested)
 
-    def read_link(self, interface: str) -> Link:
-        """The link of an interface that is ALREADY resolved: `iw dev <if>
-        link` and nothing else - no `iw dev` listing, no re-resolving.
-
-        For a caller that polls one known card (the walk-test sampler). The
-        listing asks every card, and a second card that is busy scanning or
-        associating (a USB dongle cycling after its AP vanished, measured
-        2026-09-30) held it - and with it the whole sample - for 4-6 s.
-        """
-        result = parsed(parse_link, self.raw_link(interface), self.link_source_label(interface))
-        result.source = self.link_source_label(interface)
-        if result.interface is None:
-            result.interface = interface
-        return result
-
-    def scan(self, requested: str | None = None) -> ScanResult:
-        interface = self.resolve_interface(requested)
-        text = self.raw_scan(interface)
-        return ScanResult(
-            networks=parsed(parse_scan, text, self.source_label(interface)),
-            interface=interface,
-            source=self.source_label(interface),
-        )
-
     def link(self, requested: str | None = None) -> Link:
+        """The link of the interface `requested` resolves to
+        (resolve_link_interface), as a model: read_link() of that interface.
+        """
         interface = self.resolve_link_interface(requested)
         if interface is None:
-            # Nothing is associated, and `iw dev` already said so - there is no
-            # interface to ask and no command to run. Naming one of several idle
-            # adapters would be a guess about which one was meant.
+            # Nothing is associated, and the scanner already said so - there
+            # is no interface to ask. Naming one of several idle adapters
+            # would be a guess about which one was meant.
             result = Link(connected=False)
-        else:
-            result = parsed(parse_link, self.raw_link(interface), self.link_source_label(interface))
-        result.source = self.link_source_label(interface)
-        # The interface the recording itself names wins: in mock mode it may
-        # differ from the one that resolved, and pretending otherwise would
-        # attribute the reading to the wrong adapter.
-        if result.interface is None:
-            result.interface = interface
-        return result
+            result.source = self.link_source_label(interface)
+            return result
+        return self.read_link(interface)

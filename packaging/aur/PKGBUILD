@@ -26,7 +26,7 @@
 #          its checksum are unchecked.
 
 pkgname=glimta
-pkgver=0.1.5
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Simple, honest WiFi scanning and analysis for Linux"
 arch=('any')
@@ -124,10 +124,12 @@ check() {
   #
   # Note what this does NOT do: `python -m pytest` still puts the source root on
   # sys.path FIRST, so the MODULES under test come from the source tree while
-  # the METADATA comes from the installed copy. That hybrid is deliberate and is
-  # what makes both halves work at once - fixtures/, packaging/ and debian/ sit
-  # beside the source and are not in the wheel, so a pure installed-copy run
-  # would need Fedora's %check symlink; see packaging/rpm/glimta.spec.
+  # the METADATA comes from the installed copy. That hybrid is deliberate.
+  # fixtures/, packaging/ and debian/ sit beside the source and are not in the
+  # wheel; the tests reach them through paths taken from their own files, and
+  # the five recordings the mock reads by default are package data, so neither
+  # depends on which copy of the modules is imported (Fedora's %check runs the
+  # installed copy alone; see packaging/rpm/glimta.spec).
   local _testroot="$srcdir/_check_install"
   python -m installer --destdir="$_testroot" dist/*.whl
 

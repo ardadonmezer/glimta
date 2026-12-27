@@ -15,7 +15,8 @@ from glimta.core.models import Network
 from glimta.core.models.link import Link
 from glimta.core.rules import evaluate_scan
 from glimta.core.scanner.mock import MockScanner
-from glimta.core.scanner.phy_parser import PhyBands, PhyChannel, parse_iw_phy
+from glimta.core.models.phy import PhyBands, PhyChannel
+from glimta.core.scanner.phy_parser import parse_iw_phy
 from test_rules_foundation import scan_and_link
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"

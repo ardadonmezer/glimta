@@ -59,6 +59,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from glimta.core.connections import members_of, naming_bssid
 from glimta.core.mac import is_locally_administered
 from glimta.core.vendor import BASIS_UNKNOWN, vendors_for_scan
 
@@ -100,6 +101,11 @@ class Mapping:
     # restore.
     areas: dict[str, str] = field(default_factory=dict)
     area_counter: int = 0
+    # network token -> whether that network hides its name (True) or no name
+    # of it is known (False), for a nameless network that travels without its
+    # "hidden" flag. A token that is not here: not known, or the data blocks
+    # say it. For the page's words only; never sent.
+    nameless: dict[str, bool] = field(default_factory=dict)
 
     def new_area_token(self, name: str | None) -> str:
         """The next area token of this conversation. Never reused: two
@@ -131,6 +137,7 @@ class Mapping:
             "hidden": dict(self.hidden),
             "areas": dict(self.areas),
             "area_counter": self.area_counter,
+            **({"nameless": dict(self.nameless)} if self.nameless else {}),
         }
 
     @classmethod
@@ -149,11 +156,17 @@ class Mapping:
                 raise ValueError(f"mapping field {key!r} is malformed")
             return dict(value)
 
+        # Optional: a file written before it, or with nothing to say, has none.
+        nameless = data.get("nameless", {})
+        if not isinstance(nameless, dict) or not all(
+                isinstance(k, str) and isinstance(v, bool) for k, v in nameless.items()):
+            raise ValueError("mapping field 'nameless' is malformed")
         counter = data.get("area_counter")
         if not isinstance(counter, int) or isinstance(counter, bool) or counter < 0:
             raise ValueError("mapping field 'area_counter' is malformed")
         return cls(ssids=table("ssids", nullable=True), aps=table("aps"),
-                   hidden=table("hidden"), areas=table("areas"), area_counter=counter)
+                   hidden=table("hidden"), areas=table("areas"), area_counter=counter,
+                   nameless=dict(nameless))
 
     def token_for_ssid(self, ssid: str) -> str:
         for token, known in self.ssids.items():
@@ -172,6 +185,13 @@ class Mapping:
         if bssid not in self.hidden:
             self.hidden[bssid] = self.new_hidden_token()
         return self.hidden[bssid]
+
+    def note_nameless(self, token: str | None, hidden: bool | None) -> None:
+        """What a record says of a nameless network whose entry goes out
+        without the flag; the newest record that says it holds. None: the
+        record does not say, and nothing changes."""
+        if token is not None and hidden is not None:
+            self.nameless[token] = hidden
 
     def token_for_bssid(self, bssid: str) -> str:
         for token, known in self.aps.items():
@@ -262,25 +282,39 @@ def _link_vendor(bssid, networks) -> tuple[str | None, str]:
     return info.vendor, info.basis
 
 
+def connected_aps(connection, members, mapping: Mapping) -> dict:
+    """What the entry of a multi-link connection also has: the tokens of its
+    links among the scanned networks (`members`). The address of the whole is
+    no access point and gets no token. Empty for an ordinary connection."""
+    if connection.mld_address is None:
+        return {}
+    return {"connected_aps": [mapping.token_for_bssid(n.bssid) for n in members]}
+
+
 def _link(link, mapping: Mapping, networks) -> dict:
-    local = is_locally_administered(link.bssid or "")
-    token = ap = None
-    if link.bssid:
-        token = (
-            mapping.hidden_token(link.bssid)
-            if link.hidden or link.ssid is None
-            else mapping.token_for_ssid(link.ssid)
-        )
-        ap = mapping.token_for_bssid(link.bssid)
-    vendor, vendor_basis = _link_vendor(link.bssid, networks)
+    members = members_of(networks, link)
+    bssid = naming_bssid(link, members)
+    token = None
+    if link.hidden or link.ssid is None:
+        if bssid:
+            token = mapping.hidden_token(bssid)
+    elif link.key:
+        token = mapping.token_for_ssid(link.ssid)
+    ap = mapping.token_for_bssid(link.bssid) if link.bssid else None
+    # The maker of a multi-link access point is read from the address of the
+    # whole where no one link is known: a maker is no address.
+    vendor, vendor_basis = _link_vendor(link.bssid or link.key, networks)
+    # Of one address only: not known when it is not known which link it is.
+    local = None if link.link_unknown else bool(link.bssid) and is_locally_administered(link.bssid)
     return {
         "connected": link.connected,
         "token": token,
         "ap": ap,
+        **connected_aps(link, members, mapping),
         "hidden": link.hidden,
         "vendor": vendor,
         "vendor_basis": vendor_basis,
-        "locally_administered": local if link.bssid else False,
+        "locally_administered": local,
         "band": link.band,
         "channel": link.channel,
         "freq_mhz": link.freq_mhz,
@@ -308,15 +342,18 @@ def rssi_summary(snapshot: dict | None) -> dict | None:
     minimum, a maximum and a mean say that the signal varies, which is what an
     analysis needs. The gaps and outages are counted because they change what
     the numbers mean - a mean over a window with holes is not a mean over a
-    continuous one.
+    continuous one. "outages" are the samples that were not connected;
+    "no_signal" the connected ones that had no signal value.
     """
     if not snapshot:
         return None
+    no_signal = len(snapshot.get("no_signal", []))
     values = [p["signal_dbm"] for seg in snapshot.get("segments", []) for p in seg]
     if not values:
         return {
             "samples": 0, "min_dbm": None, "max_dbm": None, "mean_dbm": None,
             "gaps": len(snapshot.get("segments", [])), "outages": len(snapshot.get("outages", [])),
+            "no_signal": no_signal,
             "window_seconds": snapshot.get("window_seconds"),
         }
     return {
@@ -326,6 +363,7 @@ def rssi_summary(snapshot: dict | None) -> dict | None:
         "mean_dbm": round(sum(values) / len(values), 1),
         "gaps": max(0, len(snapshot.get("segments", [])) - 1),
         "outages": len(snapshot.get("outages", [])),
+        "no_signal": no_signal,
         "window_seconds": snapshot.get("window_seconds"),
     }
 
@@ -418,7 +456,8 @@ def tokenise_addresses(text: str, mapping: Mapping) -> str:
     return _ADDRESS.sub(token, text)
 
 
-def deanonymise(text: str, mapping: Mapping, hidden_label: str | None = None) -> str:
+def deanonymise(text: str, mapping: Mapping, hidden_label: str | None = None,
+                nameless: dict[str, str] | None = None) -> str:
     """Put the real names back into an answer.
 
     Network tokens become their SSID, AP tokens their BSSID, area tokens the
@@ -427,17 +466,20 @@ def deanonymise(text: str, mapping: Mapping, hidden_label: str | None = None) ->
     "ap_10" is never read as "ap_1". One pass: a restored name that happens
     to contain something token-shaped is not replaced again.
 
-    Tokens standing for hidden networks have no name to restore. They are left
-    as they are unless the caller supplies a label - core does not decide what
-    the word for "hidden" is, in any language. An area without a name stays
+    Tokens standing for networks without a name have none to restore. They are
+    left as they are unless the caller supplies a label - core does not decide
+    what the word for "hidden" is, in any language: ``nameless`` has the label
+    of a token of its own, ``hidden_label`` is that of every other. An area without a name stays
     a token as well.
     """
     real: dict[str, str] = {}
     for token, ssid in mapping.ssids.items():
         if ssid is not None:
             real[token] = ssid
-        elif hidden_label is not None:
-            real[token] = hidden_label
+        else:
+            label = (nameless or {}).get(token, hidden_label)
+            if label is not None:
+                real[token] = label
     real.update(mapping.aps)
     real.update(mapping.areas)
     if not real:

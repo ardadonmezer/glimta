@@ -203,6 +203,12 @@ on:
         # the declared version as a SUBSTRING, and "0.0.1" is a substring of
         # the "127.0.0.1" in glimta/web/serve.py. That is why the trial runs
         # used 0.0.2.
+        #
+        # A trial version also has to be the one the tree declares: the step
+        # below writes it into three files, and tests/test_packaging.py's
+        # test_every_hand_written_version_is_the_declared_one compares the
+        # other places (README, the AUR files, the metainfo, the spec's
+        # changelog) with it, so any other number fails inside the build.
       jobs:
         description: "Which build(s) to run"
         type: choice
@@ -274,7 +280,7 @@ jobs:
         env:
           RAW_VERSION: ${{ inputs.version }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
             VERSION="$RAW_VERSION"
           else
             VERSION="${GITHUB_REF_NAME#v}"
@@ -511,7 +517,7 @@ jobs:
         env:
           RAW_VERSION: ${{ inputs.version }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
             VERSION="$RAW_VERSION"
           else
             VERSION="${GITHUB_REF_NAME#v}"
@@ -598,8 +604,9 @@ jobs:
             grep -qx -- "$path" tarball.txt \
               || { echo "::error::${path} is not in the tarball"; exit 1; }
           done
-          # fixtures/ too: the spec's %check links it into site-packages for
-          # MockScanner(), and an empty link is 45 failures (4c.7).
+          # fixtures/ too: the suite the spec's %check and the AUR check() run
+          # reads its recordings there, from the source root. (The five the
+          # mock reads by default are package data and come with the package.)
           grep -q "^glimta-${VERSION}/fixtures/" tarball.txt \
             || { echo "::error::the tarball has no fixtures/"; exit 1; }
 
@@ -667,8 +674,9 @@ jobs:
           [ "$rc" -eq 0 ] || { echo "::error::rpmbuild -br still exits ${rc} after ${round} rounds"; exit 1; }
 
       # MEASURED, run 2 (unknown 4): %check reported 848 passed, 3 skipped,
-      # with no unpackaged-files warning - so the fixtures symlink was cleaned
-      # up before the package was assembled.
+      # with no unpackaged-files warning - so the fixtures symlink %check made
+      # then was cleaned up before the package was assembled. %check no longer
+      # makes it: the mock's default recordings are package data.
       - name: Build the package
         run: |
           TOPDIR=$(rpm --eval '%{_topdir}')
@@ -873,3 +881,22 @@ jobs:
             dist/*.rpm
             dist/*.tar.gz
           fail_on_unmatched_files: true
+
+  # --- the package repository ------------------------------------------------
+  # After the release exists, the apt and dnf repository is rebuilt with it
+  # (repo.yml). Skipped wherever the release job is skipped, and in any
+  # repository that does not have the repository variables set. The four
+  # secrets are passed by name; nothing else is.
+  repo:
+    needs: release
+    if: >-
+      vars.REPO_URL != '' && vars.REPO_KEY_FPR != '' && vars.R2_ACCOUNT_ID != '' &&
+      vars.R2_BUCKET != '' && vars.RELEASES_REPO != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/repo.yml
+    secrets:
+      REPO_SIGNING_SUBKEY: ${{ secrets.REPO_SIGNING_SUBKEY }}
+      REPO_SIGNING_PASSPHRASE: ${{ secrets.REPO_SIGNING_PASSPHRASE }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}

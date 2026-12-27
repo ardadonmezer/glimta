@@ -1,5 +1,5 @@
-"""The AI analysis page's data cards with charts and its request boxes
-(B5c-3), driven in a headless browser against the real server; the fake
+"""The AI analysis page's data cards with charts and its request
+boxes, driven in a headless browser against the real server; the fake
 licence server answers /v1/hedy. The page's own fetch is wrapped to count
 what it asks for."""
 
@@ -10,8 +10,11 @@ import shutil
 import pytest
 from fastapi.testclient import TestClient
 
+from glimta import i18n
 from glimta.core.recording import scans_root
 from glimta.web import autoscan
+
+from browser_run import page_clock
 
 from test_hedy_api import activated, error, hedy_calls, ok, post
 from test_hedy_attach import (  # noqa: F401  (fixtures used by name)
@@ -36,6 +39,14 @@ OPEN = """
     const click = (root, text) => [...root.querySelectorAll("button")].find((b) => b.textContent === text).click();
     const gets = () => calls.filter((c) => /^GET \\/api\\/hedy\\/conversations\\/[0-9a-f]{32}$/.test(c)).length;
 """
+
+# The waits and budgets of the measuring tests below are page time: under
+# --virtual-time-budget the page's clock runs ahead whenever it idles
+# between polls, while what it waits for - a measurement, the server's
+# answer - runs on the real server. A 30 s page-time wait once ended after
+# about 3 s of real time (7 failures in 10 runs of a test alone, on
+# Windows). So they are long: page time costs no real time while the page
+# is quick, and at most the budget when it is broken.
 
 
 def conversation(app, server, reply, text="first", attach=None):
@@ -193,13 +204,13 @@ def test_a_series_measures_polls_and_stops_polling_when_done(server, monkeypatch
     d.getElementById("hedy-text").value = "and?";
     d.getElementById("hedy-send").click();
     out.composer = d.getElementById("hedy-error").textContent;
-    await wait(() => d.querySelector(".hedy-answer"), 60000);
+    await wait(() => d.querySelector(".hedy-answer"), 600000);
     const polls = gets();
-    await new Promise((r) => setTimeout(r, 30000));
+    await new Promise((r) => setTimeout(r, 300000));
     out.pollsAfter = gets() - polls;
     out.polls = polls;
     out.result = d.querySelector(".hedy-tool-result p").textContent;
-""", app=app, budget=120000)
+""", app=app, budget=1200000)
     assert out["estimate"] == "3 scans, one every 30 seconds; about 2m in total."
     assert out["measuring"].startswith("Measuring: scan ") and " of 3, finished around " in out["measuring"]
     assert out["stop"] == ["Stop measuring"]
@@ -212,7 +223,7 @@ def test_a_series_measures_polls_and_stops_polling_when_done(server, monkeypatch
 def test_the_estimate_of_a_series_says_the_plan_not_the_asked_numbers(server):
     """20 scans every 120 s is 40 minutes, and 120 s is no interval the app
     offers: the series will be 8 scans every 5 minutes, and that is what the
-    box says before Approve (M14-3). The numbers come with the request
+    box says before Approve. The numbers come with the request
     (item.plan); the page has no rounding of its own."""
     activated()
     app, _ = hedy_app()
@@ -236,9 +247,9 @@ def test_stop_measuring_sends_the_partial_result(server, monkeypatch):
     await wait(() => box() && [...box().querySelectorAll("button")].some((b) => b.textContent === "Stop measuring"));
     await new Promise((r) => setTimeout(r, 6000));
     click(box(), "Stop measuring");
-    await wait(() => d.querySelector(".hedy-answer"), 30000);
+    await wait(() => d.querySelector(".hedy-answer"), 300000);
     out.result = d.querySelector(".hedy-tool-result p").textContent;
-""", app=app, budget=60000)
+""", app=app, budget=600000)
     assert out["result"] in ("Part of the measurement was sent to Hedy.", "The measurement failed.")
     assert hedy_calls(server)[-1]["json"]["conversation"][-1]["result"] in ("partial", "failed")
     assert not app.state.autoscan.active
@@ -252,13 +263,13 @@ def test_result_ready_is_sent_with_send_to_hedy(server, monkeypatch):
     server.answer_in_turn("POST", "/v1/hedy", (503, error("upstream_unavailable")), (200, ok(said("Got it."))))
     out = render("/hedy", OPEN + """
     click(box(), "Approve");
-    await wait(() => box() && box().querySelector(".hedy-request-state").textContent.startsWith("Result ready"), 30000);
+    await wait(() => box() && box().querySelector(".hedy-request-state").textContent.startsWith("Result ready"), 300000);
     out.state = box().querySelector(".hedy-request-state").textContent;
     out.error = box().querySelector(".hedy-box-error").textContent;
     click(box(), "Send to Hedy");
-    await wait(() => d.querySelector(".hedy-answer"), 30000);
+    await wait(() => d.querySelector(".hedy-answer"), 300000);
     out.after = box().querySelector(".hedy-request-state").textContent;
-""", app=app, budget=60000)
+""", app=app, budget=600000)
     assert out["state"] == "Result ready to send The measurement is finished but could not be sent to Hedy yet."
     assert out["error"] == "Hedy can't be reached right now. Your scans are not affected. Please try again in a moment."
     assert out["after"] == "Answered"
@@ -296,9 +307,9 @@ def test_no_polling_when_nothing_measures(server):
     conversation(app, server, answer(tok))
     out = render("/hedy", OPEN + """
     const before = gets();
-    await new Promise((r) => setTimeout(r, 30000));
+    await new Promise((r) => setTimeout(r, 300000));
     out.polls = gets() - before;
-""", app=app, budget=60000)
+""", app=app, budget=600000)
     assert out["polls"] == 0
 
 
@@ -335,11 +346,34 @@ def test_snapshot_and_walktest_cards_draw_and_link(server):
     assert out["walkLegend"] == 3 and "(copy)" in out["walkNames"]
 
 
-# --- B5e: buttons are live as soon as nothing is in flight ----------------------------------
+@pytest.mark.parametrize("without, lines", [((3, 4), 2), ((), 1)], ids=["a hole", "no hole"])
+def test_a_walktest_card_explains_a_gap_under_its_chart_as_the_walktest_page_does(server, without, lines):
+    from glimta.core.snapshots import create_area, create_site
+
+    from test_hedy_attach import write_walktest
+
+    activated()
+    app, tok = hedy_app()
+    site_id = create_site("Ev").site_id
+    walktest_id = write_walktest(site_id, [create_area(site_id, "Salon").area_id], without=without)
+    conversation(app, server, answer(tok), attach={"kind": "walktest", "site_id": site_id, "walktest_id": walktest_id})
+    out = render("/hedy", OPEN + """
+    const card = d.querySelector(".hedy-user .hedy-card");
+    click(card, "Show charts");
+    await wait(() => card.querySelector(".hedy-charts svg polyline"));
+    out.lines = card.querySelectorAll(".hedy-charts svg polyline.walktest-line").length;
+    const note = card.querySelector(".hedy-charts .walktest-gap-note");
+    out.note = [note.hidden, note.textContent];
+""", app=app)
+    assert out["lines"] == lines
+    assert out["note"] == [lines == 1, i18n.load("en")["web.walktest_gap_note"] if lines > 1 else ""]
+
+
+# --- buttons are live as soon as nothing is in flight ----------------------------------
 
 
 def test_approve_is_enabled_right_after_the_answer_arrives(server):
-    """B5e 1: a turn whose answer is a request drew its buttons while the
+    """A turn whose answer is a request drew its buttons while the
     turn was still marked in flight - disabled until the next redraw."""
     activated()
     app, tok = hedy_app()
@@ -373,14 +407,14 @@ def test_stop_is_enabled_while_measuring(server, monkeypatch):
     out.stop = stop.disabled;
     stop.click();
     await wait(() => calls.some((c) => c.startsWith("POST /api/hedy/cancel")));
-    await wait(() => d.querySelector(".hedy-answer"), 30000);
+    await wait(() => d.querySelector(".hedy-answer"), 300000);
     out.cancelled = true;
-""", app=app, budget=60000)
+""", app=app, budget=600000)
     assert out["stop"] is False and out["cancelled"] is True
 
 
 def test_cards_show_a_record_by_its_start_time(server):
-    """B5e 2: a snapshot or session card showed its last scan's time; the
+    """A snapshot or session card showed its last scan's time; the
     picker, the chip and the record's own page show its start. Cards show
     start-end (local), a scan card its scan time."""
     from glimta.core.snapshots import create_area, create_site
@@ -402,7 +436,10 @@ def test_cards_show_a_record_by_its_start_time(server):
     out.lines = [...d.querySelectorAll(".hedy-user .hedy-card > p.meta")].map((p) => p.textContent);
 """, app=app)
     snapshot, session, scan = out["lines"]
-    # the browser runs in Europe/Stockholm (UTC+2 in September)
-    assert "2026-09-29 13:00:00-13:00:30" in snapshot and "13:00:09" not in snapshot
-    assert "2026-09-29 10:00:00-10:15:00" in session and "10:10:00" not in session
-    assert "2026-09-29 10:05:00" in scan
+    # in the zone the page reports (Europe/Stockholm: UTC+2 in September)
+    def at(stamp, fmt="%Y-%m-%d %H:%M:%S"):
+        return page_clock(f"2026-09-29T{stamp}+00:00").strftime(fmt)
+
+    assert f"{at('11:00:00')}-{at('11:00:30', '%H:%M:%S')}" in snapshot and at("11:00:09", "%H:%M:%S") not in snapshot
+    assert f"{at('08:00:00')}-{at('08:15:00', '%H:%M:%S')}" in session and at("08:10:00", "%H:%M:%S") not in session
+    assert at("08:05:00") in scan

@@ -1,4 +1,4 @@
-"""The AI analysis page (/hedy, B5c-2): the Hedy chat screen, driven in a
+"""The AI analysis page (/hedy): the Hedy chat screen, driven in a
 headless browser against the real server, with the fake licence server
 answering /v1/hedy."""
 
@@ -22,6 +22,8 @@ from test_hedy_attach import (  # noqa: F401  (fixtures used by name)
     server,
 )
 from test_page_pins import render
+
+from browser_run import page_clock
 
 TOKEN = re.compile(r"\b(network|ap|area|card)_\d+\b")
 READY = """
@@ -125,7 +127,7 @@ def _stored_licence(licence: dict) -> None:
 
 @pytest.mark.parametrize("state, licence, line", [
     ("ended trial", {"kind": "promo", "plan": "promo", "status": "inactive", "promo_ends_at": "2026-10-01T09:30:00Z"},
-     "Your trial ended on 2026-10-01. Subscribe to keep using AI Edition (Hedy)."),
+     "Your trial ended on {date}. Subscribe to keep using AI Edition (Hedy)."),
     ("suspended trial", {"kind": "promo", "plan": "promo", "status": "inactive", "promo_ends_at": "2027-01-15T09:30:00Z"},
      "This trial is not active."),
     ("inactive subscription", {"status": "inactive"},
@@ -138,6 +140,8 @@ def test_the_community_panel_says_the_licence_state(server, state, licence, line
     _stored_licence(full)
     server.answer("GET", "/v1/license", 200, {**full, "server_version": "abc1234"})
     out = render("/hedy", COMMUNITY, app=create_app(MockScanner()))
+    if "{date}" in line:  # the end date as the page shows it, in the zone it reports
+        line = line.replace("{date}", page_clock(licence["promo_ends_at"]).strftime("%Y-%m-%d"))
     assert out["state"] == line, state
     assert out["subscribe"]["text"] == "Subscribe to AI Edition" and out["subscribe"]["href"] == "https://glimta.app/buy"
     assert out["link"]["href"] == "/license" and out["main"] is True
@@ -162,7 +166,7 @@ def test_every_external_link_opens_outside_the_app(server):
     address by the script - is target=_blank + rel=noopener: a browser tab
     opens it beside the app, the desktop window hands it to the system
     browser (glimta.desktop.main.open_in_system_browser). A plain external
-    link would navigate the desktop window away from the app (M14-E: the
+    link would navigate the desktop window away from the app (the
     footer's glimta.app link was one)."""
     from glimta.web.app import INDEX_HTML
 
@@ -258,7 +262,8 @@ def test_a_full_conversation_in_the_page(server):
                                 "target": "_blank", "rel": "noopener"}]
     assert out["list"] == [{"text": out["list"][0]["text"], "current": "true"}]
     assert out["list"][0]["text"].startswith("Why is bvj slow?")
-    assert out["credit"] == "Hedy credit: 84% left, renews 2026-10-28 · Today: 3 of 50 requests"
+    renews = page_clock("2026-10-28T00:00:00+00:00").strftime("%Y-%m-%d")  # CREDIT period_resets_at, in the page's zone
+    assert out["credit"] == f"Hedy credit: 84% left, renews {renews} · Today: 3 of 50 requests"
     assert out["count"] == 4 and out["shiftPrevented"] is False
     assert len(hedy_calls(server)) == 2
     assert hedy_calls(server)[1]["json"]["conversation"][-1]["text"] == "And now?"
@@ -360,7 +365,8 @@ def test_credit_exhausted_is_said_with_its_date(server):
     out.send = d.getElementById("hedy-send").disabled;
     out.page = d.body.innerText;
 """, app=app)
-    assert out["error"] == "This month's Hedy credit is used up. It renews on 2026-10-28."
+    renews = page_clock("2026-10-28T00:00:00+00:00").strftime("%Y-%m-%d")
+    assert out["error"] == f"This month's Hedy credit is used up. It renews on {renews}."
     assert out["send"] is False and "$" not in out["page"]
 
 

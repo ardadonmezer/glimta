@@ -28,6 +28,7 @@ from glimta.core.scanner.errors import (
     ScanInterfaceDown,
     ScanNotAuthorised,
     ScanTimedOut,
+    ScanUnanswered,
 )
 from glimta.core.snapshots import (
     AREAS_DIRNAME,
@@ -125,6 +126,7 @@ def _controller(scan, activity=None, retry_delay_s=0.0, transient_errors=None, c
         retry_delay_s=retry_delay_s,
         **({"transient_errors": transient_errors} if transient_errors is not None else {}),
         **({"connection_reader": connection_reader} if connection_reader is not None else {}),
+        platform=lambda: "linux",
     )
     return controller, activity
 
@@ -230,6 +232,7 @@ def test_connection_capture_reads_the_snapshots_own_resolved_interface():
         activity=activity,
         retry_delay_s=0.0,
         connection_reader=fake_link_service,
+        platform=lambda: "linux",
     )
 
     status = controller.start(area_id="salon", formats=["json"])
@@ -329,7 +332,7 @@ def test_a_failed_scan_is_reported_as_a_sentence_with_the_command_as_detail():
         assert forbidden not in snap["last_error"], snap["last_error"]
     assert snap["last_error"] == (
         "The scan could not be completed. Try again. If it keeps failing, the "
-        "iw message shown with this error says why."
+        "details shown with this error say why."
     )
     assert snap["last_error_detail"] == (
         "`pkexec /usr/libexec/glimta-scan-helper wlp2s0` failed: command failed: "
@@ -399,6 +402,36 @@ def test_retry_then_recover_at_turn_five_leaves_one_retry_record():
     assert len(meta.retries) == 1
     assert meta.retries[0].scan_index == 5
     assert meta.retries[0].attempts == 2
+    assert activity.current is None
+
+
+def test_a_request_the_card_did_not_answer_is_asked_again_and_the_snapshot_finishes():
+    """The third request; the scans before it are kept."""
+    outcomes = [_result(), _result(), ScanUnanswered()] + [_result() for _ in range(9)]
+    scan = _ScriptedScan(outcomes)
+    controller, activity = _controller(scan)
+
+    status = controller.start(area_id="salon", formats=["json"])
+    controller._session.join(timeout=5)
+
+    snapshot_dir = _snap_dir("salon", status["snapshot"]["snapshot_id"])
+    meta = read_snapshot_meta(snapshot_dir)
+    assert (meta.status, meta.scan_count, scan.calls) == ("done", 10, 12)
+    assert [(r.scan_index, r.attempts) for r in meta.retries] == [(2, 2)]
+    assert len(list(snapshot_dir.glob("scan_*.json"))) == PLANNED_SCANS
+    assert activity.current is None
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_a_card_that_never_answers_ends_the_snapshot_like_a_timeout():
+    scan = _ScriptedScan([_result(), _result(), ScanUnanswered()])
+    controller, activity = _controller(scan)
+
+    controller.start(area_id="salon", formats=["json"])
+    controller._session.join(timeout=5)
+
+    assert scan.calls == 2 + snapshot_runner.MAX_ATTEMPTS
+    assert controller.status()["snapshot"]["abort_reason"] == "scan_failed"
     assert activity.current is None
 
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -31,6 +32,7 @@ from glimta.web.app import create_app
 
 KNOWN_CODES = set(RECORD_CODES) | set(EXCLUDED_CODES) | {"snapshot_missing"}
 FORBIDDEN = ("Errno", "Error(", "\\")
+WINDOWS = sys.platform == "win32"
 
 
 def _damage_everything() -> dict:
@@ -96,11 +98,16 @@ def test_no_screen_listing_carries_a_path_an_errno_or_an_exception_text(tmp_path
     expected_status = {"GET /api/walktests/w-orphan": 404, "GET /api/walktests/w-badjson": 404,
                        "GET /api/history/scan (bad ref)": 400}
     home = str(Path.home())
-    xdg = os.environ["XDG_DATA_HOME"]
+    xdg = os.environ["XDG_DATA_HOME"] if not WINDOWS else os.environ["GLIMTA_RECORDS_DIR"]
     for name, response in responses.items():
         assert response.status_code == expected_status.get(name, 200), (name, response.text)
         body = response.json()
         text = json.dumps(body)
+        if WINDOWS:
+            # saved_to is the full native path there (glimta/core/dirs.py
+            # display_dir): the one field whose backslashes are legitimate.
+            # Checked below; every other field still carries none.
+            text = json.dumps({k: v for k, v in body.items() if k != "saved_to"})
         for needle in FORBIDDEN:
             assert needle not in text, (name, needle, text[:300])
         # saved_to is the one legitimate path on the page ("Recordings live
@@ -110,8 +117,11 @@ def test_no_screen_listing_carries_a_path_an_errno_or_an_exception_text(tmp_path
         without_saved_to = json.dumps({k: v for k, v in body.items() if k != "saved_to"})
         assert xdg not in without_saved_to and str(tmp_path) not in without_saved_to, (name, without_saved_to[:300])
         assert home not in without_saved_to, (name, without_saved_to[:300])
-        if "saved_to" in body:
+        if "saved_to" in body and not WINDOWS:
             assert body["saved_to"].endswith("/glimta/scans/") or body["saved_to"].endswith("/glimta/sites/" + DEFAULT_SITE_ID + "/")
+        elif "saved_to" in body:
+            assert body["saved_to"] in (f"{scans_root()}\\", f"{sites_root() / DEFAULT_SITE_ID}\\"), body["saved_to"]
+            assert "/" not in body["saved_to"] and "Errno" not in body["saved_to"]
         codes = _codes_in(body)
         assert set(codes) <= KNOWN_CODES, (name, sorted(set(codes) - KNOWN_CODES))
 

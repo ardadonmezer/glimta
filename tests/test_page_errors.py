@@ -28,6 +28,7 @@ _AUTHORIZE_PRELUDE = (
     "const el = (id) => document.getElementById(id);\n"
     + _T_STUB + _TICK +
     "let refreshed = 0;\nfunction refreshAuthorizeStatus() { refreshed += 1; }\n"
+    "function selectedInterface() { return null; }\n"  # no card selected: the GET names none
     "let answer = null;\n"
     "window.fetch = async (url, opts) => {\n"
     "  if (!opts || opts.method !== 'POST') return { ok: true, json: async () => ({ active: false }) };\n"
@@ -69,7 +70,7 @@ def test_a_refused_grant_is_said_in_the_flows_box_and_does_not_proceed():
     on a grant that did not happen. A grant that went through proceeds and
     clears the box; a network failure and a body-less 500 have the existing
     "could not reach the server" sentence."""
-    out = json.loads(_eval_index_js(("bindAuthorizeOffer", "authorizeCommand"), ["0"],
+    out = json.loads(_eval_index_js(("bindAuthorizeOffer", "grantWorthOffering", "authorizeCommand", "authorizeStatusUrl"), ["0"],
                                     prelude=_AUTHORIZE_PRELUDE)[0])
     assert out["refused"] == [False, "authentication was refused or cancelled", 0, 1]
     assert out["granted"] == [True, 1]
@@ -121,6 +122,36 @@ def test_a_failed_hedy_poll_schedules_the_next_one():
     out = json.loads(_eval_index_js(("hedyPoll", "hedySchedulePoll", "hedyMeasuring", "hedyApi"),
                                     ["0"], prelude=_HEDY_POLL_PRELUDE)[0])
     assert out == {"threw": False, "rescheduled": True, "rendered": 0}
+
+
+# --- the connection panel says what the server said, and nothing around it ----
+
+
+def _poll_link(answer: str) -> list:
+    prelude = (
+        "document.body.insertAdjacentHTML('beforeend', '<p id=\"link-error\" hidden></p>');\n"
+        "const el = (id) => document.getElementById(id);\n"
+        + _T_STUB +
+        "let LINK = null, linkInterface = null; const shown = [];\n"
+        "function showLinkError(message) { shown.push(message); }\n"
+        "function syncLiveInterfaces() {}\nfunction renderLink() { shown.push('rendered'); }\n"
+        f"window.fetch = async () => {{ {answer} }};\n"
+        "(async () => {\n  await pollLink();\n" + _done("shown") + "})();\n"
+    )
+    return json.loads(_eval_index_js(("pollLink",), ["0"], prelude=prelude)[0])
+
+
+def test_the_connection_panel_shows_the_servers_sentence_alone():
+    assert _poll_link("return { ok: false, status: 503, json: async () => ({ error: 'Synth sentence.' }) };") \
+        == ["Synth sentence."]
+
+
+def test_the_connection_panel_has_a_sentence_for_a_failure_without_one():
+    assert _poll_link("return { ok: false, status: 500, json: async () => ({}) };") == ["error.link_unreadable"]
+
+
+def test_the_connection_panel_says_when_the_server_did_not_answer():
+    assert _poll_link("throw new TypeError('Failed to fetch');") == ['web.error_link {"message":"Failed to fetch"}']
 
 
 # --- auto-scan and snapshot polls say when the server is gone ----------------

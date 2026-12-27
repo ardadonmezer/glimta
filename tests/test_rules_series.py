@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from glimta.core.models import Network, ScanResult
 from glimta.core.rules import CATALOG_SERIES, evaluate_series
 from glimta.core.session_summary import summarize_session
@@ -17,9 +19,9 @@ from glimta.core.session_summary import summarize_session
 T0 = datetime(2026, 9, 29, 8, 0, 0, tzinfo=timezone.utc)
 
 
-def _n(bssid, ssid="home", channel=36, dbm=-60.0, assoc=False):
-    return Network(bssid=bssid, ssid=ssid, hidden=ssid is None, band="5", channel=channel,
-                   freq_mhz=5000 + 5 * channel, signal_dbm=dbm, associated=assoc)
+def _n(bssid, ssid="home", channel=36, dbm=-60.0, assoc=False, mld=None, link=None, hidden=None):
+    return Network(bssid=bssid, ssid=ssid, hidden=ssid is None if hidden is None else hidden, band="5", channel=channel,
+                   freq_mhz=5000 + 5 * channel, signal_dbm=dbm, associated=assoc, mld_address=mld, mlo_link_id=link)
 
 
 def _summary(*scans, step=30):
@@ -137,13 +139,76 @@ def test_a_scan_without_a_connection():
     r = _run([_n("a1", assoc=True)], [_n("a1")], [_n("a1", assoc=True)])["series.connection"]
     assert r.value["not_connected"] == [{"t_s": 30.0, "local_hhmm": "08:00"}]
     assert r.value["switches"] == []
+    assert r.value["connection_unknown"] == []
     assert [s["ap"] for s in r.value["per_scan"]] == ["a1", None, "a1"]
 
 
-def test_a_hidden_own_network():
-    r = _run([_n("h1", ssid=None, assoc=True)], [_n("h1", ssid=None, assoc=True)])
+def test_a_scan_that_does_not_say_is_not_a_scan_without_a_connection():
+    """Unknown marks, and a scan with no record at all, are listed apart."""
+    r = _run([_n("a1", assoc=None)], [_n("a1", assoc=False)], [], [_n("a1", assoc=True)])["series.connection"]
+    assert [s["t_s"] for s in r.value["not_connected"]] == [30.0]
+    assert [s["t_s"] for s in r.value["connection_unknown"]] == [0.0, 60.0]
+
+
+def _links(one, two):
+    """The two links of one multi-link connection, each marked or not."""
+    return [_n("a1", assoc=one, mld="m1", link=1), _n("a2", assoc=two, mld="m1", link=0)]
+
+
+def test_a_multi_link_connection_is_one_connection():
+    summary = _summary(_links(True, True), _links(True, True))
+    assert [(s.connection, s.connected_bssid, s.connected_bssids) for s in summary.scans] == [
+        ("connected", "a2", ("a2", "a1"))] * 2
+    assert {ap.bssid: ap.connected_in for ap in summary.aps} == {"a1": 2, "a2": 2}
+    found = evaluate_series(summary)
+    assert (found.subject.ssid, found.subject.basis) == ("home", "link")
+    value = found.results["series.connection"].value
+    assert (value["not_connected"], value["connection_unknown"], value["switches"]) == ([], [], [])
+    assert "m1" not in str(summary.to_dict())
+
+
+def test_a_roam_is_a_change_of_connection_not_of_its_links():
+    same = _run(_links(True, True), _links(True, False), _links(False, True), _links(True, True))
+    assert same["series.connection"].value["switches"] == []
+    other = [*_links(False, False), _n("b1", assoc=True, mld="m2", link=0)]
+    away = _run(_links(True, True), _links(True, False), other)["series.connection"]
+    assert [(s["from_ap"], s["to_ap"]) for s in away.value["switches"]] == [("a1", "b1")]
+
+
+def test_two_connections_choose_the_own_network_only_under_one_name():
+    def subject(second, **kw):
+        scan = [_n("a1", assoc=True), _n("a2", ssid=second, assoc=True)]
+        return evaluate_series(_summary(scan, scan), **kw).subject
+
+    assert (subject("home").ssid, subject("home").basis) == ("home", "link")
+    assert (subject("other").ssid, subject("other").basis) == (None, "none")
+    assert (subject("other", picked_ssid="other").ssid, subject("other", picked_ssid="other").basis) == (
+        "other", "user_pick")
+    # Scans that do choose one still do, and the two-connection scan is neither
+    # "not connected" nor a switch.
+    two = [_n("a1", assoc=True), _n("z", ssid="other", assoc=True)]
+    mixed = evaluate_series(_summary([_n("a1", assoc=True), _n("z", ssid="other")], two))
+    assert mixed.subject.ssid == "home"
+    value = mixed.results["series.connection"].value
+    assert (value["not_connected"], value["connection_unknown"], value["switches"]) == ([], [], [])
+
+
+def test_whether_the_ap_was_connected_before_it_went_can_be_unknown():
+    for mark in (True, False, None):
+        gone = _run([_n("a1", assoc=mark), _n("a2", assoc=mark is not True)], [_n("a2", assoc=True)],
+                    [_n("a2", assoc=True)], [_n("a1"), _n("a2", assoc=True)])
+        (row,) = gone["series.own_absent"].value["absences"]
+        assert (row["ap"], row["was_connected_before"]) == ("a1", mark)
+
+
+@pytest.mark.parametrize("hidden, reason", [(True, "own_network_hidden"), (False, "own_network_unnamed")])
+def test_an_own_network_without_a_name(hidden, reason):
+    scan = [_n("h1", ssid=None, assoc=True, hidden=hidden)]
+    found = evaluate_series(_summary(scan, scan))
+    assert (found.subject.nameless, found.subject.bssids) == (reason, ("h1",))
+    r = found.results
     for rule in ("series.own_channel_change", "series.own_absent", "series.own_signal_range"):
-        assert (r[rule].status, r[rule].reason) == ("unknown", "own_network_hidden")
+        assert (r[rule].status, r[rule].reason) == ("unknown", reason)
     assert r["series.connection"].status == "computed"
 
 

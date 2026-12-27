@@ -1,14 +1,41 @@
-"""The kernel's scan table a test hands a RealScanner.
+"""The one seam through which a test hands glimta-scan or the server command
+the scanner it should run with - and, below it, the kernel's scan table a
+test hands a RealScanner.
 
-tests/conftest.py lets no test read this machine's table, so a RealScanner
-that scans is given one of these: RealScanner(..., **kernel_has(entry(1))).
+Both entry points choose their scanner through glimta.core.scanner.choice.
+build_with(monkeypatch, make) makes the platform "linux" for the test and
+has the "linux" registration build `make(settings)`, where `settings` is
+what the entry point asked for (choice.ScannerSettings: scan_via, the mock's
+recordings). The scan routes stay Linux's, so a test's command line is
+parsed as on Linux. When the test ends, monkeypatch puts the registry entry
+and the platform function back.
+
+The product's own builder is not reached: what the entry point gets is
+whatever `make` returns, so a test that goes through this seam starts no
+program, on any platform, unless its own `make` does. (--mock does not go
+through a registration at all.)
 """
 
 from __future__ import annotations
 
 from typing import Callable
 
-from glimta.core.scanner import nl80211
+import pytest
+
+from glimta.core.scanner import choice, nl80211
+from glimta.core.scanner.base import Scanner
+
+
+def build_with(monkeypatch: pytest.MonkeyPatch, make: Callable[[choice.ScannerSettings], Scanner]) -> None:
+    linux = choice.REGISTRY["linux"]
+    monkeypatch.setattr(choice, "current_platform", lambda: "linux")
+    monkeypatch.setitem(choice.REGISTRY, "linux", choice.Registration(make, linux.scan_via))
+
+
+# --- the kernel's scan table --------------------------------------------------------
+#
+# tests/conftest.py lets no test read this machine's table, so a RealScanner
+# that scans is given one of these: RealScanner(..., **kernel_has(entry(1))).
 
 #: The index every made-up card has.
 IFINDEX = 7

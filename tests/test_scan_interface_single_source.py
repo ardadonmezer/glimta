@@ -27,7 +27,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from glimta.core.scanner.iface import select_interface, select_link_interface
-from glimta.core.scanner.mock import MockScanner, fixtures_dir
+from fixture_files import FIXTURES
+from glimta.core.scanner.mock import MockScanner
 from glimta.core.snapshots import DEFAULT_SITE_ID
 from glimta.core.walktests import walktests_dir
 from glimta.web.app import create_app
@@ -66,12 +67,12 @@ class _TwoCardScanner(_RealRulesMixin, MockScanner):
 
     def __init__(self):
         super().__init__(
-            dev_fixture=fixtures_dir() / "ax210-ax56-iw-dev-paired.txt",
-            phy_fixture=fixtures_dir() / "ax210-ax56-iw-phy-paired.txt",
+            dev_fixture=FIXTURES / "ax210-ax56-iw-dev-paired.txt",
+            phy_fixture=FIXTURES / "ax210-ax56-iw-phy-paired.txt",
         )
 
     def _per_card(self, kind, interface):
-        return self._read(fixtures_dir() / f"{PAIRED.get(interface, interface)}-{kind}-paired.txt")
+        return self._read(FIXTURES / f"{PAIRED.get(interface, interface)}-{kind}-paired.txt")
 
     def raw_scan(self, interface):
         return self._per_card("scan", interface)
@@ -89,7 +90,7 @@ class _OneCardScanner(_RealRulesMixin, MockScanner):
     change."""
 
     def __init__(self):
-        super().__init__(dev_fixture=fixtures_dir() / "iw-dev-one-card.txt")
+        super().__init__(dev_fixture=FIXTURES / "iw-dev-one-card.txt")
 
 
 def _wait_until(predicate, timeout=5.0, interval=0.005):
@@ -222,6 +223,11 @@ def test_two_cards_walktest_without_a_pick_is_400_and_marked_ambiguous():
     assert not walktests_dir(DEFAULT_SITE_ID).exists()
 
 
+#: What the files, and what is read from them, call the two cards: the
+#: dongle's own name is built from its hardware address.
+WRITTEN = {AX210: AX210, AX56: "card 1"}
+
+
 @pytest.mark.parametrize("card", [AX210, AX56])
 def test_two_cards_walktest_with_a_pick_samples_and_scans_on_that_card(card):
     """The one value in the request reaches both sides: the walk-test's own
@@ -237,8 +243,8 @@ def test_two_cards_walktest_with_a_pick_samples_and_scans_on_that_card(card):
     link_side = summary["interface"]
     scan_path = walktests_dir(DEFAULT_SITE_ID) / walktest_id / salon / "scan_00.json"
     scan_side = json.loads(scan_path.read_text(encoding="utf-8"))["interface"]
-    assert link_side == card
-    assert scan_side == card
+    assert link_side == WRITTEN[card]
+    assert scan_side == WRITTEN[card]
     assert scan_side == link_side
     # and the closing scan is that card's own recording, not the other's
     assert summary["areas"][0]["scan_error"] is None
@@ -251,7 +257,7 @@ def test_two_cards_walktest_falls_back_to_the_startup_interface():
         assert _run_walktest(client, salon).status_code == 200
         walktest_id = _finish_one_area(app, client)
         summary = client.get(f"/api/walktests/{walktest_id}").json()
-    assert summary["interface"] == AX56
+    assert summary["interface"] == WRITTEN[AX56]
 
 
 # --- one card: nothing changed ------------------------------------------

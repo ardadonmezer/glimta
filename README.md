@@ -100,13 +100,13 @@ The packages of each release are also on the
 Download the files for your system and install them:
 
 ```
-sudo apt install ./glimta_0.1.5_all.deb
-sudo apt install ./glimta-desktop_0.1.5_all.deb    # optional window
+sudo apt install ./glimta_0.2.0_all.deb
+sudo apt install ./glimta-desktop_0.2.0_all.deb    # optional window
 ```
 
 ```
-sudo dnf install ./glimta-0.1.5-1.fc44.noarch.rpm
-sudo dnf install ./glimta-desktop-0.1.5-1.fc44.noarch.rpm    # optional window
+sudo dnf install ./glimta-0.2.0-1.fc44.noarch.rpm
+sudo dnf install ./glimta-desktop-0.2.0-1.fc44.noarch.rpm    # optional window
 ```
 
 Installed this way, Glimta is not updated automatically. Download the new
@@ -154,13 +154,16 @@ Start **Glimta** from your application menu, or run `glimta` in a terminal. It
 opens `http://127.0.0.1:8765` in your browser. **Glimta (Window)** does the
 same in its own window.
 
-Scanning needs root, and Glimta itself never runs as root. Each scan goes
-through a small helper that polkit authorises, so the first scan asks for your
-password. The answer lasts until you log out.
+Glimta itself never runs as root. Where NetworkManager manages the
+WiFi card, Glimta asks NetworkManager to scan and reads the result
+as an ordinary user, with no password. Where it does not, the scan
+goes through a small helper that polkit authorises, and that asks
+for your password.
 
-When you start an auto-scan, a snapshot or a walk-test, Glimta offers to
-authorise scanning for your account permanently, so a long recording is not
-stopped by a password prompt nobody answers. You can take that back at any
+When you start an auto-scan, a snapshot or a walk-test and the scans would
+ask for a password, Glimta offers to authorise scanning for your account
+permanently, so a long recording is not stopped by a password prompt nobody
+answers. You can take that back at any
 time with "Revoke scan authorisation" at the bottom of the page, or with
 `glimta-scan-authorize revoke`.
 
@@ -188,7 +191,7 @@ bands each adapter can hear.
 | `2` | No usable WiFi adapter, or more than one and none chosen; also a bad option. |
 | `3` | The scan could not be run or failed, including a refused scan. |
 | `4` | The radio was busy (often NetworkManager); try again in a second. |
-| `5` | The scan was still running when Glimta stopped waiting, usually an unanswered password prompt. |
+| `5` | The scan was still running when Glimta stopped waiting: an unanswered password prompt, or a scan NetworkManager accepted and did not finish. |
 
 `--lang` sets the language (`en`, `tr`, `sv`, `de`). Without it Glimta follows
 your system locale and falls back to English.

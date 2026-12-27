@@ -22,23 +22,23 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.responses import HTMLResponse
 from fastapi.testclient import TestClient
 
 from glimta.core.license import HedyLicense
-from glimta.core.license_state import DEFAULT_DEVICE_LABEL, LicenseState, save
+from glimta.core.license_state import DEFAULT_DEVICE_LABEL, DEVICE_LABELS, LicenseState, save
 from glimta.core.scanner.mock import MockScanner
 from glimta.web.app import INDEX_HTML, create_app
 
-from browser_run import BROWSER_TZ
+from browser_run import page_clock
 from test_license_client import (  # noqa: F401  (fixtures used by name)
     DEVICE,
     KEY,
@@ -51,6 +51,12 @@ from test_license_client import (  # noqa: F401  (fixtures used by name)
     licence_server,
 )
 from test_web_api import _browser, _function_body, _launch
+
+
+def _day(iso: str) -> str:
+    """The date localTime() shows for `iso` in the zone the page reports."""
+    return page_clock(iso).strftime("%Y-%m-%d")
+
 
 EN = json.loads((Path(__file__).resolve().parents[1] / "glimta" / "locales" / "en.json").read_text(encoding="utf-8"))
 OTHER = "a07e69dc-17b0-44ed-b43f-61bb3f0229a9"
@@ -134,8 +140,22 @@ def test_the_key_field_is_not_remembered():
     assert 'input.value = "";' in _function_body(SRC, "licenseActivate")
 
 
-def test_the_device_name_placeholder_is_the_core_default():
-    assert EN["web.license_device_placeholder"] == DEFAULT_DEVICE_LABEL
+def test_the_device_name_placeholder_is_the_linux_default():
+    """The sentence is the label an empty field sends on Linux - the one
+    platform the page shows it on (next test)."""
+    assert EN["web.license_device_placeholder"] == DEVICE_LABELS["linux"]
+
+
+def test_the_placeholder_is_shown_only_on_linux():
+    """The licence view says which platform this client is, and the page
+    shows the placeholder only for "linux": on Windows an empty field sends
+    "Windows device", which the sentence does not say, so the field shows
+    no placeholder. (In a browser: test_not_activated below.)"""
+    body_ = _function_body(SRC, "renderLicensePage")
+    assert ('el("license-device-name").placeholder = view.platform === "linux" '
+            '? t("web.license_device_placeholder") : "";') in body_
+    view = TestClient(create_app(MockScanner())).get("/api/license").json()
+    assert view["platform"] == ("windows" if sys.platform == "win32" else "linux")
 
 
 def test_no_purchase_link_on_the_page():
@@ -216,7 +236,8 @@ def test_not_activated(server_url):
     assert _text(dom, "license-edition") == "Community Edition"
     assert _shown(dom, "license-link") and 'href="/license"' in _block(dom, "license-link")
     assert _shown(dom, "footer-license-page") and _text(dom, "footer-license-page") == "Upgrade"
-    assert 'placeholder="Linux device"' in _block(dom, "license-device-name")
+    placeholder = "Linux device" if sys.platform != "win32" else ""
+    assert f'placeholder="{placeholder}"' in _block(dom, "license-device-name")
     # one field: the name is behind a link, Activate waits for a whole key
     assert not _shown(dom, "license-device-row") and _shown(dom, "license-device-toggle")
     assert _text(dom, "license-device-toggle") == "Change device name"
@@ -236,11 +257,13 @@ def test_activated_and_active(server_url):
     # opening the page refreshed - a non-JSON POST would have stopped at 415
     assert ("GET", "/v1/license") in [(r["method"], r["path"]) for r in server_url.requests]
     assert _text(dom, "license-edition") == "AI Edition (Hedy)"
-    assert _text(dom, "license-status-line") == "Active until 2026-10-28."
+    assert _text(dom, "license-status-line") == f"Active until {_day(LICENSE['period_end'])}."
     facts = _section_text(dom)
-    assert "Hedy credit left this month: 96%, renewed on 2026-10-28." in facts
-    # the reset as local HH:MM: midnight UTC is 02:00 in Stockholm in October
-    assert "Hedy requests today: 3 of 20. The count restarts at 02:00." in facts
+    assert f"Hedy credit left this month: 96%, renewed on {_day(LICENSE['credit']['period_resets_at'])}." in facts
+    # the reset as local HH:MM in the zone the page reports (midnight UTC
+    # is 02:00 in Stockholm in October)
+    restarts = page_clock(LICENSE["daily"]["resets_at"]).strftime("%H:%M")
+    assert f"Hedy requests today: 3 of 20. The count restarts at {restarts}." in facts
     assert "$" not in facts and "3.87" not in facts
     assert "Devices in use: 2 of 3." in facts
     assert "Last checked " in _text(dom, "license-checked")
@@ -257,7 +280,7 @@ def test_past_due_notice(server_url):
                       body(**{**LICENSE, "status": "past_due", "grace_ends_at": "2026-10-07T00:00:00Z"}))
     server_url.answer("GET", "/v1/activations", 200, body(activations=[]))
     dom = render(create_app(MockScanner()))
-    assert _text(dom, "license-status-line") == EN["license.past_due"].replace("{date}", "2026-10-07")
+    assert _text(dom, "license-status-line") == EN["license.past_due"].replace("{date}", _day("2026-10-07T00:00:00Z"))
 
 
 def test_inactive_notice(server_url):
@@ -501,7 +524,7 @@ def test_an_active_promo_is_a_trial_with_its_end_date(server_url):
     # The badge is the edition's, as for a subscription.
     assert _text(dom, "license-edition") == "AI Edition (Hedy)" and _text(dom, "license-note") == "AI Edition (Hedy)"
     assert _text(dom, "footer-license-page") == "Licence"
-    assert _text(dom, "license-status-line") == "Trial \u2014 ends 2027-01-15."
+    assert _text(dom, "license-status-line") == f"Trial \u2014 ends {_day('2027-01-15T09:30:00Z')}."
     section = _section_text(dom)
     # What a subscription has and a trial does not is not there - and not as "unknown" either.
     assert "Active until" not in section and "Active." not in section and "unknown" not in section
@@ -514,15 +537,15 @@ def test_a_promo_ending_within_two_days_says_the_time_too(server_url):
     ends = (datetime.now(timezone.utc) + timedelta(hours=20)).replace(microsecond=0)
     dom = _promo_page(server_url, promo(promo_ends_at=ends.isoformat().replace("+00:00", "Z")))
     # The page says it in the browser's zone, not this process's.
-    local = ends.astimezone(ZoneInfo(BROWSER_TZ))
+    local = page_clock(ends)
     assert _text(dom, "license-status-line") == f"Trial \u2014 ends {local.strftime('%Y-%m-%d %H:%M')}."
 
 
 def test_an_ended_promo_says_so_and_is_community_again(server_url):
     dom = _promo_page(server_url, promo(status="inactive", promo_ends_at="2026-10-01T09:30:00Z"))
-    assert _text(dom, "license-status-line") == EN["license.trial_ended"].replace("{date}", "2026-10-01")
+    assert _text(dom, "license-status-line") == EN["license.trial_ended"].replace("{date}", _day("2026-10-01T09:30:00Z"))
     assert _text(dom, "license-status-line") == (
-        "Your trial ended on 2026-10-01. Subscribe to keep using AI Edition (Hedy).")
+        f"Your trial ended on {_day('2026-10-01T09:30:00Z')}. Subscribe to keep using AI Edition (Hedy).")
     assert _text(dom, "license-edition") == "Community Edition"
     assert _text(dom, "footer-license-page") == "Upgrade"
     assert "unknown" not in _text(dom, "license-status-line")
@@ -662,7 +685,7 @@ def test_a_bad_new_key_on_an_ended_trial_is_said_in_the_box(server_url):
 """)
     assert out["title"] == EN["web.license_new_key_title"]
     assert out["error"] == EN["license.invalid_key"] and out["formShown"]
-    assert out["status"].startswith("Your trial ended on 2026-10-01.")
+    assert out["status"].startswith(f"Your trial ended on {_day('2026-10-01T09:30:00Z')}.")
     # the activation is as it was (the page's own refresh re-stamps the file,
     # so the byte-for-byte check is the API test's)
     stored = load().state

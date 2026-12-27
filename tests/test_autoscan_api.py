@@ -11,17 +11,22 @@ a failing assertion cannot leak a thread into the next test.
 from __future__ import annotations
 
 import json
+import sys
 import threading
 from datetime import datetime
+from pathlib import PureWindowsPath
 
 import pytest
 from fastapi.testclient import TestClient
 
+from glimta.core import dirs
 from glimta.core.recording import MANUAL_DIRNAME, read_session_meta, scans_root
 from glimta.core.scan_schema import read_record
 from glimta.core.scanner.errors import AmbiguousInterface
 from glimta.core.scanner.mock import MockScanner
 from glimta.web.app import create_app
+
+WINDOWS = sys.platform == "win32"
 
 
 class _AmbiguousScanner:
@@ -93,29 +98,57 @@ def test_status_when_idle(make_app):
 # --- where a session is saved (the "Saved to" line) -------------------
 
 
-def test_saved_to_follows_xdg_data_home_and_spells_home_as_tilde(make_app, monkeypatch, tmp_path):
-    home = tmp_path / "home"
-    monkeypatch.setenv("HOME", str(home))
+@pytest.mark.linux_only(reason="the XDG data home and its ~ spelling: Windows reads no XDG variable "
+                                "and shows the full path (glimta/core/dirs.py)")
+def test_saved_to_follows_xdg_data_home_and_spells_home_as_tilde(make_app, monkeypatch, fake_home):
+    home = fake_home
     monkeypatch.setenv("XDG_DATA_HOME", str(home / "data"))
     with TestClient(make_app()) as client:
         assert client.get("/api/autoscan").json()["saved_to"] == "~/data/glimta/scans/"
 
 
-def test_saved_to_without_xdg_data_home_is_the_spec_default(make_app, monkeypatch, tmp_path):
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+def test_on_windows_saved_to_spells_documents_in_full_even_under_home(make_app, windows_dirs, fake_home):
+    """The Windows counterpart: Documents\\Glimta under the profile, shown as
+    the full native path with a trailing backslash - no ~, no forward slash."""
+    with TestClient(make_app()) as client:
+        saved_to = client.get("/api/autoscan").json()["saved_to"]
+    assert saved_to == str(PureWindowsPath(fake_home / "Documents" / "Glimta" / "scans")) + "\\"
+    assert "~" not in saved_to and "/" not in saved_to
+
+
+@pytest.mark.linux_only(reason="the XDG data home and its ~ spelling: Windows reads no XDG variable "
+                                "and shows the full path (glimta/core/dirs.py)")
+def test_saved_to_without_xdg_data_home_is_the_spec_default(make_app, monkeypatch, fake_home):
     monkeypatch.delenv("XDG_DATA_HOME")
     with TestClient(make_app()) as client:
         assert client.get("/api/autoscan").json()["saved_to"] == "~/.local/share/glimta/scans/"
 
 
-def test_saved_to_outside_home_stays_absolute(make_app, monkeypatch, tmp_path):
-    """A "~" there would name a folder that does not exist."""
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "elsewhere"))
+def test_on_windows_saved_to_follows_documents_wherever_windows_reports_it(
+        make_app, windows_dirs, monkeypatch, tmp_path, fake_home):
+    """The Windows counterpart: without GLIMTA_RECORDS_DIR, the Documents
+    folder Windows reports - here moved out of the profile, as OneDrive does."""
+    documents = tmp_path / "OneDrive" / "Documents"
+    monkeypatch.setattr(dirs, "_known_folder", {dirs.FOLDERID_DOCUMENTS: documents,
+                                                dirs.FOLDERID_LOCAL_APP_DATA: windows_dirs.local_app_data}.get)
     with TestClient(make_app()) as client:
         saved_to = client.get("/api/autoscan").json()["saved_to"]
-    assert saved_to == f"{tmp_path}/elsewhere/glimta/scans/"
-    assert saved_to == f"{scans_root()}/"
+    assert saved_to == str(PureWindowsPath(documents / "Glimta" / "scans")) + "\\"
+
+
+def test_saved_to_outside_home_stays_absolute(make_app, monkeypatch, tmp_path, fake_home):
+    """A "~" there would name a folder that does not exist."""
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "elsewhere"))
+    if WINDOWS:   # the records folder that mirrors <data home>/glimta (glimta/core/dirs.py)
+        monkeypatch.setenv("GLIMTA_RECORDS_DIR", str(tmp_path / "elsewhere" / "glimta"))
+    with TestClient(make_app()) as client:
+        saved_to = client.get("/api/autoscan").json()["saved_to"]
+    if not WINDOWS:
+        assert saved_to == f"{tmp_path}/elsewhere/glimta/scans/"
+        assert saved_to == f"{scans_root()}/"
+    else:   # the full native path, a trailing backslash, one kind of separator
+        assert saved_to == f"{tmp_path}\\elsewhere\\glimta\\scans\\"
+        assert saved_to == f"{scans_root()}\\"
 
 
 def test_start_runs_a_session_and_records_it(make_app):

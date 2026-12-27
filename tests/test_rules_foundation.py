@@ -59,8 +59,10 @@ def test_reason_codes_are_the_specs_closed_list():
     """Section 1b, in the table's order."""
     assert REASONS == (
         "no_connected_bss",
+        "connected_link_unknown",
         "no_own_network",
         "own_network_hidden",
+        "own_network_unnamed",
         "signal_unknown",
         "width_unknown",
         "generation_unknown",
@@ -105,7 +107,7 @@ def test_the_output_shape_is_section_1():
     networks, link = scan_and_link("F2")
     out = evaluate_scan(networks, link).to_dict()
     assert set(out) == {"rules_version", "subject", "results"}
-    assert out["rules_version"] == 2
+    assert out["rules_version"] == 5
     assert set(out["subject"]) == {"own_token", "own_basis", "connected_ap", "connected_band"}
     assert out["subject"]["own_basis"] == "link"
     assert out["subject"]["connected_band"] == "5"
@@ -131,7 +133,7 @@ def test_every_r1_rule_is_always_in_the_results(key):
 def test_the_connected_bss_is_found_by_the_links_bssid_not_the_flag():
     """F4: the default mock scan lists the link's BSSID without marking it
     associated. The subject is still that BSS - #1 in the scan, 2.4 GHz
-    channel 6 at -74 dBm (fixtures/ax56-scan-2.4-5ghz-boottime.txt)."""
+    channel 6 at -74 dBm (glimta/core/scanner/mock_fixtures/ax56-scan-2.4-5ghz-boottime.txt)."""
     networks, link = scan_and_link("F4")
     assert not any(n.associated for n in networks)
     s = find_subject(networks, link)
@@ -148,13 +150,13 @@ def test_the_own_network_spans_every_band():
     assert s.own_basis == "link"
 
 
-def _net(bssid, ssid="home", band="5", channel=36, freq=5180, signal=-60.0, **kw):
-    return Network(bssid=bssid, ssid=ssid, hidden=ssid is None, band=band, channel=channel,
+def _net(bssid, ssid="home", band="5", channel=36, freq=5180, signal=-60.0, hidden=None, **kw):
+    return Network(bssid=bssid, ssid=ssid, hidden=ssid is None if hidden is None else hidden, band=band, channel=channel,
                    freq_mhz=freq, signal_dbm=signal, **kw)
 
 
-def _link(bssid="aa", ssid="home", band="5", channel=36, freq=5180, signal=-60.0):
-    return Link(connected=True, bssid=bssid, ssid=ssid, hidden=ssid is None, band=band,
+def _link(bssid="aa", ssid="home", band="5", channel=36, freq=5180, signal=-60.0, hidden=None):
+    return Link(connected=True, bssid=bssid, ssid=ssid, hidden=ssid is None if hidden is None else hidden, band=band,
                 channel=channel, freq_mhz=freq, signal_dbm=signal)
 
 
@@ -174,17 +176,32 @@ def test_a_link_to_a_bss_the_scan_did_not_list():
     assert [n.bssid for n in s.own] == ["bb"]
 
 
-def test_a_hidden_own_network_is_the_connected_bss_alone():
-    networks = [_net("aa", ssid=None), _net("bb", ssid=None, band="2.4", channel=6, freq=2437)]
-    link = _link(bssid="aa", ssid=None)
+@pytest.mark.parametrize("hidden, reason", [(True, "own_network_hidden"), (False, "own_network_unnamed")])
+def test_an_own_network_without_a_name_is_the_connected_bss_alone(hidden, reason):
+    networks = [_net("aa", ssid=None, hidden=hidden), _net("bb", ssid=None, band="2.4", channel=6, freq=2437)]
+    link = _link(bssid="aa", ssid=None, hidden=hidden)
     s = find_subject(networks, link)
-    assert s.own_hidden and s.own == [networks[0]] and s.own_ssid is None
+    assert s.own_nameless == reason and s.own == [networks[0]] and s.own_ssid is None
     r = evaluate_scan(networks, link).results
     for rule_id in ("own.summary", "own.stronger_same_band", "own.stronger_other_band",
-                    "own.all_weak", "band.weak_high_band_tradeoff"):
-        assert (r[rule_id].status, r[rule_id].reason) == ("unknown", "own_network_hidden"), rule_id
+                    "own.all_weak", "band.weak_high_band_tradeoff", "security.own", "security.consistency"):
+        assert (r[rule_id].status, r[rule_id].reason) == ("unknown", reason), rule_id
+    on_24 = evaluate_scan([_net("aa", ssid=None, hidden=hidden, band="2.4", channel=6, freq=2437)],
+                          _link(ssid=None, hidden=hidden, band="2.4", channel=6, freq=2437)).results
+    assert (on_24["band.better_option"].status, on_24["band.better_option"].reason) == ("unknown", reason)
     # A fact about the connected BSS itself is still a fact.
     assert r["signal.connected"].status == "computed"
+
+
+def test_an_own_network_is_hidden_when_the_link_or_the_scan_says_so():
+    listed, silent = _net("aa", ssid=None, hidden=True), _link(ssid=None, hidden=False)
+    assert find_subject([listed], silent).own_nameless == "own_network_hidden"
+    assert find_subject([], _link(ssid=None, hidden=True)).own_nameless == "own_network_hidden"
+    assert find_subject([], silent).own_nameless == "own_network_unnamed"
+    # Another hidden network of the scan says nothing about this one.
+    assert find_subject([_net("bb", ssid=None, hidden=True)], silent).own_nameless == "own_network_unnamed"
+    # A name the link knows is a name, also when the scan's entry has none.
+    assert find_subject([listed], _link()).own_nameless is None
 
 
 def test_a_picked_ssid_without_a_link():

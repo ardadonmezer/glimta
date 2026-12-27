@@ -41,6 +41,7 @@ writes itself would be "newer than the process" forever.
 
 from __future__ import annotations
 
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -60,8 +61,20 @@ WATCHED = (
 )
 
 
+def change_time(st, windows: bool) -> float:
+    """The change time of a file from its stat result. Everywhere but
+    Windows the st_ctime (see the module docstring). On Windows st_ctime
+    is the CREATION time: an edit in place leaves it as it was, and so
+    does a delete and re-create of the same name within 15 seconds (the
+    file system keeps the old creation time). There the newer of the
+    mtime and the ctime: an edit moves the mtime, a new file the ctime."""
+    if windows:
+        return max(st.st_mtime, st.st_ctime)
+    return st.st_ctime
+
+
 def _ctime(path: Path) -> float:
-    return path.stat().st_ctime
+    return change_time(path.stat(), sys.platform == "win32")
 
 
 def newest_change_time(

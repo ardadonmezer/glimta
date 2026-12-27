@@ -18,7 +18,7 @@ import pytest
 
 from glimta import messages
 from glimta.core.scanner import errors
-from glimta.core.scanner.iface import WirelessInterface
+from glimta.core.models.interface import WirelessInterface
 
 
 def iface(name, addr=None, ssid=None, channel=None):
@@ -108,9 +108,8 @@ def test_no_interface_found():
 
 
 def test_no_interface_found_names_the_option_that_fixes_it():
-    """The twin of the fixture_unreadable intent test, for the same reason: an
-    installed package ships no fixtures, so `--mock` on its own is advice that
-    fails. The exact sentence will be rewritten and translated; that it names
+    """With no wireless interface, a recorded fixture is the way to run at
+    all. The exact sentence will be rewritten and translated; that it names
     `--fixture` is the part that has to survive."""
     assert "--fixture" in messages.describe(errors.NoInterfaceFound())
 
@@ -153,22 +152,24 @@ def test_fixture_interface_mismatch():
 
 
 def test_fixture_unreadable():
-    error = errors.FixtureUnreadable(Path("/no/such/file.txt"), "No such file or directory")
+    # The path as the platform spells it: /no/such/file.txt on Linux.
+    path = Path("/no/such/file.txt")
+    error = errors.FixtureUnreadable(path, "No such file or directory")
     assert messages.describe(error) == (
-        "Could not read fixture: /no/such/file.txt (No such file or directory). "
-        "Recorded fixtures are not part of an installed package; pass one with "
-        "--fixture."
+        f"Could not read fixture: {path} (No such file or directory)."
     )
 
 
-def test_fixture_unreadable_names_the_option_that_fixes_it():
-    """Beside the exact-text test above, and outliving it. The wording will be
-    rewritten and translated; what must survive every rewrite is that the
-    sentence names `--fixture`. An installed package carries no fixtures/
-    directory, so this error is the ordinary outcome of `--mock` there - and an
-    error that only says what failed leaves the reader with no next move."""
-    error = errors.FixtureUnreadable(Path("/usr/share/glimta/fixtures/x.txt"), "No such file")
-    assert "--fixture" in messages.describe(error)
+def test_fixture_unreadable_names_the_file_and_the_reason():
+    """Beside the exact-text test above, and outliving it. An installed
+    package carries the five default recordings
+    (glimta/core/scanner/mock_fixtures/), so this error now comes only from a
+    file the reader named with --fixture or --link-fixture: what must survive
+    every rewrite is which file and why, not advice about installed packages."""
+    path = Path("/srv/recordings/x.txt")
+    text = messages.describe(errors.FixtureUnreadable(path, "No such file"))
+    assert str(path) in text and "No such file" in text
+    assert "installed package" not in text
 
 
 def test_iw_not_found():
@@ -315,8 +316,8 @@ def test_errors_do_not_produce_user_facing_text():
 
 
 def test_an_error_type_with_no_sentence_still_says_something():
-    """A new error nobody wrote wording for degrades to the developer view
-    rather than to an empty string."""
+    """A new error nobody wrote wording for gets the general sentence, not
+    the developer view and not an empty string."""
     class Novel(errors.ScannerError):
         fields = ("thing",)
 
@@ -324,7 +325,7 @@ def test_an_error_type_with_no_sentence_still_says_something():
             self.thing = 42
             super().__init__()
 
-    assert messages.describe(Novel()) == "Novel(thing=42)"
+    assert messages.describe(Novel()) == messages.describe_for_web(Novel()) == "WiFi could not be read. Try again."
 
 
 # --- the auto-scan panel's own wording (describe_for_panel) ----------------
@@ -616,7 +617,7 @@ def test_the_cli_sentences_are_unchanged_by_the_split():
 def test_a_timeout_on_the_web_keeps_the_hint_and_drops_the_command():
     web = messages.describe_for_web(errors.ScanTimedOut(_COMMAND, 120))
     assert web == (
-        "The scan was still running after 120s and was stopped. If an "
+        "The scan had not finished after 120s. If an "
         "authorisation prompt is open, answer it and scan again."
     )
 
@@ -655,7 +656,7 @@ def test_an_unmeasured_iw_failure_gets_an_honest_generic_sentence():
     web = messages.describe_for_web(error)
     assert web == (
         "The scan could not be completed. Try again. If it keeps failing, the "
-        "iw message shown with this error says why."
+        "details shown with this error say why."
     )
     assert "No such device" not in web  # iw's words are the diagnostic, not the sentence
 
@@ -705,12 +706,13 @@ _WEB_SHOWN_ERRORS = [
 _REPLACED_BY_THE_PAGE = {errors.AmbiguousInterface, errors.AmbiguousLinkInterface}
 
 # A later change took NoInterfaceFound and ScanNotAuthorised (the iw
-# variant) off this list; what is left are the mock hints and two install-time remedies.
+# variant) off this list, and FixtureUnreadable left it when its "pass one
+# with --fixture" went; what is left are the mock hints and one install-time
+# remedy.
 _STILL_CLI_VOICED_ON_THE_WEB = {
     errors.NoScanInterface,      # the mock hint: "glimta-scan --mock --fixture <path>"
     errors.NoLinkInterface,      # the mock hint, same words
     errors.NoWirelessHardware,   # the mock hint, same words
-    errors.FixtureUnreadable,    # "pass one with --fixture"
     errors.HelperNotFound,       # "--scan-via=direct"
 }
 

@@ -9,6 +9,7 @@ inclusive: a BSS at exactly -82 dBm counts.
 from __future__ import annotations
 
 from glimta.core.models import BAND_2_4, Network
+from glimta.core.network_name import HIDDEN, UNNAMED, name_state
 from glimta.core.rules import constants as c
 from glimta.core.rules.geometry import any_intersects, occupied, primary20
 from glimta.core.rules.model import (
@@ -100,7 +101,7 @@ def overlap_connected(s: Subject, networks: list[Network]) -> Result:
 
 def overlap_width_24_40(s: Subject) -> Result:
     if not s.connected or s.band is None:
-        return unknown(NO_CONNECTED_BSS)
+        return unknown(s.no_bss_reason)
     if s.band != BAND_2_4:
         return not_applicable(WRONG_BAND)
     width = s.bss.width_mhz if s.bss is not None else None
@@ -171,6 +172,7 @@ def density_band(s: Subject, networks: list[Network]) -> Result:
         here = [n for n in networks if n.band == band]
         above = [n for n in here if _above_floor(n)]
         foreign = [n for n in above if not _is_own(s, n)]
+        states = [name_state(n.ssid, n.hidden) for n in here]
         entry = {
             "total": len(here),
             "above_floor": len(above),
@@ -178,7 +180,9 @@ def density_band(s: Subject, networks: list[Network]) -> Result:
             # A count of distinct names, never the names. Not called "ssids":
             # that word is the token map's field, and the payload sweep keeps it out.
             "distinct_networks": len({n.ssid for n in here if n.ssid is not None and not n.hidden}),
-            "hidden": sum(1 for n in here if n.hidden or n.ssid is None),
+            # Without a name: hidden ones, and those of which nothing says so.
+            "hidden": states.count(HIDDEN),
+            "unnamed": states.count(UNNAMED),
         }
         if band == BAND_2_4:
             on_plan = sum(1 for n in foreign if n.channel in PLAN_1_6_11)

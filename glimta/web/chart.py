@@ -53,9 +53,11 @@ PANEL_TITLE_KEYS = {
 }
 
 # Labelling every 20 MHz channel on 5 and 6 GHz would be unreadable (32 channels
-# from 36 to 177). A grid line is drawn on every channel, but only the band
-# boundaries are labelled - the landmarks a user already knows (the starts of
-# U-NII-1/2A/2C/3). The 6 GHz list keeps the same 32-channel spacing, so a
+# from 36 to 177). A grid line is drawn on every channel; these lists are the
+# labels of the EMPTY ones: the band boundaries, the landmarks a user already
+# knows (the starts of U-NII-1/2A/2C/3). A channel with a network on it is
+# labelled by the page whether or not it is listed here (drawSpectrumPanel in
+# index.html). The 6 GHz list keeps the same 32-channel spacing, so an empty
 # panel showing the EU allocation is labelled 1, 33 and 65.
 _LABELLED_5 = (36, 52, 100, 149, 165)
 _LABELLED_6 = (1, 33, 65, 97, 129, 161, 193, 225)

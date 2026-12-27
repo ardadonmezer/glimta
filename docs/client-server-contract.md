@@ -1,4 +1,4 @@
-# Glimta client <-> server contract, v1.13 (public edition)
+# Glimta client <-> server contract, v1.15 (public edition)
 
 The contract between the Glimta client and the Glimta server: the
 endpoints, the request and response shapes, the error codes and the
@@ -9,7 +9,7 @@ its number and says so.
 ## 1. General
 
 - Base: `https://<host>/v1/...`; the production domain is set at
-  launch. The document version (v1.13) is not part of the path; the path
+  launch. The document version (v1.15) is not part of the path; the path
   stays `/v1`.
 - JSON, UTF-8. Every response carries `server_version` (short git hash of
   the deployed server), error bodies included:
@@ -276,6 +276,77 @@ conversation's one token mapping.
   not known. Per-scan times inside a session are relative.
 - `card`: the capability object's token of the adapter that took the
   record, or null when not known.
+- `findings.rules_version` is in every block with findings. It is 5
+  since v1.15; what each version changed is said below.
+- A network whose name is not known (v1.14): every entry of `networks`,
+  `session.aps`, `snapshot.aps` and a walk test's
+  `surroundings.networks` has `"unnamed": true` when no name was heard
+  and nothing says that the network hides it. The key is absent
+  otherwise: a named network, and a hidden one, which has
+  `"hidden": true`. Every entry of the four lists has `hidden`, true or
+  false; those of `surroundings.networks` since v1.15. Beside `unnamed`,
+  `"hidden": false` does not say that the network shows its name. The
+  counts `hidden` and `unnamed` of `density.band` count the same two states; a rule that
+  needs the own network's name gives the reason `own_network_hidden` or
+  `own_network_unnamed`.
+- A snapshot has one set of access points (v1.15, `rules_version` 5):
+  every access point that any of its scans listed. `snapshot.aps` and
+  `networks` have one entry each for it, in the same order, and
+  `findings.subject` and every finding are computed from `networks`, so a
+  count in a finding (`density.band`, `overlap.connected`,
+  `plan.channel_24`, `channel.candidates`, `generation.connected`,
+  `own.summary`) can be counted again from the lists.
+  `snapshot.findings_basis` is then `"all_scans"`.
+  - What describes an access point (`hidden`, `unnamed`, band, channel,
+    width, centre frequency, generation, security, load) is of the last
+    scan that listed it.
+  - `signal_dbm` in `networks` is `mean_signal_dbm` in `snapshot.aps`: the
+    average over the scans it was heard in. Every signal in a finding of
+    a snapshot is that average. It is null, in both, for an access point
+    that was listed and never heard (`heard` 0): such a one counts in
+    `total`, not in `above_floor`.
+  - Where the list cannot be computed (`snapshot.uncomputable` is not
+    null, `snapshot.aps` is empty), `networks` and the findings are those
+    of the last scan alone and `findings_basis` is `"last_scan"`.
+  - A block of v1.14 (`rules_version` 4) has `"last_scan"` always, and an
+    older one has no `findings_basis`: there `networks` and every finding
+    are the last scan's, and `snapshot.aps` can be longer.
+- A count that was never measured is null, not 0 (v1.14). For an area of
+  a walk test without a single sample, `connection.drops.count` and
+  `connection.drops.disconnected_s` are null, and so is `drops` in its row
+  of `walk.areas`. The sums of retries, failures and lost beacons are not
+  sent.
+- A multi-link (WiFi 7) connection uses several access-point entries at
+  once and does not say which one its signal and rates belong to. Where
+  a block describes such a connection (v1.14):
+  - `link` has `connected_aps`, the tokens of its links among
+    `networks`. With two or more links `ap`, `locally_administered`,
+    `band`, `channel` and `freq_mhz` are null, and so are
+    `connected_ap` and `connected_band` of `findings.subject`. With
+    exactly one link they are that link's.
+  - `snapshot.connection_start` / `snapshot.connection_end` have
+    `connected_aps` in the same way (the links heard in the snapshot's
+    scans).
+  - A walk-test event, and a walk-test rule's row about one, has
+    `from_aps` / `to_aps`, every link of the side that is a multi-link
+    connection; that side's `from_ap` / `to_ap` is null unless it had
+    exactly one link. A `reconnect` event, and a row of
+    `walk.ping_pong`, name one access point, `ap`: where it is null
+    because the link is not known, `aps` lists the connection's links.
+    With exactly one link `ap` is that link and there is no `aps`.
+  - A rule that needs to know which link answers `unknown` with the
+    reason `connected_link_unknown`: the device is connected. Five
+    rules since `rules_version` 3: `band.better_option`,
+    `band.weak_high_band_tradeoff`, `width.narrow_high_band`,
+    `overlap.width_24_40`, `load.connected`. Four more since
+    `rules_version` 4: `link.width_vs_advertised`,
+    `generation.connected`, `own.stronger_same_band`,
+    `own.stronger_other_band`; the last two give `own_network_hidden`
+    or `own_network_unnamed` first when the own network has no name.
+  These keys are absent for every other connection. The address of the
+  connection as a whole is not an access point: it is not sent and has
+  no token. (`connected_aps` of a session's scans is older: every
+  access point marked as connected in that scan.)
 - The server does not validate a data block beyond it being a JSON
   object.
 

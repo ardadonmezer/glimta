@@ -261,7 +261,7 @@ def test_the_payload_keys_are_a_closed_list(payload):
     }
     assert set(payload["rssi"]) == {
         "samples", "min_dbm", "max_dbm", "mean_dbm", "gaps", "outages",
-        "window_seconds",
+        "no_signal", "window_seconds",
     }
 
 

@@ -8,9 +8,11 @@ vocabulary, the same for every platform. The server keeps no "platform/version
 the AX56 dongle does not), so the object describes the cards in front of
 it.
 
-**A pure builder.** Every input is passed in - the interface list, the parsed
-`iw phy`, the radio state, the authorisation answer, the activity flag - and
-nothing here reads a file or runs a command. The web layer gathers the inputs
+**A pure builder.** Every input is passed in - the interface list, each
+card's bands by interface name (Scanner.card_bands()), the radio state, the
+authorisation answer, what blocks a scan on the probed route
+(ScanRoute.blocked_by, the scanner's word), the activity flag - and nothing
+here reads a file or runs a command. The web layer gathers the inputs
 (GET /api/capabilities); the tests feed tables.
 
 **Private by construction.** Cards are ``card_1``, ``card_2``... in a
@@ -28,8 +30,8 @@ from __future__ import annotations
 import logging
 from typing import Callable, Iterable
 
-from glimta.core.scanner.phy_parser import PhyBands, phy_index
-from glimta.core.scanner.radio import RADIO_OFF_HARD, RADIO_OFF_SOFT, RADIO_STATES, RADIO_UNKNOWN
+from glimta.core.models.phy import PhyBands
+from glimta.core.models.vocabulary import RADIO_OFF_HARD, RADIO_OFF_SOFT, RADIO_STATES, RADIO_UNKNOWN
 
 log = logging.getLogger(__name__)
 
@@ -66,6 +68,19 @@ PAST_SCAN_SUPPORTS = ("scan", "session", "snapshot", "walktest")
 
 #: The ScanActivity owners that make a new measurement wait.
 ACTIVITIES = ("autoscan", "snapshot", "walktest")
+
+#: What blocks a scan on the probed route (ScanRoute.blocked_by, a short
+#: opaque code the scanner chooses) -> the new_measurement reason it gives.
+#: A scanner of another platform adds its code's row here; every value must
+#: be one of REASON_CODES (tests/test_capability.py pins it). A code that has
+#: no row - this platform's "needs_root" among them - gives
+#: BLOCKED_BY_DEFAULT. The one place above the scanner where a blocked_by
+#: value is read: everywhere else it is only asked whether it is None.
+BLOCKED_BY_REASONS: dict[str, str] = {
+    # The platform's location permission is off, so the platform refuses scans.
+    "location_off": "location_off",
+}
+BLOCKED_BY_DEFAULT = "permission_insufficient"
 
 
 class UnknownCard(ValueError):
@@ -132,19 +147,26 @@ def build_capabilities(
     *,
     interfaces: Iterable,
     scan_interface: str | None,
-    phys: dict,
+    card_bands: dict,
     radio: Callable[[str], str],
     authorised: bool | None,
-    scan_via: str | None,
-    running_as_root: bool,
+    blocked_by: str | None,
     activity: str | None,
     has_records: bool,
 ) -> dict:
-    """The capability object. Never raises: see failed_capabilities()."""
+    """The capability object. Never raises: see failed_capabilities().
+
+    `card_bands` is Scanner.card_bands()' answer, {interface name:
+    PhyBands}: a card absent from it has "channels" null - unknown, never
+    another card's.
+
+    `blocked_by` is the probed route's ScanRoute.blocked_by: None when
+    nothing outside the application keeps a scan from happening; any other
+    value is a reason through BLOCKED_BY_REASONS."""
     try:
         return _build(
-            interfaces=interfaces, scan_interface=scan_interface, phys=phys, radio=radio,
-            authorised=authorised, scan_via=scan_via, running_as_root=running_as_root,
+            interfaces=interfaces, scan_interface=scan_interface, card_bands=card_bands, radio=radio,
+            authorised=authorised, blocked_by=blocked_by,
             activity=activity, has_records=has_records,
         )
     except Exception:  # noqa: BLE001 - the docstring's promise
@@ -152,8 +174,8 @@ def build_capabilities(
         return failed_capabilities()
 
 
-def _build(*, interfaces, scan_interface, phys, radio, authorised, scan_via,
-           running_as_root, activity, has_records) -> dict:
+def _build(*, interfaces, scan_interface, card_bands, radio, authorised, blocked_by,
+           activity, has_records) -> dict:
     cards = _order(list(interfaces))
     tokens = card_tokens(cards)
     adapters = []
@@ -167,7 +189,7 @@ def _build(*, interfaces, scan_interface, phys, radio, authorised, scan_via,
             "bands": list(iface.bands) if iface.bands is not None else None,
             "connected": bool(iface.connected),
             "radio": radios[iface.name],
-            "channels": _channels(phys.get(phy_index(iface.phy))),
+            "channels": _channels(card_bands.get(iface.name)),
         })
 
     off = (RADIO_OFF_SOFT, RADIO_OFF_HARD)
@@ -180,8 +202,11 @@ def _build(*, interfaces, scan_interface, phys, radio, authorised, scan_via,
         reason = "wifi_off"
     elif activity is not None:
         reason = "device_busy"
-    elif scan_via == "direct" and not running_as_root:
-        reason = "permission_insufficient"
+    elif blocked_by is not None:
+        # The probed route says a scan cannot happen until something
+        # outside the application is fixed; which reason that is, is the
+        # table's to say.
+        reason = BLOCKED_BY_REASONS.get(blocked_by, BLOCKED_BY_DEFAULT)
     else:
         reason = None
     available = reason is None

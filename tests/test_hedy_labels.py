@@ -11,7 +11,9 @@ import json
 import pytest
 
 from glimta.core.anonymise import Mapping
-from glimta.core import hedy_store
+from glimta.core import card_label, hedy_store
+from glimta.core.scanner.mock import MockScanner
+from glimta.web.app import create_app
 from glimta.web.hedy_labels import Labeller, ap_label, ap_table, card_segment
 
 from test_hedy_api import (  # noqa: F401  (fixtures used by name)
@@ -57,25 +59,25 @@ def block(token, ap, band="5", channel=52):
 ])
 def test_label_forms(info, ssid, label):
     m, token, _ap = mapping_with(ssid)
-    assert ap_label(BSSID, {"token": token, **info}, m, HIDDEN) == label
+    assert ap_label(BSSID, {"token": token, **info}, m, {token: HIDDEN}) == label
 
 
 def test_without_a_network_the_label_is_the_tail():
     m = Mapping()
-    assert ap_label(BSSID, None, m, HIDDEN) == "…cb:84"
-    assert ap_label(BSSID, {"token": None, "band": None, "channel": None}, m, HIDDEN) == "…cb:84"
+    assert ap_label(BSSID, None, m, {}) == "…cb:84"
+    assert ap_label(BSSID, {"token": None, "band": None, "channel": None}, m, {}) == "…cb:84"
     # band and channel known, no network: the place and the tail
-    assert ap_label(BSSID, {"token": None, "band": "5", "channel": 52}, m, HIDDEN) == "5 GHz/52 (…cb:84)"
+    assert ap_label(BSSID, {"token": None, "band": "5", "channel": 52}, m, {}) == "5 GHz/52 (…cb:84)"
 
 
 def test_the_most_recent_data_block_wins():
     m, token, ap = mapping_with()
     turns = [block(token, ap, "5", 36), {"role": "hedy", "answer": {}}, block(token, ap, "5", 52)]
     assert ap_table(turns)[ap] == {"token": token, "band": "5", "channel": 52}
-    labeller = Labeller(turns, m, HIDDEN)
+    labeller = Labeller(turns, m, {})
     assert labeller.aps[ap]["ap"] == "zpd · 5 GHz/52 (…cb:84)"
     # an older block alone gives the older channel
-    assert Labeller(turns[:1], m, HIDDEN).aps[ap]["ap"] == "zpd · 5 GHz/36 (…cb:84)"
+    assert Labeller(turns[:1], m, {}).aps[ap]["ap"] == "zpd · 5 GHz/36 (…cb:84)"
 
 
 def test_walk_test_surroundings_feed_the_table():
@@ -83,7 +85,7 @@ def test_walk_test_surroundings_feed_the_table():
     turn = {"role": "user", "text": "", "data": {"walktest": {"areas": [
         {"area": "area_1", "surroundings": {"networks": [{"token": token, "ap": ap, "band": "2.4", "channel": 11}]},
          "events": [{"kind": "roam", "from_ap": ap, "to_ap": ap}]}]}}}
-    assert Labeller([turn], m, HIDDEN).aps[ap]["ap"] == "zpd · 2.4 GHz/11 (…cb:84)"
+    assert Labeller([turn], m, {}).aps[ap]["ap"] == "zpd · 2.4 GHz/11 (…cb:84)"
 
 
 # --- segments ----------------------------------------------------------------------------
@@ -92,7 +94,7 @@ def test_walk_test_surroundings_feed_the_table():
 def test_segments_round_trip_and_names():
     m, token, ap = mapping_with()
     area = m.new_area_token("Mutfak")
-    labeller = Labeller([block(token, ap)], m, HIDDEN)
+    labeller = Labeller([block(token, ap)], m, {})
     text = f"{token} via {ap} in {area}; ap_99 and map_1 stay, {ap}."
     segments = labeller.segments(text)
     label = "zpd · 5 GHz/52 (…cb:84)"
@@ -101,7 +103,7 @@ def test_segments_round_trip_and_names():
         {"text": " in Mutfak; ap_99 and map_1 stay, "}, {"ap": label, "bssid": BSSID}, {"text": "."}]
     assert labeller.joined(segments) == labeller.text(text) == f"zpd via {label} in Mutfak; ap_99 and map_1 stay, {label}."
     assert labeller.segments("") == [] and labeller.joined([]) == ""
-    assert Labeller([], Mapping(), HIDDEN).segments("no tokens") == [{"text": "no tokens"}]
+    assert Labeller([], Mapping(), {}).segments("no tokens") == [{"text": "no tokens"}]
 
 
 # --- card tokens --------------------------------------------------------------------------
@@ -117,7 +119,7 @@ def test_a_card_token_becomes_the_adapters_name_and_bands():
     assert card_segment(CARDS["card_2"]) == {"card": "wlx025a563e91c4", "bands": "2.4/5 GHz"}
     assert card_segment(CARDS["card_3"]) == {"card": "wlan7", "bands": ""}       # bands not known: none said
     m, token, ap = mapping_with()
-    labeller = Labeller([{"role": "user", "text": "", "data": block(token, ap)}], m, HIDDEN)
+    labeller = Labeller([{"role": "user", "text": "", "data": block(token, ap)}], m, {})
     text = f"card_2 ran this scan of {token}; card_1 was not used. card_9 and mycard_1 stay, as does card_10."
     segments = labeller.segments(text, CARDS)
     assert segments == [
@@ -133,7 +135,7 @@ def test_a_card_token_becomes_the_adapters_name_and_bands():
 
 
 def _iface(name, ifindex, bands):
-    from glimta.core.scanner.iface import WirelessInterface
+    from glimta.core.models.interface import WirelessInterface
 
     return WirelessInterface(name=name, phy=f"phy#{ifindex}", ifindex=ifindex, bands=bands)
 
@@ -286,3 +288,25 @@ def test_the_page_shows_a_card_as_its_adapter_name(server):
     assert out["label"].startswith(names["card_1"]) and "card_1" not in out["text"]
     assert out["title"].endswith(" GHz") or out["title"] == ""
     assert out["label"] + " took this scan." in out["text"]
+
+
+# --- the label of a card in a saved file ----------------------------------------------------
+
+LABEL_NOTE = "A name Glimta gives a USB card in saved files, in place of the name built from its hardware address."
+
+
+def label_in_a_file() -> str:
+    """What a file calls a card whose name is built from an address."""
+    return card_label.without_card_names({"interface": "wlx" + "02" * 6})["interface"]
+
+
+def test_the_page_says_what_a_label_of_a_saved_file_is_and_nothing_of_a_card_name():
+    segments = [card_segment({"interface": name, "bands": bands}) for name, bands in (
+        (label_in_a_file(), ["2.4", "5"]), (label_in_a_file(), None), ("wlan0", ["2.4", "5"]), ("wlan0", None),
+        ("card reader 1", None))]
+    out = render("/hedy", f"""
+    const box = d.createElement("div"); d.body.appendChild(box);
+    w.hedyText(box, {json.dumps(segments)}, "");
+    out.titles = [...box.querySelectorAll(".hedy-card")].map((label) => label.title);
+""", app=create_app(MockScanner()))
+    assert out["titles"] == ["2.4/5 GHz\n" + LABEL_NOTE, LABEL_NOTE, "2.4/5 GHz", "", ""]

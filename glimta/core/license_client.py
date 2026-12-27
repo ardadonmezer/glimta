@@ -43,6 +43,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 
+from glimta.core import platform as _platform
 from glimta.version import version
 
 #: Where the server is when nothing says otherwise, and what says otherwise.
@@ -52,7 +53,10 @@ SERVER_URL_ENV = "GLIMTA_SERVER_URL"
 API_PREFIX = "/v1"
 
 #: Contract section 1: ``User-Agent: glimta/<app_version> (<platform>)``.
-PLATFORM = "linux"
+#: glimta.core.platform says which platform this client is; the name is
+#: kept here because license_state, hedy_request and the web layer import
+#: it from this module.
+PLATFORM = _platform.PLATFORM
 
 #: The hosts plain http is allowed to. Anything else must be https.
 LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -484,7 +488,8 @@ def server_url() -> str:
 
 
 def default_user_agent() -> str:
-    """``glimta/<version> (linux)``. The version is glimta.version.version(),
+    """``glimta/<version> (<platform>)``, the platform being
+    glimta.core.platform's. The version is glimta.version.version(),
     which is ``"unknown"`` in a source tree that was never installed - sent
     as it is, not replaced by a plausible number."""
     return f"glimta/{version()} ({PLATFORM})"

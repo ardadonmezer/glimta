@@ -12,6 +12,7 @@ import os
 import re
 import stat
 import subprocess
+import types
 from pathlib import Path
 
 import pytest
@@ -37,7 +38,12 @@ def fake_passwd(monkeypatch):
             raise KeyError(uid)
         return Entry(table[uid])
 
-    monkeypatch.setattr(authorize.pwd, "getpwuid", fake_getpwuid)
+    if authorize.pwd is None:
+        # No pwd module (Windows; see the import in glimta/core/authorize.py):
+        # the table stands in for the whole module there.
+        monkeypatch.setattr(authorize, "pwd", types.SimpleNamespace(getpwuid=fake_getpwuid))
+    else:
+        monkeypatch.setattr(authorize.pwd, "getpwuid", fake_getpwuid)
     return table
 
 
@@ -212,6 +218,7 @@ class _FakePkcheck:
         return self.code, self.out, ""
 
 
+@pytest.mark.linux_only(reason="polkit: is_authorised asks pkcheck about this process by its /proc start time")
 def test_a_permanent_rule_is_reported_as_granted():
     """The clean case, measured on Ubuntu 26 with the rule in place: exit 0,
     output is exactly `polkit.result=yes` and nothing else."""
@@ -219,6 +226,7 @@ def test_a_permanent_rule_is_reported_as_granted():
     assert authorize.is_authorised(runner) is True
 
 
+@pytest.mark.linux_only(reason="polkit: is_authorised asks pkcheck about this process by its /proc start time")
 def test_a_live_temporary_authorisation_is_not_reported_as_a_permanent_grant():
     """THE regression this exists to catch. Measured on Ubuntu 26 seconds
     after `revoke`, with rules.d empty: pkcheck still exited 0 because the
@@ -236,6 +244,7 @@ def test_a_live_temporary_authorisation_is_not_reported_as_a_permanent_grant():
     assert authorize.is_authorised(runner) is False
 
 
+@pytest.mark.linux_only(reason="polkit: is_authorised asks pkcheck about this process by its /proc start time")
 def test_no_rule_and_no_cache_is_reported_as_not_granted():
     """Measured on Ubuntu 26 immediately after `revoke`: exit 2 (no
     interaction was allowed), result names the implicit authorisation the
@@ -247,11 +256,13 @@ def test_no_rule_and_no_cache_is_reported_as_not_granted():
     assert authorize.is_authorised(runner) is False
 
 
+@pytest.mark.linux_only(reason="polkit: is_authorised asks pkcheck about this process by its /proc start time")
 def test_an_explicit_no_is_reported_as_not_granted():
     runner = _FakePkcheck(code=1, out="polkit\\56result=no\n")
     assert authorize.is_authorised(runner) is False
 
 
+@pytest.mark.linux_only(reason="polkit: is_authorised asks pkcheck about this process by its /proc start time")
 def test_a_dismissed_dialog_is_reported_as_not_granted():
     """exit 3 should never actually happen here - it means a dialog was
     dismissed, and this module never passes --allow-user-interaction - but
@@ -285,6 +296,7 @@ def test_an_unreadable_proc_cannot_be_determined(monkeypatch):
     assert runner.calls == []  # never reached pkcheck at all
 
 
+@pytest.mark.linux_only(reason="polkit: is_authorised asks pkcheck about this process by its /proc start time")
 def test_is_authorised_checks_the_scan_action_with_the_full_process_triple():
     """The man page is explicit: bare pid or pid,starttime are both racy for
     new code, which must always pass pid,pid-start-time,uid."""
@@ -435,6 +447,7 @@ def test_a_pkexec_prompt_left_open_past_the_limit_is_a_failed_command():
     assert info.value.action == "grant"
 
 
+@pytest.mark.linux_only(reason="polkit: is_authorised asks pkcheck about this process by its /proc start time")
 def test_both_real_calls_carry_a_timeout(monkeypatch):
     """The default seam passes a timeout to subprocess.run: the long one for
     pkexec (a password prompt is in it), the short one for pkcheck."""

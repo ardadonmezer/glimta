@@ -15,19 +15,21 @@ from __future__ import annotations
 
 from collections import Counter
 
+from glimta.core.connections import NOT_CONNECTED, UNKNOWN
+from glimta.core.network_name import name_state
 from glimta.core.rules import constants as c
 from glimta.core.rules.model import (
     NO_OWN_NETWORK,
     OWN_BASIS_LINK,
     OWN_BASIS_NONE,
     OWN_BASIS_USER_PICK,
-    OWN_NETWORK_HIDDEN,
     SIGNAL_UNKNOWN,
     SINGLE_SCAN,
     Findings,
     OwnNetwork,
     Result,
     computed,
+    nameless_reason,
     unknown,
 )
 
@@ -45,19 +47,26 @@ BACK_AND_FORTH_MIN = 2
 
 def own_network(summary, picked_ssid: str | None = None) -> OwnNetwork:
     """The SSID of the AP the scans were connected to, most often (ties: the
-    first one connected). A hidden connected network has no name: it is known
-    by its BSSIDs, like the single-scan rules' hidden own network. Not
-    connected at all: the network the user picked, if any."""
+    first one connected). A connected network without a name is known by its
+    BSSIDs, like the single-scan rules' own network without one; whether it is
+    hidden is what its first BSSID's entry says, the one its token stands for. A scan with
+    two connections to different networks chooses none (connections.own). No
+    connection that chooses one: the network the user picked, if any."""
     by_bssid = {ap.bssid: ap for ap in summary.aps}
-    connected = [s.connected_bssid for s in summary.scans if s.connected_bssid is not None]
+
+    def name(bssid):
+        ap = by_bssid.get(bssid)
+        return ap.ssid if ap is not None and not ap.hidden else None
+
+    connected = [s.own_bssids for s in summary.scans if s.own_bssids]
     if connected:
-        names = Counter(by_bssid[b].ssid if b in by_bssid and not by_bssid[b].hidden else None
-                        for b in connected)
+        names = Counter(next((n for n in map(name, bssids) if n is not None), None) for bssids in connected)
         ssid = names.most_common(1)[0][0]
         if ssid is None:
-            hidden = tuple(dict.fromkeys(
-                b for b in connected if b not in by_bssid or by_bssid[b].hidden or by_bssid[b].ssid is None))
-            return OwnNetwork(basis=OWN_BASIS_LINK, hidden=True, bssids=hidden)
+            nameless = tuple(dict.fromkeys(b for bssids in connected for b in bssids if name(b) is None))
+            first = by_bssid.get(nameless[0])
+            state = name_state(None, first.hidden if first is not None else None)
+            return OwnNetwork(basis=OWN_BASIS_LINK, nameless=nameless_reason(state), bssids=nameless)
         return OwnNetwork(ssid=ssid, basis=OWN_BASIS_LINK)
     if picked_ssid is not None:
         return OwnNetwork(ssid=picked_ssid, basis=OWN_BASIS_USER_PICK)
@@ -69,8 +78,8 @@ def _own_aps(summary, own: OwnNetwork):
 
 
 def _own_reason(summary, own: OwnNetwork) -> str | None:
-    if own.hidden:
-        return OWN_NETWORK_HIDDEN
+    if own.nameless:
+        return own.nameless
     if not _own_aps(summary, own):
         return NO_OWN_NETWORK
     return None
@@ -112,7 +121,8 @@ def series_own_absent(summary, own: OwnNetwork) -> Result:
     """Absences of every own AP. An absence can only happen while the AP is
     not the connected one - the connected AP stays listed - so every absence
     is evidence. was_connected_before: the scan just before the absence had
-    this AP as the connected one (the connection ended and the AP went).
+    this AP marked as connected (the connection ended and the AP went); None
+    when that scan does not say whether it was.
 
     all_own_absent_together: some run of >= 2 consecutive scans in which
     EVERY own AP (connected ones included - here the question is whether
@@ -124,16 +134,17 @@ def series_own_absent(summary, own: OwnNetwork) -> Result:
         return unknown(reason)
     clock = _clock(summary)
     aps = _own_aps(summary, own)
-    connected_at = {s.t_s: s.connected_bssid for s in summary.scans}
+    entry_at = {s.t_s: s for s in summary.scans}
     times_list = [s.t_s for s in summary.scans]
     rows = []
     for ap in aps:
         for a in ap.absences:
             start = times_list.index(a.from_t_s)
-            before = connected_at[times_list[start - 1]] if start > 0 else None
+            before = entry_at[times_list[start - 1]]  # an absence is listed before
+            was_connected = None if ap.bssid in before.unknown_bssids else ap.bssid in before.connected_bssids
             rows.append({"ap": ap.bssid, "from_t_s": a.from_t_s, "to_t_s": a.to_t_s,
                          "from_hhmm": clock.get(a.from_t_s), "to_hhmm": clock.get(a.to_t_s),
-                         "missed": a.missed, "was_connected_before": before == ap.bssid})
+                         "missed": a.missed, "was_connected_before": was_connected})
     rows.sort(key=lambda row: (row["from_t_s"], row["ap"]))
 
     times = [s.t_s for s in summary.scans]
@@ -181,29 +192,36 @@ def series_own_signal_range(summary, own: OwnNetwork) -> Result:
 
 
 def series_connection(summary) -> Result:
-    """The connected AP per scan (the scan's associated mark), its switches,
-    and the scans with no connection. back_and_forth: A -> B -> A seen at
-    least twice in the run of connected APs (a gap with no connection in
-    between does not break a pattern)."""
+    """The connected AP per scan (the scan's associated marks), its switches,
+    the scans with no connection, and apart from those the scans that do not
+    say whether there was one. A switch is a change of connection, not of the
+    link a multi-link connection is shown by. back_and_forth: A -> B -> A seen
+    at least twice in the run of connections (a gap with no connection, an
+    unknown one or two at once in between does not break a pattern)."""
     if summary.scan_count < 2:
         return unknown(SINGLE_SCAN)
     per_scan = [{"t_s": s.t_s, "local_hhmm": s.local_hhmm, "ap": s.connected_bssid}
                 for s in summary.scans]
     runs: list[str] = []
     switches = []
+    last_ap = None
     for s in summary.scans:
-        if s.connected_bssid is None:
+        if s.connection_key is None:
             continue
-        if runs and runs[-1] != s.connected_bssid:
+        if runs and runs[-1] != s.connection_key:
             switches.append({"t_s": s.t_s, "local_hhmm": s.local_hhmm,
-                             "from_ap": runs[-1], "to_ap": s.connected_bssid})
-        if not runs or runs[-1] != s.connected_bssid:
-            runs.append(s.connected_bssid)
+                             "from_ap": last_ap, "to_ap": s.connected_bssid})
+        if not runs or runs[-1] != s.connection_key:
+            runs.append(s.connection_key)
+        last_ap = s.connected_bssid
     patterns = sum(1 for i in range(len(runs) - 2) if runs[i] == runs[i + 2] != runs[i + 1])
-    none = [{"t_s": s.t_s, "local_hhmm": s.local_hhmm} for s in summary.scans
-            if s.connected_bssid is None]
+
+    def scans_in(state):
+        return [{"t_s": s.t_s, "local_hhmm": s.local_hhmm} for s in summary.scans if s.connection == state]
+
     flags = ["back_and_forth"] if patterns >= BACK_AND_FORTH_MIN else []
-    return computed({"per_scan": per_scan, "switches": switches, "not_connected": none,
+    return computed({"per_scan": per_scan, "switches": switches, "not_connected": scans_in(NOT_CONNECTED),
+                     "connection_unknown": scans_in(UNKNOWN),
                      "back_and_forth_count": patterns}, flags=flags)
 
 

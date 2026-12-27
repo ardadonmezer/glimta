@@ -17,8 +17,15 @@ import time
 import pytest
 
 import glimta.web.walktest_runner as walktest_runner
+import multi_link
 from glimta.core.models import ScanResult
-from glimta.core.scanner.errors import IwFailed, ScanTimedOut, UnknownInterface
+from glimta.core.scanner.errors import (
+    InterfaceGone,
+    IwFailed,
+    ScanInterfaceGone,
+    ScanTimedOut,
+    UnknownInterface,
+)
 from glimta.core.snapshots import (
     DEFAULT_SITE_ID,
     UnknownArea,
@@ -32,6 +39,7 @@ from glimta.core.walktests import (
     WALKTEST_META_NAME,
     WALKTESTS_DIRNAME,
     WalkSample,
+    build_walk_sample,
     read_walk_samples,
     read_walktest_area_meta,
     read_walktest_meta,
@@ -137,6 +145,7 @@ def _controller(
         activity=activity,
         sample_interval_s=sample_interval_s,
         default_ceiling_s=default_ceiling_s,
+        platform=lambda: "linux",
     )
     return controller, activity
 
@@ -421,9 +430,10 @@ def test_unexpected_write_failure_still_releases_ownership(monkeypatch):
 
 @pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
 def test_interface_lost_mid_sample_aborts_the_whole_test():
-    # What `iw dev <card> link` says once the card is unplugged: ENODEV.
+    # What the scanner raises once the card is unplugged: iw's ENODEV on
+    # `iw dev <card> link`, as a card that is gone.
     sampler = _ScriptedSampler(
-        [_sample(), _sample(), IwFailed("iw dev wlx0 link", "command failed: No such device (-19)", 237)]
+        [_sample(), _sample(), ScanInterfaceGone("iw dev wlx0 link", "command failed: No such device (-19)", 237)]
     )
     controller, activity = _controller(sampler)
 
@@ -453,6 +463,7 @@ def test_running_walktest_blocks_snapshot_start():
     snapshot_controller = SnapshotController(
         scan_factory=lambda interface: ("wlp2s0", lambda: _scan_result()),
         activity=activity,
+        platform=lambda: "linux",
     )
     with pytest.raises(SnapshotBusy) as exc_info:
         snapshot_controller.start(area_id="salon", formats=["json"])
@@ -792,6 +803,7 @@ def test_environment_scan_false_still_holds_ownership_so_a_snapshot_is_refused()
     snapshot_controller = SnapshotController(
         scan_factory=lambda interface: ("wlp2s0", lambda: _scan_result()),
         activity=activity,
+        platform=lambda: "linux",
     )
     with pytest.raises(SnapshotBusy) as exc_info:
         snapshot_controller.start(area_id="salon", formats=["json"])
@@ -826,7 +838,7 @@ def test_latest_sample_tracks_each_sample_and_blanks_on_disconnect():
 
     _wait_until(lambda: session.current_area_sample_count >= 2)
     assert controller.status()["walktest"]["latest_sample"] == {
-        "connected": True, "ssid": "bvj-5", "bssid": "bb:bb:bb:bb:bb:bb",
+        "connected": True, "ssid": "bvj-5", "hidden": None, "bssid": "bb:bb:bb:bb:bb:bb",
         "signal_dbm": -61.0, "freq_mhz": 5180, "channel": 36,
         "rx_mbit": 866.7, "tx_mbit": 433.3,
     }
@@ -834,7 +846,7 @@ def test_latest_sample_tracks_each_sample_and_blanks_on_disconnect():
     sampler._outcomes.append(_sample(connected=False, bssid=None, signal_dbm=None, ssid="stale", freq_mhz=1))
     _wait_until(lambda: controller.status()["walktest"]["latest_sample"]["connected"] is False)
     assert controller.status()["walktest"]["latest_sample"] == {
-        "connected": False, "ssid": None, "bssid": None, "signal_dbm": None, "freq_mhz": None,
+        "connected": False, "ssid": None, "hidden": None, "bssid": None, "signal_dbm": None, "freq_mhz": None,
         "channel": None, "rx_mbit": None, "tx_mbit": None,
     }
 
@@ -842,6 +854,38 @@ def test_latest_sample_tracks_each_sample_and_blanks_on_disconnect():
     _wait_until(lambda: _phase(controller) == "awaiting_next")
     assert controller.status()["walktest"]["latest_sample"]["connected"] is False  # kept, not cleared
 
+    controller.stop(timeout=5)
+    assert activity.current is None
+
+
+@pytest.mark.parametrize("hidden", [True, False, None])
+def test_the_latest_sample_says_whether_a_network_without_a_name_was_hidden(hidden):
+    controller, activity = _controller(_ScriptedSampler([_sample(ssid=None, hidden=hidden)]))
+    controller.start(area_ids=["salon"], ceiling_s=100.0)
+    session = controller._session
+    _wait_until(lambda: session.current_area_sample_count >= 1)
+    latest = controller.status()["walktest"]["latest_sample"]
+    assert (latest["ssid"], latest["hidden"]) == (None, hidden)
+    controller.stop(timeout=5)
+    assert activity.current is None
+
+
+@pytest.mark.parametrize("only, shown", [
+    (None, {"bssid": None, "freq_mhz": None, "channel": None, "link_bands": ["2.4", "5", "6"]}),
+    ([1], {"bssid": multi_link.BSSIDS[1], "freq_mhz": 5500, "channel": 100}),
+], ids=["three links", "one link"])
+def test_the_latest_sample_of_a_multi_link_connection(only, shown):
+    """The bands of its links stand in for the band only when there are
+    several; the address of the whole is not part of the live reading."""
+    sample = build_walk_sample(multi_link.link(links=multi_link.parts(only=only)), [multi_link.station()])
+    controller, activity = _controller(_ScriptedSampler([sample]))
+    controller.start(area_ids=["salon"], ceiling_s=100.0)
+    session = controller._session
+    _wait_until(lambda: session.current_area_sample_count >= 1)
+    assert controller.status()["walktest"]["latest_sample"] == {
+        "connected": True, "ssid": "example-1", "hidden": None, "signal_dbm": -69.0,
+        "rx_mbit": None, "tx_mbit": None, **shown,
+    }
     controller.stop(timeout=5)
     assert activity.current is None
 
@@ -918,6 +962,7 @@ def _snapshot_controller(sample_fn, scan_fn, **kwargs):
         sample_interval_s=0.01,
         default_ceiling_s=100.0,
         retry_delay_s=0.0,
+        platform=lambda: "linux",
         **kwargs,
     )
     return controller, activity
@@ -1240,6 +1285,31 @@ def test_a_sampling_failure_is_named_by_its_kind_not_always_interface_lost(failu
     meta = read_walktest_meta(_wt_dir(status["walktest"]["walktest_id"]))
     assert meta.status == "aborted"
     assert meta.abort_reason == reason
+    assert activity.current is None
+
+
+_GONE_COMMAND = "iw dev synthgone1 link"
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+@pytest.mark.parametrize("failure, reason", [
+    (InterfaceGone(), ABORT_REASON_INTERFACE_LOST),
+    (ScanInterfaceGone(_GONE_COMMAND, "command failed: No such device (-19)", 237), ABORT_REASON_INTERFACE_LOST),
+    (IwFailed(_GONE_COMMAND, "command failed: No such device (-19)", 237), "scan_failed"),
+    (IwFailed(_GONE_COMMAND, "command failed: No such device or address (-6)", 250), "scan_failed"),
+], ids=["neutral-base", "iw-card-gone", "iw-words-only", "iw-enxio"])
+def test_only_the_scanners_card_that_is_gone_is_interface_lost(failure, reason):
+    """The class decides, not the words: an IwFailed whose detail holds
+    ENODEV's words is a failed scan here, because the scanner did not say
+    the card is gone. The error's own code stays scan_failed in all four."""
+    controller, activity = _controller(_ScriptedSampler([_sample(), failure]))
+    status = controller.start(area_ids=["salon"], ceiling_s=100.0)
+    controller._session.join(timeout=5)
+    meta = read_walktest_meta(_wt_dir(status["walktest"]["walktest_id"]))
+    assert meta.status == "aborted"
+    assert meta.abort_reason == reason
+    assert meta.last_error_code == "scan_failed"
+    assert controller.status()["walktest"]["last_error_code"] == "scan_failed"
     assert activity.current is None
 
 

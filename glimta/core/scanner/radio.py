@@ -19,11 +19,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
-RADIO_ON = "on"
-RADIO_OFF_SOFT = "off_soft"
-RADIO_OFF_HARD = "off_hard"
-RADIO_UNKNOWN = "unknown"
-RADIO_STATES = (RADIO_ON, RADIO_OFF_SOFT, RADIO_OFF_HARD, RADIO_UNKNOWN)
+# The states radio_state() answers, RADIO_ON ... RADIO_UNKNOWN, and their closed
+# set RADIO_STATES live with the models, in glimta.core.models.vocabulary; they
+# are imported here and stay reachable here.
+from glimta.core.models.vocabulary import (
+    RADIO_OFF_HARD,
+    RADIO_OFF_SOFT,
+    RADIO_ON,
+    RADIO_STATES,
+    RADIO_UNKNOWN,
+)
 
 SYSFS_ROOT = Path("/sys")
 

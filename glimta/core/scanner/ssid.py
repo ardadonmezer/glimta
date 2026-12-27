@@ -16,6 +16,8 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from glimta.core.models.network import as_printed
+
 _ESCAPE = re.compile(r"\\x([0-9a-fA-F]{2})")
 _BACKSLASH = re.compile(r"\\(?!x[0-9a-fA-F]{2})")
 
@@ -132,25 +134,15 @@ def parse_ssid(text: str) -> tuple[str | None, bool]:
     return decode_ssid(text), False
 
 
-def as_printed(octets: bytes) -> str:
-    """The octets of a name the way iw prints them: printable ASCII as
-    itself, a space at either end, a backslash and every other octet as
-    ``\\xNN``."""
-    last = len(octets) - 1
-    return "".join(
-        chr(octet) if 0x21 <= octet <= 0x7E and octet != 0x5C or octet == 0x20 and 0 < at < last
-        else f"\\x{octet:02x}"
-        for at, octet in enumerate(octets)
-    )
-
-
 def ssid_of(octets: bytes | None) -> tuple[str | None, bool]:
     """(ssid, hidden) for the body of an SSID element, None when a BSS sent
     no such element: what parse_ssid() answers for the text iw prints for
-    it. No element at all reads as hidden, and one longer than a name may be
-    is no name and not hidden."""
-    if octets is None:
-        return None, True
-    if len(octets) > SSID_MAX_OCTETS:
+    it. No element at all, like one longer than a name may be, is no name
+    and not hidden: hiding is sending an empty or all-NUL name.
+
+    The iw text parser differs here on purpose: iw prints nothing for a BSS
+    without the element, and a text without an SSID line stays hidden there
+    (iw_parser._parse_ssid)."""
+    if octets is None or len(octets) > SSID_MAX_OCTETS:
         return None, False
     return parse_ssid(as_printed(octets))

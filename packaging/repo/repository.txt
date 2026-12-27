@@ -1,0 +1,6 @@
+# The Glimta package repository: where it is served and the fingerprint of
+# the primary key that signs it. README.md shows both, and a test holds the
+# README to this file. The fingerprint is kept in groups of four, as people
+# read it; code that needs it without spaces removes them.
+url=https://packages.glimta.app
+fingerprint=C6FF 5613 F4ED 8F03 E5B1 12F2 1CBB E757 2018 8F62

@@ -19,8 +19,9 @@ Two rules inherited from the rest of the walk-test layer:
   not bridged. A plain subtraction across that boundary produces a
   small or negative number that looks like a measurement.
 - Nothing is interpolated. A signal series point is a real sample (the
-  first of its bucket when thinned), never a bucket average; a
-  disconnected sample is ``None`` in the series, not a carried-over value.
+  first of its bucket when thinned), never a bucket average; a sample
+  without a signal is ``None`` in the series, not a carried-over value, and
+  the series says whether it was connected.
 
 Time inside an area is ``t_s``: seconds since the area's FIRST sample.
 
@@ -38,14 +39,18 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Sequence
 
+from glimta.core.connections import members_of
+from glimta.core.holes import is_hole
 from glimta.core.models import Network
 from glimta.core.snapshot_report import ApSummary
 from glimta.core.models.frequency import band_for_freq, channel_for_freq
+from glimta.core.network_name import hidden_key
 from glimta.core.walktests import (
     ConnectionSegment,
     WalkSample,
     compute_sample_deltas,
     derive_connection_segments,
+    multi_link_of,
 )
 
 #: A DISPLAY threshold for "time spent on a weak signal" - not a measured
@@ -112,6 +117,39 @@ def _sample_interval_s(samples: Sequence[WalkSample], times: list[float]) -> flo
     return gaps[len(gaps) // 2] or 1.0
 
 
+def _drop_runs(samples: Sequence[WalkSample]) -> tuple[list[tuple[int, int]], int]:
+    """The drops, as ``(first, after)`` sample indexes, and how many runs of
+    disconnected samples are none because a scan ran throughout.
+
+    A run is every disconnected sample from one connected sample to the next.
+    A sample taken during a scan is no evidence of a drop - the scan can take
+    the radio off the connection - so the drop begins at the run's first
+    sample taken without one, and lasts until the device is connected again.
+    One rule for the count and for the events."""
+    drops: list[tuple[int, int]] = []
+    under_scan = 0
+    i = 0
+    while i < len(samples):
+        if samples[i].connected:
+            i += 1
+            continue
+        start = i
+        while i < len(samples) and not samples[i].connected:
+            i += 1
+        first = next((k for k in range(start, i) if not samples[k].during_scan), None)
+        if first is None:
+            under_scan += 1
+        else:
+            drops.append((first, i))
+    return drops, under_scan
+
+
+def _multi_link_side(sample: WalkSample | None, side: str) -> dict:
+    """What an event about a multi-link connection also says: the address of
+    the whole and its links, under keys that begin with `side`."""
+    return {f"{side}{key}": value for key, value in sample.multi_link_keys().items()} if sample is not None else {}
+
+
 # --- 1. connection -----------------------------------------------------------
 
 
@@ -123,46 +161,65 @@ def connection(
     """``duration_s``, ``connected_s``, ``connected_ratio``, ``drops``
     (``count`` and ``disconnected_s``), and ``networks``: one entry per
     BSSID seen in ``segments`` (derived from the samples when not given),
-    with the ssid/freq/band/channel of that network's first sample and
+    with the ssid/freq/band/channel of that network's first sample (and,
+    without a name, whether it was hidden: ``network_name.hidden_key``) and
     ``share`` = its connected seconds over ``duration_s``, sorted by share,
     largest first. A BSSID that appears in two separate segments (left and
-    came back) is one network with the two spans added up.
+    came back) is one network with the two spans added up. A multi-link
+    connection is one entry, known by the address of the whole: it also has
+    ``mld_address`` and ``link_bssids``, and its bssid, freq, band and channel
+    are None unless it had one and the same link all the time
+    (``walktests.multi_link_of``). ``during_scan``
+    counts the samples taken while a scan ran, apart: ``samples`` all of them,
+    ``not_connected`` those without a connection, ``disconnected_s`` how long
+    those lasted (part of ``drops.disconnected_s``, which is all the time
+    without a connection), and ``drops`` the runs that would have been a drop
+    and are not counted as one (``_drop_runs``).
 
     Every duration is time (see the module docstring): ``duration_s`` is
     the sum of the samples' durations - from the first sample to the area's
     end - and ``connected_s`` + ``disconnected_s`` add up to it. At an even
     1 Hz with no end time this is the old count x interval exactly. (``t_s``
-    in the series and events is unchanged: seconds since the first sample.)"""
+    in the series and events is unchanged: seconds since the first sample.)
+    Without a sample nothing was watched, so ``drops`` holds None, not 0."""
     if not samples:
         return {
             "duration_s": 0.0, "connected_s": 0.0, "connected_ratio": None,
-            "drops": {"count": 0, "disconnected_s": 0.0}, "networks": [],
+            "drops": {"count": None, "disconnected_s": None}, "networks": [],
+            "during_scan": {"samples": 0, "not_connected": 0, "disconnected_s": 0.0, "drops": 0},
         }
     durations = _durations(samples, ended_at)
     duration_s = sum(durations)
     if segments is None:
         segments = derive_connection_segments(samples)
 
-    # Each BSSID's connected time: the durations of its connected samples.
-    by_bssid: dict[str, float] = {}
+    # Each connection's time and samples, by its key.
+    seconds: dict[str, float] = {}
+    of_key: dict[str, list[WalkSample]] = {}
     for sample, lasted in zip(samples, durations):
-        if sample.connected and sample.bssid:
-            by_bssid[sample.bssid] = by_bssid.get(sample.bssid, 0.0) + lasted
+        if sample.connected and sample.key:
+            seconds[sample.key] = seconds.get(sample.key, 0.0) + lasted
+            of_key.setdefault(sample.key, []).append(sample)
     connected_s = sum(lasted for sample, lasted in zip(samples, durations) if sample.connected)
-    per_bssid: dict[str, dict] = {}
+    per_key: dict[str, dict] = {}
     for segment in segments:
-        entry = per_bssid.get(segment.bssid)
-        if entry is None:
-            first = next(
-                (s for s in samples if s.connected and s.bssid == segment.bssid), None
-            )
-            entry = per_bssid[segment.bssid] = {
+        if segment.key not in per_key:
+            own = of_key.get(segment.key)
+            first = own[0] if own else None
+            multi = multi_link_of(own) if own else {}
+            bssid = multi.pop("bssid", segment.bssid)
+            freq = multi.pop("freq_mhz", first.freq_mhz if first else None)
+            if multi:
+                multi["link_bssids"] = list(multi["link_bssids"])
+            per_key[segment.key] = {
                 "ssid": first.ssid if first else None,
-                "bssid": segment.bssid,
-                "freq_mhz": first.freq_mhz if first else None,
-                "band": band_for_freq(first.freq_mhz) if first else None,
-                "channel": channel_for_freq(first.freq_mhz) if first else None,
-                "connected_s": round(by_bssid.get(segment.bssid, 0.0), 1),
+                **(hidden_key(first.ssid, first.hidden) if first else {}),
+                "bssid": bssid,
+                **multi,
+                "freq_mhz": freq,
+                "band": band_for_freq(freq),
+                "channel": channel_for_freq(freq),
+                "connected_s": round(seconds.get(segment.key, 0.0), 1),
             }
     total_span = duration_s  # the whole area - same definition
     # Ratios from the unrounded seconds: a rounded numerator over an
@@ -171,27 +228,28 @@ def connection(
     connected_s = round(connected_exact, 1)
 
     networks = []
-    for bssid, entry in per_bssid.items():
-        entry["share"] = round(by_bssid.get(bssid, 0.0) / total_span, 3) if total_span else None
+    for key, entry in per_key.items():
+        entry["share"] = round(seconds.get(key, 0.0) / total_span, 3) if total_span else None
         networks.append(entry)
     networks.sort(key=lambda n: n["share"] or 0.0, reverse=True)
 
-    drop_count = 0
-    disconnected = 0.0
-    previous_connected = True  # an area that starts disconnected is a drop too
-    for sample, lasted in zip(samples, durations):
-        if not sample.connected:
-            disconnected += lasted
-            if previous_connected:
-                drop_count += 1
-        previous_connected = sample.connected
+    # An area that starts disconnected is a drop too.
+    drops, under_scan = _drop_runs(samples)
+    disconnected = sum(lasted for s, lasted in zip(samples, durations) if not s.connected)
+    off_during_scan = [lasted for s, lasted in zip(samples, durations, strict=True) if s.during_scan and not s.connected]
 
     return {
         "duration_s": round(duration_s, 1),
         "connected_s": connected_s,
         "connected_ratio": round(connected_exact / total_span, 3) if total_span else None,
-        "drops": {"count": drop_count, "disconnected_s": round(disconnected, 1)},
+        "drops": {"count": len(drops), "disconnected_s": round(float(disconnected), 1)},
         "networks": networks,
+        "during_scan": {
+            "samples": sum(1 for s in samples if s.during_scan),
+            "not_connected": len(off_during_scan),
+            "disconnected_s": round(float(sum(off_during_scan)), 1),
+            "drops": under_scan,
+        },
     }
 
 
@@ -203,10 +261,16 @@ def signal(samples: Sequence[WalkSample], ended_at: str | None = None) -> dict:
     carry one; ``unknown_count`` is how many connected samples did not
     (station dump missing that field, or no matching station) and were
     left out rather than counted as anything. ``below_threshold_s`` is
-    seconds spent under ``WEAK_SIGNAL_DBM`` (strictly below), from time."""
+    seconds spent under ``WEAK_SIGNAL_DBM`` (strictly below), from time, and
+    ``measured_s`` the seconds that have a signal at all - what a share of
+    ``below_threshold_s`` is taken of: the time without a signal was neither
+    above the threshold nor below it."""
     durations = _durations(samples, ended_at)
     values = [s.signal_dbm for s in samples if s.connected and s.signal_dbm is not None]
     unknown = sum(1 for s in samples if s.connected and s.signal_dbm is None)
+    measured = sum(
+        lasted for s, lasted in zip(samples, durations, strict=True) if s.connected and s.signal_dbm is not None
+    )
     below = sum(
         lasted for s, lasted in zip(samples, durations)
         if s.connected and s.signal_dbm is not None and s.signal_dbm < WEAK_SIGNAL_DBM
@@ -216,6 +280,7 @@ def signal(samples: Sequence[WalkSample], ended_at: str | None = None) -> dict:
         "min_dbm": min(values) if values else None,
         "max_dbm": max(values) if values else None,
         "unknown_count": unknown,
+        "measured_s": round(measured, 1),
         "below_threshold_s": round(below, 1),
         "threshold_dbm": WEAK_SIGNAL_DBM,
     }
@@ -266,11 +331,23 @@ def reliability(samples: Sequence[WalkSample], ended_at: str | None = None) -> d
     5 -> 20 after, the answer is 50 + 15 = 65, not 20 - 100. The same goes
     for steps it could not compute (disconnected on either side, boottime
     unknown): they add nothing rather than something made up.
+    A step where ``associated_at_boottime_s`` did NOT change but any of the
+    three counters (tx_retries, tx_failed, beacon_loss) is lower than in the
+    previous sample is a counter reset too (the driver started again without
+    a new association): that step's three deltas are all skipped, never
+    entered as negative numbers, and the next step counts from the lower
+    sample. It is a skipped step, not a re-association.
     ``tx_retries_per_min`` is over ``connected_s`` (the connected samples'
     durations, from time), not the area's duration - retries only accrue
     while associated - and None when nothing was connected.
-    ``skipped_steps`` counts the steps that contributed nothing, and
-    ``reassociations`` how many of them were counter resets.
+    When no step at all could be counted - every one skipped, or a single
+    sample and so no step - the three sums and the rate are None: nothing was
+    measured, and a 0 would say that nothing was lost. The same for one
+    counter alone: a card that never gives it has None there, whatever the
+    other two say (and no rate when it is the retries).
+    ``skipped_steps`` counts the steps that contributed nothing (including
+    the counter resets above), and ``reassociations`` how many of them were
+    re-associations.
     """
     deltas = compute_sample_deltas(samples)
     # Retries only accrue while associated, so the rate is per CONNECTED
@@ -280,7 +357,7 @@ def reliability(samples: Sequence[WalkSample], ended_at: str | None = None) -> d
     connected_s = sum(
         lasted for s, lasted in zip(samples, _durations(samples, ended_at)) if s.connected
     )
-    retries = failed = beacons = 0
+    totals: dict[str, int | None] = {"tx_retries": None, "tx_failed": None, "beacon_loss": None}
     skipped = reassoc = 0
     for delta in deltas:
         if delta.reason is not None:
@@ -289,15 +366,22 @@ def reliability(samples: Sequence[WalkSample], ended_at: str | None = None) -> d
             if delta.reason == "reassociation":
                 reassoc += 1
             continue
-        retries += delta.tx_retries or 0
-        failed += delta.tx_failed or 0
-        beacons += delta.beacon_loss or 0
+        steps = {name: getattr(delta, name) for name in totals}
+        if any(d is not None and d < 0 for d in steps.values()):
+            # A counter fell under the same association: a reset, not a
+            # measurement. The whole step is skipped (see the docstring).
+            skipped += 1
+            continue
+        for name, step in steps.items():
+            if step is not None:
+                totals[name] = (totals[name] or 0) + step
+    retries = totals["tx_retries"]
     return {
         "tx_retries_delta": retries,
-        "tx_retries_per_min": round(retries / (connected_s / 60.0), 1) if connected_s else None,
+        "tx_retries_per_min": round(retries / (connected_s / 60.0), 1) if retries is not None and connected_s else None,
         "connected_s": round(connected_s, 1),
-        "tx_failed_delta": failed,
-        "beacon_loss_delta": beacons,
+        "tx_failed_delta": totals["tx_failed"],
+        "beacon_loss_delta": totals["beacon_loss"],
         "reassociations": reassoc,
         "skipped_steps": skipped,
     }
@@ -314,7 +398,7 @@ def events(
     """The area's connection events in time order, each ``{"t_s", "kind",
     ...}``:
 
-    - ``roam``: two consecutive segments with DIFFERENT bssids and no
+    - ``roam``: two consecutive segments with DIFFERENT keys and no
       disconnected sample between them - the association moved without
       dropping. Carries ``from_bssid``/``to_bssid`` and the signal on each
       side (``from_dbm`` at the old segment's last sample, ``to_dbm`` at
@@ -326,15 +410,21 @@ def events(
       (null when the area starts disconnected or that sample had none), and
       ``to_bssid``: the AP of the first connected sample after the run -
       where the device landed, which may be a different AP - or null
-      when the area ends disconnected. A drop that comes back to the same AP
+      when the area ends disconnected. Samples taken during a scan neither
+      make a drop nor begin one (``_drop_runs``). A drop that comes back to the same AP
       names that AP here and is also a ``reconnect`` below, as before.
-    - ``reconnect``: the same bssid again but a changed
+    - ``reconnect``: the same key again but a changed
       ``associated_at_boottime_s`` - re-associated to the same AP, whether
       after a drop or silently between two connected samples.
 
+    The key is the BSSID, or the address of a multi-link connection as a
+    whole. An event about one also carries ``mld_address`` and
+    ``link_bssids`` (``from_``/``to_`` in front of both, like the bssid's), and
+    its bssid is None unless the connection had one link just then.
+
     The segment boundaries come from ``derive_connection_segments``; this
     only classifies them (and the gaps between them) - it does not re-walk
-    bssid changes itself.
+    key changes itself.
     """
     if not samples:
         return []
@@ -345,67 +435,53 @@ def events(
     by_time = {s.at_utc: (i, s) for i, s in enumerate(samples)}
     out: list[dict] = []
 
-    # roams: consecutive segments, different bssid, adjacent samples
+    # roams: consecutive segments, different key, adjacent samples
     for previous, current in zip(segments, segments[1:]):
-        if previous.bssid == current.bssid:
+        if previous.key == current.key:
             continue
         i_prev = by_time[previous.to_utc][0]
         i_cur = by_time[current.from_utc][0]
         if i_cur != i_prev + 1:
-            continue  # a disconnected gap sits between them - that is a drop, below
+            continue  # a disconnected gap sits between them: no roam (a drop, below)
         out.append({
             "t_s": times[i_cur],
             "kind": EVENT_ROAM,
-            "from_bssid": previous.bssid,
-            "to_bssid": current.bssid,
+            "from_bssid": samples[i_prev].bssid,
+            "to_bssid": samples[i_cur].bssid,
+            **_multi_link_side(samples[i_prev], "from_"),
+            **_multi_link_side(samples[i_cur], "to_"),
             "from_dbm": samples[i_prev].signal_dbm,
             "to_dbm": samples[i_cur].signal_dbm,
         })
 
-    # drops: runs of disconnected samples
-    run_start: int | None = None
-    last_bssid: str | None = None
-    last_dbm: float | None = None
-    for i, sample in enumerate(samples):
-        if not sample.connected:
-            if run_start is None:
-                run_start = i
-            continue
-        if run_start is not None:
-            out.append({
-                "t_s": times[run_start],
-                "kind": EVENT_DROP,
-                "duration_s": round(sum(durations[run_start:i]), 1),
-                "from_bssid": last_bssid,
-                "from_dbm": last_dbm,
-                "to_bssid": sample.bssid,
-            })
-            run_start = None
-        last_bssid = sample.bssid
-        last_dbm = sample.signal_dbm
-    if run_start is not None:
+    for first, after in _drop_runs(samples)[0]:
+        last = next((s for s in reversed(samples[:first]) if s.connected), None)
+        landed = samples[after] if after < len(samples) else None
         out.append({
-            "t_s": times[run_start],
+            "t_s": times[first],
             "kind": EVENT_DROP,
-            "duration_s": round(sum(durations[run_start:]), 1),
-            "from_bssid": last_bssid,
-            "from_dbm": last_dbm,
-            "to_bssid": None,
+            "duration_s": round(sum(durations[first:after]), 1),
+            "from_bssid": last.bssid if last else None,
+            "from_dbm": last.signal_dbm if last else None,
+            "to_bssid": landed.bssid if landed else None,
+            **_multi_link_side(last, "from_"),
+            **_multi_link_side(landed, "to_"),
         })
 
-    # reconnects: same bssid, associated_at changed
+    # reconnects: same key, associated_at changed
     previous_connected: WalkSample | None = None
     for i, sample in enumerate(samples):
         if not sample.connected:
             continue
         if (
             previous_connected is not None
-            and sample.bssid == previous_connected.bssid
+            and sample.key == previous_connected.key
             and sample.associated_at_boottime_s is not None
             and previous_connected.associated_at_boottime_s is not None
             and sample.associated_at_boottime_s != previous_connected.associated_at_boottime_s
         ):
-            out.append({"t_s": times[i], "kind": EVENT_RECONNECT, "bssid": sample.bssid})
+            out.append({"t_s": times[i], "kind": EVENT_RECONNECT, "bssid": sample.bssid,
+                        **sample.multi_link_keys()})
         previous_connected = sample
 
     out.sort(key=lambda e: e["t_s"])
@@ -416,15 +492,20 @@ def events(
 
 
 def signal_series(samples: Sequence[WalkSample], max_points: int = SIGNAL_SERIES_MAX_POINTS) -> dict:
-    """``points``: ``[[t_s, signal_dbm or None], ...]`` for a chart - a
-    disconnected sample (or one with no signal) is ``None``, never a value
-    carried over.
+    """``points``: ``[[t_s, signal_dbm or None, connected], ...]`` for a chart -
+    a sample without a signal is ``None``, never a value carried over, and
+    ``connected`` tells a connected one from one that was not.
 
     Thinned to at most ``max_points`` when the area is longer: every
     ``step_samples``-th sample is kept (the FIRST of each bucket - a real
     measurement, not a bucket average), and the last sample is always
     kept so the series ends where the area did. ``thinned`` says whether
     that happened and ``step_s`` how far apart the kept points are.
+
+    ``gaps``: ``[[from_s, to_s], ...]``, the times without samples
+    (glimta.core.holes, the Live window's rule), which a chart does not draw a
+    line across. Decided on every sample, not on the kept points, whose
+    distance is the thinning's. Only there when there is such a time.
     """
     times = _times(samples)
     n = len(samples)
@@ -441,15 +522,19 @@ def signal_series(samples: Sequence[WalkSample], max_points: int = SIGNAL_SERIES
         else:
             kept.append(n - 1)
     points = [
-        [times[i], samples[i].signal_dbm if samples[i].connected else None] for i in kept
+        [times[i], samples[i].signal_dbm if samples[i].connected else None, samples[i].connected]
+        for i in kept
     ]
     interval = _sample_interval_s(samples, times) if n else 1.0
+    stamps = [_t(s).timestamp() for s in samples]
+    gaps = [[times[i], times[i + 1]] for i in range(n - 1) if is_hole(stamps[i], stamps[i + 1])]
     return {
         "points": points,
         "thinned": step > 1,
         "step_samples": step,
         "step_s": round(step * interval, 1),
         "sample_count": n,
+        **({"gaps": gaps} if gaps else {}),
     }
 
 
@@ -486,22 +571,39 @@ def _surroundings_shape(rows: list[dict], connected_channel, connected_band, sca
     }
 
 
+def _links_heard(networks: Sequence[Network], connections: Sequence[ConnectionSegment]) -> dict[str, str]:
+    """BSSID -> the address of the whole connection, for every scanned network
+    that is a link of a multi-link one of `connections`."""
+    return {n.bssid: c.mld_address for c in connections if c.mld_address for n in members_of(networks, c)}
+
+
+def _link_of(bssid: str, links: dict[str, str]) -> dict:
+    return {"mld_address": links[bssid]} if bssid in links else {}
+
+
 def surroundings(
     networks: Sequence[Network],
     connected_channel: int | None,
     connected_band: str | None = None,
+    connections: Sequence[ConnectionSegment] = (),
 ) -> dict:
     """The one closing scan seen from the connected network: ``heard`` (how
     many BSSIDs), ``networks`` sorted by signal (strongest first, unknown
     signal last), each with ``same_channel`` (see ``_same_channel``) and
     ``heard_count`` (always 1 here - one scan), plus ``same_channel_count``
-    and ``scans`` (1). Same shape as ``surroundings_from_snapshot`` so a
+    and ``scans`` (1). A row without a name says whether it was hidden
+    (``network_name.hidden_key``). A row that is a link of a multi-link one of
+    ``connections`` (what the area was connected to) carries that connection's
+    ``mld_address``. Same shape as ``surroundings_from_snapshot`` so a
     result screen reads both the same way."""
     rows = []
+    links = _links_heard(networks, connections)
     for network in networks:
         rows.append({
             "ssid": network.ssid,
+            **hidden_key(network.ssid, network.hidden),
             "bssid": network.bssid,
+            **_link_of(network.bssid, links),
             "band": network.band,
             "channel": network.channel,
             "signal_dbm": network.signal_dbm,
@@ -515,6 +617,7 @@ def surroundings_from_snapshot(
     aps: Sequence[ApSummary],
     connected_channel: int | None,
     connected_band: str | None = None,
+    connections: Sequence[ConnectionSegment] = (),
 ) -> dict:
     """The same picture from a closing SNAPSHOT (capture_mode="snapshot"),
     built from the snapshot side's OWN per-AP table
@@ -522,8 +625,9 @@ def surroundings_from_snapshot(
     the Snapshots screen give the same numbers for the same snapshot - one row
     per BSSID:
 
-    - ``heard_count`` - detection rate's X: the scans the AP was FRESHLY
-      heard in (its boottime rose), not merely present in the table;
+    - ``heard_count`` - detection rate's X: the scans in which the AP's
+      entry was updated since the scan before (its boottime rose), not merely
+      present in the table;
     - ``signal_dbm`` - the heard-weighted mean the snapshot merge computes;
     - ``ssid``/``band``/``channel`` - the AP's latest appearance;
     - ``heard`` - APs heard at least once; ``scans`` - the snapshot's N
@@ -535,12 +639,15 @@ def surroundings_from_snapshot(
     """
     rows = []
     scans = 0
-    for ap in aps:
+    networks = [Network(bssid=ap.bssid, ssid=ap.ssid, band=ap.band, channel=ap.channel) for ap in aps]
+    links = _links_heard(networks, connections)
+    for ap, network in zip(aps, networks, strict=True):
         scans = ap.scans  # the same N on every row of one snapshot
-        network = Network(bssid=ap.bssid, ssid=ap.ssid, band=ap.band, channel=ap.channel)
         rows.append({
             "ssid": ap.ssid,
+            **hidden_key(ap.ssid, ap.hidden),
             "bssid": ap.bssid,
+            **_link_of(ap.bssid, links),
             "band": ap.band,
             "channel": ap.channel,
             # Unrounded, like the Snapshots area detail's own mean: the page
@@ -600,10 +707,10 @@ def area_report(
     }
     if scan_networks is not None:
         report["surroundings"] = surroundings(
-            scan_networks, connected_channel(conn), connected_band(conn)
+            scan_networks, connected_channel(conn), connected_band(conn), segments
         )
     elif snapshot_aps is not None:
         report["surroundings"] = surroundings_from_snapshot(
-            snapshot_aps, connected_channel(conn), connected_band(conn)
+            snapshot_aps, connected_channel(conn), connected_band(conn), segments
         )
     return report

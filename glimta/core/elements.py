@@ -48,11 +48,13 @@ The Privacy bit of an unknown Capability Information (capability None) is
 not taken as clear: without an RSN or WPA element the label and "encrypted"
 are then None.
 
-Three values are kept apart from the record fields (KEPT_APART), for the
-code that will call this module and for no record: whether the list holds a
+Four values are kept apart from the record fields (KEPT_APART), for the
+code that calls this module and for no record: whether the list holds a
 TIM element (a record with one came from a beacon), the access point's
-spatial stream count per PHY kind, and the width limit a rate resolver
-should use (the operating width, with 80+80 counted as 160).
+spatial stream count per PHY kind, the width limit a rate resolver
+should use (the operating width, with 80+80 counted as 160), and whether the
+list holds a Basic Multi-Link element, which tells a field of it that could
+not be read from an element that is not there.
 
 Pure: standard library only, nothing from the rest of the package; no file,
 process, environment, log or network.
@@ -100,7 +102,7 @@ RECORD_FIELDS = (
 )
 
 #: The values of the result that are not record fields.
-KEPT_APART = ("has_tim", "ap_streams", "rate_width_mhz")
+KEPT_APART = ("has_tim", "ap_streams", "rate_width_mhz", "has_basic_multi_link")
 
 # Element ids. An extension element is keyed as (255, extension id).
 _SSID, _RATES, _DS, _TIM, _BSS_LOAD, _RSN, _EXT_RATES = 0, 1, 3, 5, 11, 48, 50
@@ -162,6 +164,7 @@ class ParsedElements:
     has_tim: bool
     ap_streams: StreamCounts
     rate_width_mhz: int | None
+    has_basic_multi_link: bool
 
     def record(self) -> dict:
         """The record fields, in record order, as a record holds them: lists
@@ -202,7 +205,7 @@ def parse(blob: bytes, freq_mhz: int | None, capability: int | None) -> ParsedEl
     if bss_load is not None:
         station_count = int.from_bytes(bss_load[0:2], "little")
         channel_utilisation = bss_load[2]
-    mld_address, link_id = _multi_link(elements)
+    has_basic_multi_link, mld_address, link_id = _multi_link(elements)
     rate_width = 160 if width == 80 and centre2 is not None else width
     return ParsedElements(
         ssid=ssid, ssid_hex=ssid_hex, hidden=hidden, freq_mhz=freq_mhz, band=band, channel=channel,
@@ -213,6 +216,7 @@ def parse(blob: bytes, freq_mhz: int | None, capability: int | None) -> ParsedEl
         mlo_link_id=link_id,
         complete_ie_list=bool(elements) and _SSID in present and _RATES in present,
         has_tim=_TIM in present, ap_streams=_streams(elements), rate_width_mhz=rate_width,
+        has_basic_multi_link=has_basic_multi_link,
     )
 
 
@@ -514,8 +518,9 @@ def _security(elements: list[tuple], capability: int | None) -> dict:
 
 # --- Multi-Link --------------------------------------------------------------------
 
-def _multi_link(elements: list[tuple]) -> tuple[str | None, int | None]:
-    """(MLD address, link id) of the first Basic Multi-Link element. A field
+def _multi_link(elements: list[tuple]) -> tuple[bool, str | None, int | None]:
+    """(True, MLD address, link id) of the first Basic Multi-Link element,
+    (False, None, None) when there is none. A field
     is read when all its octets lie inside the Common Info length and inside
     the element as received; otherwise it is None. A longer Common Info,
     other presence bits and a Fragment element right after (nothing is
@@ -529,8 +534,8 @@ def _multi_link(elements: list[tuple]) -> tuple[str | None, int | None]:
         info = body[2:2 + body[2]] if len(body) > 2 else b""
         address = info[1:7].hex(":") if len(info) >= 7 else None
         link = info[7] & 0x0F if body[0] & 0x10 and len(info) >= 8 else None
-        return address, None if link == 15 else link
-    return None, None
+        return True, address, None if link == 15 else link
+    return False, None, None
 
 
 # --- stream counts (kept apart) -------------------------------------------------------

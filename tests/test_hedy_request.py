@@ -30,6 +30,7 @@ from glimta.core.hedy_request import (
     validate_turns,
 )
 from glimta.core.hedy_store import new
+from glimta.core.platform import PLATFORM
 from glimta.core.scanner.mock import MockScanner
 from glimta.core.walktest_report import area_report
 from test_capability import two_card_app
@@ -88,7 +89,7 @@ def test_the_body_per_5_7():
     body = build_request(conversation, failed_capabilities(), CLIENT)
     assert body == {
         "payload_version": 4, "kind": "scan",
-        "client": {"platform": "linux", "app_version": "0.1.0", "locale": "en"},
+        "client": {"platform": PLATFORM, "app_version": "0.1.0", "locale": "en"},
         "capabilities": failed_capabilities(), "conversation": conversation.turns,
     }
     body["conversation"][0]["text"] = "changed"

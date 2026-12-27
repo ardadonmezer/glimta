@@ -11,6 +11,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import sys
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,6 +19,10 @@ from fastapi.testclient import TestClient
 from glimta.core.export import CSV_COLUMNS, export_filename, scan_to_csv, scan_to_json
 from glimta.core.scanner.mock import MockScanner
 from glimta.web.app import create_app
+
+#: sys.platform -> the source_platform of a mock scan on that machine: the
+#: mock says the platform it runs on. Spelled here, not taken from the code.
+MOCK_WORD = {"linux": "linux", "win32": "windows"}
 
 
 @pytest.fixture()
@@ -135,24 +140,27 @@ def _row_for(payload, bssid):
     raise AssertionError(f"{bssid} not in the export")
 
 
-def test_the_four_new_columns_are_appended_at_the_end():
-    assert CSV_COLUMNS[-4:] == (
-        "vendor",
-        "vendor_basis",
-        "station_count",
-        "channel_utilisation",
-    )
-    # Every column that existed before still sits where it did.
-    assert CSV_COLUMNS.index("source") == len(CSV_COLUMNS) - 5
+#: The column order is the file format: one may be added at the end, none moves.
+FIRST_25_COLUMNS = (
+    "ssid", "hidden", "bssid", "band", "channel", "channel_source", "freq_mhz", "width_mhz", "center_freq_mhz",
+    "center_freq2_mhz", "center_source", "signal_dbm", "encrypted", "security", "generation", "generation_ie",
+    "generation_ignored", "associated", "scanned_at", "interface", "source",
+    "vendor", "vendor_basis", "station_count", "channel_utilisation",
+)
+
+
+def test_later_columns_are_appended_and_the_earlier_ones_stay_where_they_were():
+    assert CSV_COLUMNS == (*FIRST_25_COLUMNS, "age_s")
 
 
 def test_the_header_row_carries_the_new_columns(payload):
     header = rows(scan_to_csv(payload))[0]
-    assert header[-4:] == [
+    assert header[-5:] == [
         "vendor",
         "vendor_basis",
         "station_count",
         "channel_utilisation",
+        "age_s",
     ]
     assert header == list(CSV_COLUMNS)
 
@@ -207,19 +215,19 @@ def test_json_export_is_the_cli_output(payload):
         "schema_version", "scanned_at", "interface", "source", "source_platform",
         "networks",
     }
-    assert "spectrum" not in data
+    assert {"spectrum", "ages", "elements"} <= set(payload) and not {"spectrum", "ages", "elements"} & set(data)
     assert data["networks"] == payload["networks"]
 
 
 def test_the_json_export_carries_the_source_platform(payload):
     """The export-contract field: every JSON scan export names the platform
-    its scanner ran on. Only "linux" exists today."""
-    assert json.loads(scan_to_json(payload))["source_platform"] == "linux"
+    its scanner ran on - here the mock's, the platform it runs on."""
+    assert json.loads(scan_to_json(payload))["source_platform"] == MOCK_WORD[sys.platform]
 
 
 def test_the_export_json_endpoint_carries_the_source_platform(client, payload):
     body = json.loads(client.get("/api/export.json").text)
-    assert body["source_platform"] == "linux"
+    assert body["source_platform"] == MOCK_WORD[sys.platform]
 
 
 def test_json_keeps_hidden_networks_null(payload):

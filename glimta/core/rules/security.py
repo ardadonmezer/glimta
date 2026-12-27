@@ -15,7 +15,6 @@ from collections import Counter
 from glimta.core.models import BAND_6, Network
 from glimta.core.rules.model import (
     NO_OWN_NETWORK,
-    OWN_NETWORK_HIDDEN,
     Result,
     Subject,
     computed,
@@ -71,8 +70,8 @@ def security_flags(n: Network) -> list[str]:
 
 
 def _own_or_reason(s: Subject) -> str | None:
-    if s.own_hidden:
-        return OWN_NETWORK_HIDDEN
+    if s.own_nameless:
+        return s.own_nameless
     if not s.own:
         return NO_OWN_NETWORK
     return None

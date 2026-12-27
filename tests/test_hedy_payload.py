@@ -7,6 +7,7 @@ the tokens of the network entries they talk about.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 from pathlib import Path
@@ -56,7 +57,7 @@ def test_the_version_and_the_keys():
     assert set(payload) == {"payload_version", "source_kind", "networks", "link", "findings"}
     findings = payload["findings"]
     assert set(findings) == {"rules_version", "subject", "results"}
-    assert findings["rules_version"] == 2
+    assert findings["rules_version"] == 5
     assert tuple(findings["results"]) == CATALOG
 
 
@@ -199,6 +200,7 @@ from glimta.core.hedy_payload import (  # noqa: E402
 )
 from glimta.core.models import ScanResult  # noqa: E402
 from glimta.core.rules import CATALOG_SERIES, CATALOG_WALK  # noqa: E402
+from glimta.core.snapshot_report import snapshot_aps  # noqa: E402
 from glimta.core.walktest_report import area_report  # noqa: E402
 from test_session_summary import A as S_A, B as S_B, D as S_D, E as S_E, X as S_X  # noqa: E402
 from test_session_summary import _session_scans  # noqa: E402
@@ -242,11 +244,12 @@ def test_the_session_payload():
     # The first and the last scan's times, local with the offset, to the minute (08:00:00Z .. +220 s, CEST).
     assert (payload["session"]["started_at"], payload["session"]["ended_at"]) == (
         "2026-09-29T10:00+02:00", "2026-09-29T10:03+02:00")
-    assert set(payload["session"]["scans"][0]) == {"index", "t_s", "local_hhmm", "connected_ap", "count"}
+    assert set(payload["session"]["scans"][0]) == {"index", "t_s", "local_hhmm", "connection", "connected_ap",
+                                                      "connected_aps", "count"}
     assert set(payload["session"]["aps"][0]) == {
         "ap", "token", "hidden", "bands_seen", "channels_seen", "seen", "scans", "first_seen_t_s",
         "last_seen_t_s", "absences", "channel_changes", "signal_min_dbm", "signal_max_dbm",
-        "signal_mean_dbm", "connected_in"}
+        "signal_mean_dbm", "connected_in", "connection_unknown_in"}
     assert set(payload["findings"]) == {"rules_version", "subject", "results", "series_subject"}
     assert tuple(payload["findings"]["results"]) == CATALOG + CATALOG_SERIES
     # scanned_at 08:00:00Z .. +220 s, in Stockholm (CEST).
@@ -265,6 +268,8 @@ def test_session_tokens_are_one_map():
     for ap in payload["session"]["aps"]:
         if ap["ap"] in net_tokens:
             assert ap["token"] == net_tokens[ap["ap"]]
+    for s in payload["session"]["scans"]:
+        assert s["connected_aps"] == ([s["connected_ap"]] if s["connected_ap"] else [])
     connected = [s["connected_ap"] for s in payload["session"]["scans"]]
     assert [mapping.aps[c] if c else None for c in connected] == [S_A, S_A, S_A, S_B, S_B, S_B, None]
     # Own network: the last scan's subject (link to A) and the series' (A's
@@ -277,6 +282,28 @@ def test_session_tokens_are_one_map():
     _only_bssids_in(mapping)
     absent = results["series.own_absent"]
     assert absent["status"] == "computed" or absent["reason"] != "no_own_network"
+
+
+def test_the_counts_of_a_walk_test_are_not_sent_known_or_unknown():
+    """The retry, failure and beacon sums stay on this machine, so an area
+    where they are unknown is sent byte for byte like one where they are 0."""
+    samples = [dataclasses.replace(_s(i), tx_retries=0, tx_failed=0, beacon_loss=0) for i in range(5)]
+    unknown = area_report([dataclasses.replace(s, associated_at_boottime_s=None) for s in samples])
+    assert unknown["reliability"]["tx_retries_delta"] is None
+    known = {**unknown, "reliability": area_report(samples)["reliability"]}
+    assert known["reliability"]["tx_retries_delta"] == 0
+    first, second = (json.dumps(build_walktest_payload({"room": r}, tz=timezone.utc)[0]) for r in (unknown, known))
+    assert first == second
+    assert "retries" not in first and "beacon_loss" not in first
+
+
+def test_the_drops_of_an_area_without_a_sample_are_sent_as_unknown():
+    payload, _ = build_walktest_payload({"room": area_report([]), "hall": area_report([_s(0)])}, tz=timezone.utc)
+    room, hall = payload["walktest"]["areas"]
+    assert room["connection"]["drops"] == {"count": None, "disconnected_s": None}
+    assert hall["connection"]["drops"] == {"count": 0, "disconnected_s": 0.0}
+    rows = payload["findings"]["results"]["walk.areas"]["value"]["areas"]
+    assert [row["drops"] for row in rows] == [None, 0]
 
 
 def test_a_given_mapping_is_reused():
@@ -311,7 +338,7 @@ def test_the_snapshot_payload():
                                               connection_end=connection)
     assert set(payload) == {"payload_version", "source_kind", "networks", "snapshot", "findings"}
     block = payload["snapshot"]
-    assert set(block) == {"started_at", "ended_at", "seen_basis", "n", "aps", "uncomputable", "connection_start",
+    assert set(block) == {"started_at", "ended_at", "seen_basis", "findings_basis", "n", "aps", "uncomputable", "connection_start",
                           "connection_end"}
     assert (block["seen_basis"], block["n"], block["uncomputable"]) == ("fresh", 2, None)
     assert set(block["aps"][0]) == {
@@ -325,6 +352,116 @@ def test_the_snapshot_payload():
     assert {a["ap"]: a["heard"] for a in block["aps"]}[home["ap"]] == 2
     _no_leaks(json.dumps(payload), names=["snap-home", "snap-other"], extra=["2026-09-29T10-00-00"])
     _only_bssids_in(mapping)
+
+
+def test_a_snapshot_says_that_its_findings_are_of_all_its_scans():
+    """Three access points in the scans, two in the last one: both lists and
+    the counts of the findings have the three, and the block says so. The
+    other kinds have one list and one count, and no such key."""
+    scans, connection = _snapshot()
+    scans[-1].networks[0].generation = 6
+    gone = dataclasses.replace(scans[0].networks[1], bssid=scans[0].networks[1].bssid[:-1] + "3", ssid="snap-gone", signal_dbm=-55.0)
+    for scan in scans[:2]:
+        scan.networks.append(dataclasses.replace(gone, last_seen_boottime_s=scan.networks[0].last_seen_boottime_s))
+    payload, _ = build_snapshot_payload(scans, "s", connection_end=connection)
+    block, results = payload["snapshot"], payload["findings"]["results"]
+    assert block["findings_basis"] == "all_scans"
+    heard = [ap["ap"] for ap in block["aps"]]
+    assert len(scans[-1].networks) == 2 and len(heard) == 3 and [n["ap"] for n in payload["networks"]] == heard
+    assert results["density.band"]["value"]["per_band"]["5"]["total"] == 3
+    assert sum(results["generation.connected"]["value"]["visible"].values()) == 3
+    for other in (build_scan_payload(scans[-1].networks)[0], build_session_payload(scans, tz=timezone.utc)[0]):
+        assert "findings_basis" not in json.dumps(other)
+
+
+@pytest.mark.parametrize("said, reason", [
+    ({"hidden": True}, "own_network_hidden"), ({"hidden": False}, "own_network_unnamed"),
+    # A snapshot written before the key existed does not say.
+    ({}, "own_network_unnamed"),
+])
+def test_the_snapshot_payload_of_a_connection_without_a_name(said, reason):
+    """The access point is not in the scans, so only the record can say it."""
+    scans, connection = _snapshot()
+    connection = {**connection, "bssid": connection["bssid"][:-1] + "3", "ssid": None, **said}
+    payload, mapping = build_snapshot_payload(scans, "s", connection_end=connection)
+    end, findings = payload["snapshot"]["connection_end"], payload["findings"]
+    assert set(end) == {"connected", "ap", "token", "band", "channel"}
+    assert findings["subject"]["own_token"] == end["token"] and mapping.ssids[end["token"]] is None
+    assert {row["reason"] for row in findings["results"].values() if (row.get("reason") or "").startswith("own_network")} == {reason}
+
+
+_THREE_NAMES = {"-01": ("shows-one", False), "-02": (None, True), "-03": (None, False)}
+
+
+def _entries_by_name():
+    """(the block, its network / access-point entries as {address: entry}) of
+    each kind of block, with one named, one hidden and one unnamed network."""
+    nets = [Network(bssid="02:00:00:00:02" + tail.replace("-", ":"), ssid=ssid, hidden=hidden, band="5", channel=36,
+                    freq_mhz=5180, width_mhz=20, center_freq_mhz=5180, signal_dbm=-60.0, last_seen_boottime_s=100.0)
+            for tail, (ssid, hidden) in _THREE_NAMES.items()]
+    scans = [ScanResult(networks=nets, interface="wlp2s0", source="iw:wlp2s0",
+                        scanned_at=f"2026-09-29T08:00:0{i}+00:00") for i in range(2)]
+    walk = area_report([_s(0)], nets)
+    for name, (payload, mapping), rows in (
+        ("scan", build_scan_payload(nets), lambda p: p["networks"]),
+        ("session networks", build_session_payload(scans, tz=timezone.utc), lambda p: p["networks"]),
+        ("session", build_session_payload(scans, tz=timezone.utc), lambda p: p["session"]["aps"]),
+        ("snapshot networks", build_snapshot_payload(scans, "s"), lambda p: p["networks"]),
+        ("snapshot", build_snapshot_payload(scans, "s"), lambda p: p["snapshot"]["aps"]),
+        ("walk test", build_walktest_payload({"a": walk}),
+         lambda p: p["walktest"]["areas"][0]["surroundings"]["networks"]),
+    ):
+        yield name, {mapping.aps[row["ap"]][-3:].replace(":", "-"): row for row in rows(payload)}
+
+
+def test_a_network_without_a_name_is_marked_on_its_own_entry_in_every_block():
+    """Marked: no name and nothing says hidden. A named or a hidden network
+    has no such key at all, and nothing else about an entry changes."""
+    blocks = dict(_entries_by_name())
+    assert len(blocks) == 6
+    for name, entries in blocks.items():
+        assert {tail: entry.get("unnamed", "no key") for tail, entry in entries.items()} == {
+            "-01": "no key", "-02": "no key", "-03": True}, name
+        assert set(entries["-03"]) - {"unnamed"} == set(entries["-02"]) == set(entries["-01"]), name
+        assert [entries[tail]["hidden"] for tail in _THREE_NAMES] == [False, True, False], name
+
+
+def test_a_network_around_a_walk_test_says_whether_it_is_hidden():
+    """True or false on every entry, from a closing scan and from a closing
+    snapshot. A row that does not say it (an older walk) is not called hidden."""
+    nets = [dataclasses.replace(_net_without_name(i, hidden), ssid=ssid, last_seen_boottime_s=9.0)
+            for i, (ssid, hidden) in enumerate(_THREE_NAMES.values())]
+    scans = [ScanResult(networks=nets, scanned_at=f"2026-09-29T08:00:0{i}+00:00") for i in range(2)]
+    silent = area_report([_s(0)], nets)
+    for row in silent["surroundings"]["networks"]:
+        row.pop("hidden", None)
+    for report, said in ((area_report([_s(0)], nets), [False, True, False]),
+                         (area_report([_s(0)], snapshot_aps=snapshot_aps(scans, "s")), [False, True, False]),
+                         (silent, [False, False, False])):
+        payload, mapping = build_walktest_payload({"a": report})
+        rows = {mapping.aps[row["ap"]]: row["hidden"] for row in payload["walktest"]["areas"][0]["surroundings"]["networks"]}
+        assert [rows[n.bssid] for n in nets] == said
+
+
+def test_the_marked_entries_are_as_many_as_the_unnamed_count():
+    scans = [_net_without_name(i, hidden) for i, hidden in enumerate((True, False, False))]
+    payload, _ = build_scan_payload(scans)
+    counted = payload["findings"]["results"]["density.band"]["value"]["per_band"]["5"]
+    assert (counted["unnamed"], counted["hidden"]) == (2, 1)
+    assert sum(entry.get("unnamed", False) for entry in payload["networks"]) == counted["unnamed"]
+
+
+def _net_without_name(i, hidden):
+    return Network(bssid=f"02:00:00:00:03:0{i}", ssid=None, hidden=hidden, band="5", channel=36, freq_mhz=5180,
+                   width_mhz=20, center_freq_mhz=5180, signal_dbm=-60.0)
+
+
+def test_an_older_snapshot_of_a_network_its_scans_call_hidden():
+    scans, connection = _snapshot()
+    for scan in scans:
+        scan.networks[0].ssid, scan.networks[0].hidden = None, True
+    payload, _ = build_snapshot_payload(scans, "s", connection_end={**connection, "ssid": None})
+    assert payload["findings"]["results"]["own.summary"]["reason"] == "own_network_hidden"
 
 
 def test_area_tokens_continue_across_walktests_in_one_conversation():
@@ -376,7 +513,7 @@ def test_the_walktest_payload():
     drop = next(e for e in payload["walktest"]["areas"][1]["events"] if e["kind"] == "drop")
     assert (mapping.aps[drop["from_ap"]], mapping.aps[drop["to_ap"]]) == (A_W, A_W)
     net = payload["walktest"]["areas"][1]["surroundings"]["networks"][0]
-    assert set(net) == {"token", "ap", "band", "channel", "signal_dbm", "heard_count", "same_channel"}
+    assert set(net) == {"token", "ap", "hidden", "band", "channel", "signal_dbm", "heard_count", "same_channel"}
     results = payload["findings"]["results"]
     assert tuple(results) == CATALOG_WALK
     assert results["walk.roams"]["value"]["roams"][0]["area"] == "area_1"
@@ -475,7 +612,8 @@ def test_no_block_sends_seconds():
              blocks[2]["snapshot"]["started_at"], blocks[2]["snapshot"]["ended_at"], blocks[3]["walktest"]["started_at"]]
     assert all(_LOCAL_TIME.fullmatch(t) for t in times), times
     # ... while a session's per-scan times stay as they were.
-    assert set(blocks[1]["session"]["scans"][0]) == {"index", "t_s", "local_hhmm", "connected_ap", "count"}
+    assert set(blocks[1]["session"]["scans"][0]) == {"index", "t_s", "local_hhmm", "connection", "connected_ap",
+                                                      "connected_aps", "count"}
 
 
 # --- which card took the record ---------------------------------------------------------------
@@ -628,6 +766,16 @@ def test_a_value_outside_the_closed_set_under_a_closed_key_is_a_leak(key):
     with pytest.raises(PayloadLeak) as info:
         check_payload(_block(key, "Kitchen"), mapping)
     assert info.value.what == "a name"
+
+
+@pytest.mark.parametrize("key", ["center_source", "ie"])
+def test_a_network_named_like_the_word_of_an_android_file_refuses_no_payload(key):
+    word = "android-framework"
+    mapping = Mapping()
+    mapping.token_for_ssid(word)
+    check_payload(_block(key, word), mapping)
+    with pytest.raises(PayloadLeak):
+        check_payload(_block("channel_source", word), mapping)
 
 
 def test_every_closed_set_is_built_from_strings_and_is_not_empty():

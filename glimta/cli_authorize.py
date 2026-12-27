@@ -59,10 +59,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         authorize.request_via_pkexec(args.action)
     except authorize.AuthorizeCommandFailed as exc:
-        print(
-            t("cli.error_prefix", message=messages.describe_authorize_failure(exc)),
-            file=sys.stderr,
-        )
+        # The failure's id and plain values (authorize.failure_reason) are
+        # what the message layer words.
+        message = messages.describe_authorize_failure(*authorize.failure_reason(exc))
+        print(t("cli.error_prefix", message=message), file=sys.stderr)
         return 1
 
     if args.action == "grant":

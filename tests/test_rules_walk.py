@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from glimta.core.models import Network
 from glimta.core.rules import CATALOG_WALK, evaluate_walktest
 from glimta.core.walktest_report import area_report
@@ -201,11 +203,20 @@ def test_areas():
     assert (rows["banyo"]["class"], rows["banyo"]["drops"], rows["banyo"]["signal_mean_dbm"]) == ("weak", 1, -78.0)
 
 
-def test_a_hidden_own_network_and_a_picked_one():
-    hidden = _walk(("salon", _run_of(A, 0, 10, ssid=None), [_net(B, -60.0)]))
-    assert hidden["walk.drop_instead_of_roam"].reason == "own_network_hidden"
-    assert hidden["walk.sticky"].reason == "own_network_hidden"
-    assert hidden["walk.areas"].status == "computed"
+@pytest.mark.parametrize("hidden, reason", [
+    (True, "own_network_hidden"), (False, "own_network_unnamed"),
+    # A line of an older samples.jsonl does not say.
+    (None, "own_network_unnamed"),
+])
+def test_an_own_network_without_a_name(hidden, reason):
+    samples = [replace(s, hidden=hidden) for s in _run_of(A, 0, 10, ssid=None)]
+    r = _walk(("salon", samples, [_net(B, -60.0)]))
+    assert r["walk.drop_instead_of_roam"].reason == reason
+    assert r["walk.sticky"].reason == reason
+    assert r["walk.areas"].status == "computed"
+
+
+def test_a_picked_own_network():
     never = [_s(i, connected=False) for i in range(5)]
     picked = evaluate_walktest({"salon": area_report(never, scan_networks=[_net(B, -60.0)])},
                                picked_ssid="home")

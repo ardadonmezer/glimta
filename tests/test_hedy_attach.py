@@ -69,8 +69,12 @@ def _net(bssid, ssid, signal=-55.0, channel=36, band="5", last_seen=0.0):
                    last_seen_boottime_s=last_seen)
 
 
-def _scan(at: datetime, networks, interface="wlp2s0") -> ScanResult:
-    return ScanResult(networks=networks, interface=interface, source=f"iw:{interface}",
+#: The card the records below were taken on.
+CARD = "wlp2s0"
+
+
+def _scan(at: datetime, networks, interface=None) -> ScanResult:
+    return ScanResult(networks=networks, interface=interface or CARD, source=f"iw:{interface or CARD}",
                       scanned_at=at.isoformat(timespec="seconds"))
 
 
@@ -118,7 +122,7 @@ def write_snapshot(site_id, area_id, started=datetime(2026, 9, 29, 11, 0, 0), sc
         started_at=started_at or start.isoformat(timespec="seconds"),
         ended_at=None if status == "running" else (start + timedelta(seconds=30)).isoformat(timespec="seconds"),
         status=status, abort_reason=None, planned_scans=warmup + scans, warmup_scans=warmup,
-        scan_count=scans, formats=["json"], interface="wlp2s0", source_platform="linux", device_label=None)
+        scan_count=scans, formats=["json"], interface=CARD, source_platform="linux", device_label=None)
     write_snapshot_meta(folder, meta)
     return folder.name
 
@@ -131,13 +135,14 @@ def _sample(at: datetime, bssid=HOME_AP, ssid="Ev Agi", signal=-55.0) -> WalkSam
 
 
 def write_walktest(site_id, area_ids, started=datetime(2026, 9, 29, 12, 0, 0), status="done", started_at=None,
-                   roam_ssid="Ev Agi"):
+                   roam_ssid="Ev Agi", without=()):
+    """Eight samples 5 s apart in each area; those numbered in `without` are not taken."""
     folder = create_walktest_dir(site_id, started)
     start = started.replace(tzinfo=timezone.utc)
     for n, area_id in enumerate(area_ids):
         area_dir = create_walktest_area_dir(folder, area_id)
         area_start = start + timedelta(minutes=2 * n)
-        for i in range(8):
+        for i in (i for i in range(8) if i not in without):
             # the second area roams to the neighbour's AP half way
             bssid = NEIGHBOUR_AP if (n == 1 and i >= 4) else HOME_AP
             append_walk_sample(area_dir, _sample(area_start + timedelta(seconds=5 * i), bssid=bssid,
@@ -151,7 +156,7 @@ def write_walktest(site_id, area_ids, started=datetime(2026, 9, 29, 12, 0, 0), s
     write_walktest_meta(folder, WalktestMeta(
         walktest_id=folder.name, site_id=site_id, started_at=started_at or start.isoformat(timespec="seconds"),
         ended_at=(start + timedelta(minutes=5)).isoformat(timespec="seconds"), status=status,
-        interface="wlp2s0", planned_areas=list(area_ids), area_status={a: "done" for a in area_ids},
+        interface=CARD, planned_areas=list(area_ids), area_status={a: "done" for a in area_ids},
         capture_mode="single", duration_cap_s=600.0))
     return folder.name
 
@@ -162,11 +167,70 @@ def server(monkeypatch, licence_server):
     return licence_server
 
 
+#: Windows: the zones local_zone pins, in the POSIX form the C runtime reads
+#: from its own TZ. The runtime knows only US daylight-saving dates, so each
+#: pin is checked against the zone database at the instants used here.
+#: The string sets the runtime's standard offset, its daylight flag and its
+#: zone names, but not its daylight bias (how far summer time moves the
+#: clock): that keeps the value the process had - one hour where the
+#: machine's own zone has summer time, 0 where it has none (a hosted runner
+#: in UTC), which puts summer time an hour off. So the pin sets the bias to
+#: one hour itself and puts back the value it found.
+_CRT_ZONES = {"Europe/Stockholm": "CET-1CEST", "America/New_York": "EST5EDT"}
+_ZONE_CHECKS = (T0, datetime(2026, 7, 15, 10, 0, 0, tzinfo=timezone.utc),
+                datetime(2027, 1, 15, 10, 0, 0, tzinfo=timezone.utc))
+
+
+def _ucrt():
+    """ucrtbase, the C runtime whose localtime Python's astimezone() uses,
+    with the calls the pin makes typed, and its daylight bias in seconds:
+    the cell its own accessor __dstbias() points at."""
+    import ctypes
+
+    ucrt = ctypes.CDLL("ucrtbase")
+    ucrt._wputenv_s.argtypes = (ctypes.c_wchar_p, ctypes.c_wchar_p)
+    ucrt._wgetenv.argtypes = (ctypes.c_wchar_p,)
+    ucrt._wgetenv.restype = ctypes.c_wchar_p
+    ucrt.__dstbias.restype = ctypes.POINTER(ctypes.c_long)
+    return ucrt, ucrt.__dstbias().contents
+
+
+def _crt_local_zone():
+    """local_zone where there is no time.tzset() (Windows): the C runtime's
+    TZ is set and its _tzset() called - ucrtbase, whose localtime Python's
+    astimezone() uses - and its daylight bias set to one hour. TZ, what
+    _tzset() derives from it and the bias are restored after the test, also
+    when the test raised."""
+    from zoneinfo import ZoneInfo
+
+    ucrt, bias = _ucrt()
+    before, bias_before = ucrt._wgetenv("TZ") or "", bias.value
+
+    def pin(name):
+        assert ucrt._wputenv_s("TZ", _CRT_ZONES[name]) == 0
+        ucrt._tzset()
+        bias.value = -3600
+        for at in _ZONE_CHECKS:
+            assert at.astimezone().utcoffset() == at.astimezone(ZoneInfo(name)).utcoffset(), (name, at)
+
+    try:
+        yield pin
+    finally:
+        ucrt._wputenv_s("TZ", before)
+        # With TZ unset, _tzset() reads the machine's own zone and its bias
+        # again, so the bias found is put back after it, not before.
+        ucrt._tzset()
+        bias.value = bias_before
+
+
 @pytest.fixture()
 def local_zone():
     """Pins this process's local zone: local_zone("Europe/Stockholm"). TZ and
     time.tzset() are restored after the test, so the machine's own zone and
     today's date no longer decide what a test sees."""
+    if not hasattr(time, "tzset"):
+        yield from _crt_local_zone()
+        return
     patch = pytest.MonkeyPatch()
 
     def pin(name):
@@ -260,6 +324,61 @@ def test_session_times_take_each_instants_own_offset(api, server, local_zone, zo
     assert session["ended_at"] == f"2027-01-15T{january[0]}{january[1]}"
 
 
+@pytest.mark.windows_only(reason="__dstbias: the Windows C runtime's daylight bias (ucrtbase)")
+def test_a_pinned_zone_does_not_take_the_daylight_bias_of_the_machines_own_zone():
+    """Where the machine's own zone has no summer time (a hosted runner in
+    UTC) the C runtime's daylight bias is 0, and a pin that left it there put
+    summer time an hour off. Here the bias is put to 0 first: each zone pinned
+    through the fixture's own code then gives the zone database's offsets at
+    the fixture's check instants, and TZ and the bias are what they were
+    once the fixture is torn down."""
+    from zoneinfo import ZoneInfo
+
+    ucrt, bias = _ucrt()
+    tz_found, bias_found = ucrt._wgetenv("TZ"), bias.value
+    try:
+        for name in _CRT_ZONES:
+            bias.value = 0
+            steps = _crt_local_zone()
+            next(steps)(name)
+            offsets = [at.astimezone().utcoffset() for at in _ZONE_CHECKS]
+            assert offsets == [at.astimezone(ZoneInfo(name)).utcoffset() for at in _ZONE_CHECKS], name
+            next(steps, None)
+            assert (ucrt._wgetenv("TZ"), bias.value) == (tz_found, 0), name
+    finally:
+        ucrt._wputenv_s("TZ", tz_found or "")
+        ucrt._tzset()
+        bias.value = bias_found
+
+
+@pytest.mark.windows_only(reason="__dstbias: the Windows C runtime's daylight bias (ucrtbase)")
+def test_the_zone_pin_puts_tz_and_the_bias_back_also_when_the_test_raised():
+    """The fixture's teardown, driven by hand: after a test that ended and
+    after one that raised, TZ and the daylight bias are what they were
+    before the fixture - from a bias of 0, which the pin changes, and from
+    the one the process had."""
+    ucrt, bias = _ucrt()
+    tz_found, bias_found = ucrt._wgetenv("TZ"), bias.value
+    try:
+        for start in (0, bias_found):
+            for name in _CRT_ZONES:
+                bias.value = start
+                ended = _crt_local_zone()
+                next(ended)(name)
+                assert bias.value == -3600
+                next(ended, None)
+                assert (ucrt._wgetenv("TZ"), bias.value) == (tz_found, start), (start, name)
+                raised = _crt_local_zone()
+                next(raised)(name)
+                with pytest.raises(LookupError):
+                    raised.throw(LookupError("the test failed"))
+                assert (ucrt._wgetenv("TZ"), bias.value) == (tz_found, start), (start, name)
+    finally:
+        ucrt._wputenv_s("TZ", tz_found or "")
+        ucrt._tzset()
+        bias.value = bias_found
+
+
 def test_a_single_scan_says_when_it_was_taken(api, server):
     """A recorded scan and the live one both carry "scanned_at", the
     scan's own time in the machine's zone with its offset."""
@@ -323,11 +442,11 @@ def test_records_name_the_card_that_took_them(server, site):
     """On a machine that has the card (the two-card desk: wlp2s0 is card_1)
     every kind of record carries its token, and the token is an adapter of
     the request's own capability object."""
-    from glimta.core.scanner.mock import fixtures_dir
+    from fixture_files import FIXTURES
 
     activated()
-    desk = TestClient(create_app(MockScanner(dev_fixture=fixtures_dir() / "ax210-ax56-iw-dev-paired.txt",
-                                             phy_fixture=fixtures_dir() / "ax210-ax56-iw-phy-paired.txt")))
+    desk = TestClient(create_app(MockScanner(dev_fixture=FIXTURES / "ax210-ax56-iw-dev-paired.txt",
+                                             phy_fixture=FIXTURES / "ax210-ax56-iw-phy-paired.txt")))
     site_id, salon, mutfak = site
     session_id = write_session(scans=3)
     attaches = [
@@ -342,6 +461,37 @@ def test_records_name_the_card_that_took_them(server, site):
         assert block["card"] == "card_1", attach["kind"]
         assert "6" in _cards_of(body)["card_1"]["bands"]   # the 6 GHz card, by the object's own numbering
         assert_private(body)                               # ... and still no interface name anywhere
+
+
+@pytest.mark.parametrize("same_process", [True, False])
+def test_records_with_a_label_name_their_card_only_to_the_process_that_wrote_them(
+        server, site, tmp_path, monkeypatch, same_process):
+    """The files say "card 1"; which card that is, only the process that
+    wrote them knows."""
+    from glimta.core import card_label
+
+    card = "wlx" + "02" * 6
+    monkeypatch.setattr("test_hedy_attach.CARD", card)
+    dev = tmp_path / "dev.txt"
+    dev.write_text(f"phy#0\n\tInterface wlan0\n\t\tifindex 3\n\t\ttype managed\n"
+                   f"\tInterface {card}\n\t\tifindex 4\n\t\ttype managed\n")
+    activated()
+    desk = TestClient(create_app(MockScanner(dev_fixture=dev)))
+    site_id, salon, mutfak = site
+    session_id = write_session(scans=3)
+    attaches = [
+        {"kind": "scan", "ref": f"local:{session_id}/2"},
+        {"kind": "session", "ref": f"local:{session_id}"},
+        {"kind": "snapshot", "site_id": site_id, "area_id": salon, "snapshot_id": write_snapshot(site_id, salon)},
+        {"kind": "walktest", "site_id": site_id, "walktest_id": write_walktest(site_id, [salon, mutfak])},
+    ]
+    if not same_process:
+        monkeypatch.setattr(card_label, "FILES", card_label.WrittenFiles())
+    token = desk.app.state.hedy._cards()[card]
+    for attach in attaches:
+        _, body = turn(desk, server, attach)
+        assert body["conversation"][0]["data"]["card"] == (token if same_process else None), attach["kind"]
+        assert_private(body, (card,))
 
 
 @pytest.mark.parametrize("scans", [0, 1])
@@ -410,9 +560,9 @@ def test_a_session_with_a_broken_meta_is_unreadable(api, server):
 
 def test_a_snapshot_reads_as_the_snapshots_page_reads_it(api, server, site):
     """The warm-up scan is detection_rate's reference frame, exactly as on
-    the Snapshots page (area_report): N is the meta's scan_count, and the
-    networks and findings are the last measurement scan's - the warm-up's
-    own AP is not among them."""
+    the Snapshots page (area_report): N is the meta's scan_count. The networks
+    and the findings are of the page's access points, so one that only the
+    warm-up listed is among them: heard in none of the N, without a signal."""
     site_id, salon, _ = site
     snapshot_id = write_snapshot(site_id, salon, scans=3, warmup=1)
     view, body = turn(api, server, {"kind": "snapshot", "site_id": site_id, "area_id": salon,
@@ -423,8 +573,9 @@ def test_a_snapshot_reads_as_the_snapshots_page_reads_it(api, server, site):
     assert all(ap["scans"] == 3 for ap in block["snapshot"]["aps"])
     mapping = hedy_store.load(view["id"]).mapping
     warmup_token = next(t for t, b in mapping.aps.items() if b == WARMUP_AP)
-    assert warmup_token not in json.dumps(block["networks"]) and warmup_token not in json.dumps(block["findings"])
-    assert len(block["networks"]) == 2
+    assert [n["ap"] for n in block["networks"]] == [ap["ap"] for ap in block["snapshot"]["aps"]]
+    assert {n["ap"]: n["signal_dbm"] for n in block["networks"]}[warmup_token] is None
+    assert sum(b["total"] for b in block["findings"]["results"]["density.band"]["value"]["per_band"].values()) == 3
     # present in the table at the warm-up, never freshly heard: 0/N, as the page shows it
     assert {ap["ap"]: ap["heard"] for ap in block["snapshot"]["aps"]}[warmup_token] == 0
     # When it was taken is sent; the snapshot id - a folder name - is not.
@@ -434,7 +585,7 @@ def test_a_snapshot_reads_as_the_snapshots_page_reads_it(api, server, site):
     assert block["snapshot"]["ended_at"] == block["snapshot"]["started_at"]
     assert_private(body, extra=(snapshot_id,))
     card = view["items"][0]["data"]
-    assert card["kind"] == "snapshot"
+    assert card["kind"] == "snapshot" and card["network_count"] == 3
     assert card["ref"] == {"site_id": site_id, "area_id": salon, "snapshot_id": snapshot_id}
     assert (card["area_name"], card["scan_count"]) == ("Ayse'nin odasi", 3)
     assert card["started_at"] == "2026-09-29T11:00:00+00:00"

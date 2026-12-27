@@ -1,0 +1,17 @@
+Connected to 02:00:00:00:00:05 (on wifi7)
+	SSID: bvj
+	Link 0 BSSID 02:00:00:00:00:06
+		freq: 2412.0
+	Link 1 BSSID 02:00:00:00:00:07
+		freq: 5500.0
+	Link 2 BSSID 02:00:00:00:00:08
+		freq: 6295.0
+MLD 02:00:00:00:00:05 stats:
+	RX: 176224 bytes (685 packets)
+	TX: 34937 bytes (200 packets)
+	signal: -69 dBm
+	rx bitrate: 34.4 MBit/s EHT-MCS 1 EHT-NSS 2 EHT-GI 0
+	tx bitrate: 86.0 MBit/s EHT-MCS 7 EHT-NSS 1 EHT-GI 0
+	bss flags: 
+	dtim period: 1
+	beacon int: 200

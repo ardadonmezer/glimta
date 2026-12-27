@@ -23,12 +23,15 @@ import unicodedata
 
 from glimta import i18n, messages
 from glimta.i18n import t
+from glimta.core import export, scan_age
+from glimta.core.card_label import without_card_names
 from glimta.core.models import Network, ScanResult
+from glimta.core.models.frequency import band_for_freq, channel_for_freq
 from glimta.core.models.link import Link
+from glimta.core.scanner.choice import ScannerSettings, build_scanner, mock_default_fixture, scan_via_options
 from glimta.core.scanner.errors import ScannerError
-from glimta.core.scanner.mock import DEFAULT_SCAN_FIXTURE, MockScanner
-from glimta.core.scanner.real import DEFAULT_SCAN_VIA, SCAN_VIA, RealScanner
 from glimta.core.sorting import sort_networks
+from glimta.version import version
 
 
 #: The command's own name, not text: it is what the user types.
@@ -36,7 +39,7 @@ PROG = "glimta-scan"
 
 # Column ORDER is code; only the labels are translated.
 TABLE_COLUMNS = ("ssid", "bssid", "band", "channel", "width", "signal",
-                 "security", "generation")
+                 "security", "generation", "age")
 INTERFACE_COLUMNS = ("interface", "phy", "type", "bands", "connected_ssid", "channel")
 
 
@@ -50,10 +53,11 @@ def build_parser() -> argparse.ArgumentParser:
         prog=PROG,
         description=t("cli.scan.description"),
     )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {version()}")
     parser.add_argument(
         "--mock",
         action="store_true",
-        help=t("cli.help.mock", default=DEFAULT_SCAN_FIXTURE),
+        help=t("cli.help.mock", default=mock_default_fixture()),
     )
     parser.add_argument(
         "--fixture",
@@ -75,12 +79,15 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="NAME",
         help=t("cli.help.link_interface"),
     )
-    parser.add_argument(
-        "--scan-via",
-        choices=SCAN_VIA,
-        default=DEFAULT_SCAN_VIA,
-        help=t("cli.help.scan_via", default=DEFAULT_SCAN_VIA),
-    )
+    # The scan routes of this platform's scanner, and its default.
+    routes = scan_via_options()
+    if routes is not None:
+        parser.add_argument(
+            "--scan-via",
+            choices=routes.choices,
+            default=routes.default,
+            help=t("cli.help.scan_via", default=routes.default),
+        )
     parser.add_argument("--lang", metavar="CODE", help=t("cli.help.lang"))
     parser.add_argument("--json", action="store_true", help=t("cli.help.json"))
     parser.add_argument(
@@ -134,6 +141,27 @@ def _signal_cell(network: Network) -> str:
     return f"{network.signal_dbm:g}"
 
 
+def _age_text(age_s: float | None) -> str:
+    """How long before the scan was read an entry was last updated: "3 s",
+    "2 min", or the unknown sign. How it is counted is glimta.core.scan_age's;
+    the page writes the same answer with the same two keys (ageText in
+    index.html)."""
+    age = scan_age.written_age(age_s)
+    if age is None:
+        return t("cell.unknown")
+    if age.unit == scan_age.MINUTES:
+        return t("cell.age_minutes", minutes=age.count)
+    return t("cell.age_seconds", seconds=age.count)
+
+
+def _mostly_old_note(networks: list[Network]) -> str | None:
+    """The note on stderr about a scan whose entries are mostly old, or None
+    when there is nothing to say."""
+    if not scan_age.is_mostly_old(networks):
+        return None
+    return t("cli.warn.scan_mostly_old", age=_age_text(scan_age.OLD_AFTER_S))
+
+
 def display_width(text: str) -> int:
     """How many terminal cells ``text`` takes: East Asian Wide and Fullwidth
     characters (CJK, most emoji) two, combining marks and format characters
@@ -177,6 +205,7 @@ def render_table(networks: list[Network]) -> str:
             _signal_cell(n),
             _security_cell(n),
             _generation_cell(n),
+            _age_text(n.age_s),
         ]
         for n in networks
     ]
@@ -229,13 +258,14 @@ def render_link(link: Link) -> str:
         )
 
     labels = {field: t(f"link.label.{field}") for field in (
-        "ssid", "bssid", "interface", "band", "channel", "freq", "signal",
+        "ssid", "bssid", "links", "mld_address", "interface", "band", "channel", "freq", "signal",
         "signal_avg", "rx_bitrate", "tx_bitrate", "rx_counters", "tx_counters",
         "bss_flags", "dtim", "beacon", "source",
     )}
     rows: list[tuple[str, str]] = [
         (labels["ssid"], t("cell.hidden") if link.hidden else _cell(link.ssid)),
         (labels["bssid"], _cell(link.bssid)),
+        *_multi_link_rows(link, labels),
         (labels["interface"], _cell(link.interface)),
         (labels["band"], _cell(band_label(link.band))),
         (labels["channel"], _cell(link.channel)),
@@ -280,6 +310,18 @@ def render_link(link: Link) -> str:
     return "\n".join(f"{label.ljust(width)}  {value}" for label, value in rows)
 
 
+def _multi_link_rows(link: Link, labels: dict[str, str]) -> list[tuple[str, str]]:
+    """The rows only a multi-link connection has: its links, one line each
+    under one label, and the address of the connection as a whole, which is no
+    BSSID and stands under its own label."""
+    if link.mld_address is None:
+        return []
+    lines = [t("link.link_row", id=_cell(part.link_id), band=_cell(band_label(band_for_freq(part.freq_mhz))),
+               ch=_cell(channel_for_freq(part.freq_mhz)), bssid=part.bssid) for part in link.links]
+    first, *rest = lines or [t("cell.unknown")]
+    return [(labels["links"], first), *(("", line) for line in rest), (labels["mld_address"], link.mld_address)]
+
+
 def _counters_cell(byte_count: int | None, packets: int | None) -> str:
     if byte_count is None or packets is None:
         return t("cell.unknown")
@@ -308,9 +350,9 @@ def main(argv: list[str] | None = None) -> int:
     i18n.use(args.lang)
     # The CLI's voice is the sentence it prints on stderr (messages.describe,
     # below). Core logs the same failures for a server's log - a parser that
-    # raised, with its traceback (glimta.core.scanner.base.parsed) - and
-    # with no handler configured, logging's last-resort handler would print
-    # that traceback on the terminal, above the sentence. A NullHandler on
+    # raised, as one line (glimta.core.scanner.iwtext.parsed) - and with no
+    # handler configured, logging's last-resort handler would print that
+    # line on the terminal, above the sentence. A NullHandler on
     # the "glimta" logger is the one configuration this program makes:
     # nothing of the log reaches the terminal, the sentence does.
     logging.getLogger("glimta").addHandler(logging.NullHandler())
@@ -318,16 +360,20 @@ def main(argv: list[str] | None = None) -> int:
     if (args.fixture or args.link_fixture) and not args.mock:
         parser.error(t("cli.fixture_needs_mock"))
 
-    scanner = (
-        MockScanner(scan_fixture=args.fixture, link_fixture=args.link_fixture)
-        if args.mock
-        else RealScanner(scan_via=args.scan_via)
-    )
-
     try:
+        # Built inside the try: a platform with no scanner is said like any
+        # other scanner failure, with its own exit code.
+        scanner = build_scanner(
+            ScannerSettings(scan_fixture=args.fixture, link_fixture=args.link_fixture,
+                            scan_via=getattr(args, "scan_via", None)),
+            mock=args.mock,
+        )
+
         if args.list_interfaces:
             interfaces = scanner.interfaces()
             if args.json:
+                # The card's own name, not its label (glimta.core.card_label):
+                # this is not a scan file, and the name is what --interface takes.
                 json.dump(
                     {"interfaces": [i.to_dict() for i in interfaces]},
                     sys.stdout,
@@ -348,7 +394,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(t("cli.warn.interface_not_link"), file=sys.stderr)
             link = scanner.link(args.link_interface)
             if args.json:
-                json.dump(link.to_dict(), sys.stdout, indent=2, ensure_ascii=False)
+                json.dump(without_card_names(link.to_dict()), sys.stdout, indent=2, ensure_ascii=False)
                 sys.stdout.write("\n")
             else:
                 print(render_link(link))
@@ -356,8 +402,10 @@ def main(argv: list[str] | None = None) -> int:
 
         result = scanner.scan(args.interface)
     except ScannerError as exc:
+        reading_the_link = args.link and not args.list_interfaces
+        describe = messages.describe_link if reading_the_link else messages.describe
         print(
-            t("cli.error_prefix", message=messages.describe(exc)),
+            t("cli.error_prefix", message=describe(exc)),
             file=sys.stderr,
         )
         return exc.exit_code
@@ -366,10 +414,23 @@ def main(argv: list[str] | None = None) -> int:
 
     if result.interface is None:
         print(t("cli.warn.no_interface"), file=sys.stderr)
+    # A scan that did not go the scanner's preferred way (scan_via auto)
+    # may have asked for a password: said, with the reason, on stderr -
+    # with --json too, where stdout carries JSON only. Which sentence, and
+    # whether there is one at all, is the message layer's answer
+    # (messages.scan_route_note): a route with no reason needs no note.
+    route = scanner.last_route
+    note = messages.scan_route_note(route.reason, result.interface) if route is not None else None
+    # Which way the results were read is said the same way, and only when it
+    # was not the scanner's preferred one. So is a scan whose entries are
+    # mostly old: the table shows the ages and marks none of them.
+    for line in (note, messages.scan_text_note(scanner.last_scan_read_text),
+                 _mostly_old_note(result.networks)):
+        if line is not None:
+            print(line, file=sys.stderr)
 
     if args.json:
-        json.dump(result.to_dict(), sys.stdout, indent=2, ensure_ascii=False)
-        sys.stdout.write("\n")
+        sys.stdout.write(export.scan_to_json(result.to_record()))
     else:
         print(render_table(result.networks))
         print()

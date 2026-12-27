@@ -61,8 +61,9 @@ Description: Simple, honest WiFi scanning and analysis for Linux
  is shown as unknown rather than guessed or interpolated.
  .
  The interface is a local web page, served on 127.0.0.1 and opened in your
- browser; there is also a command-line scanner. Scanning needs privilege, and
- Glimta asks for it through polkit rather than installing a sudoers rule.
+ browser; there is also a command-line scanner. Where NetworkManager manages
+ the WiFi card, scans go through it and need no password; elsewhere Glimta asks
+ for the privilege through polkit rather than installing a sudoers rule.
 
 # A separate binary package, not a Recommends on glimta, because APT installs
 # Recommends by default: a Recommends would drag the whole GUI stack -

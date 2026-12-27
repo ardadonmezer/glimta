@@ -19,6 +19,8 @@ import json
 from pathlib import Path
 from typing import Callable, TypeVar
 
+from glimta.core.inplace import read_text
+
 #: Every code a broken record can carry, in the order a reader meets them.
 RECORD_CODES = (
     "record_missing",        # the file is not there (an orphan directory)
@@ -48,7 +50,9 @@ def load_meta(
     the code (``record_missing``) is what tells the two apart.
     """
     try:
-        raw = path.read_text(encoding="utf-8")
+        # inplace.read_text: on Windows a read that meets a writer replacing
+        # the file waits for it (briefly) instead of reading as unreadable.
+        raw = read_text(path, encoding="utf-8")
     except FileNotFoundError as exc:
         raise broken(f"unreadable: {exc}", "record_missing") from exc
     except (OSError, ValueError) as exc:  # ValueError: not UTF-8

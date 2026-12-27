@@ -11,6 +11,8 @@ All three: Group cipher CCMP, Pairwise ciphers CCMP.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from glimta.core.models import Network
 from glimta.core.models.link import Link
 from glimta.core.rules import evaluate_scan
@@ -41,6 +43,9 @@ def test_no_own_network_and_a_hidden_one():
     hidden = [_net("aa", ssid=None)]
     r = evaluate_scan(hidden, _link("aa", ssid=None)).results
     assert r["security.own"].reason == r["security.consistency"].reason == "own_network_hidden"
+    unnamed = replace(hidden[0], hidden=False)
+    r = evaluate_scan([unnamed], replace(_link("aa", ssid=None), hidden=False)).results
+    assert r["security.own"].reason == r["security.consistency"].reason == "own_network_unnamed"
 
 
 # --- synthetic -----------------------------------------------------------------

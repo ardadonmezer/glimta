@@ -15,7 +15,8 @@ import pytest
 from glimta.core.models import Network
 from glimta.core.models.link import Bitrate, Link
 from glimta.core.rules import CATALOG_R1, evaluate_scan
-from glimta.core.scanner.phy_parser import PhyBands, PhyChannel, parse_iw_phy
+from glimta.core.models.phy import PhyBands, PhyChannel
+from glimta.core.scanner.phy_parser import parse_iw_phy
 from test_rules_foundation import scan_and_link
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
@@ -385,3 +386,43 @@ def test_no_generation_ie_stays_unknown():
     bss = _net(generation=None, generation_basis={"ie": "no-generation-ie", "ignored": None})
     r = _one("generation.connected", [bss], _link())
     assert (r.status, r.reason) == ("unknown", "generation_unknown")
+
+
+# --- the other links of the same connection -----------------------------------------
+
+
+_OWN_MLD, _OTHER_MLD = "m1", "m2"
+_ALTERNATIVE_RULES = {
+    # rule -> (band of the connected BSS, the best other own BSS in its value, class with and without it)
+    "band.better_option": ("2.4", lambda v: v["options"][0] if v["options"] else None, "available", "none"),
+    "band.weak_high_band_tradeoff": ("5", lambda v: v["best_2_4"], "applies", "no"),
+    "own.stronger_same_band": ("5", lambda v: v["best"], "stronger_available", "no"),
+    "own.stronger_other_band": ("5", lambda v: v["best"], "note", "no"),
+}
+
+
+@pytest.mark.parametrize("rule", sorted(_ALTERNATIVE_RULES))
+def test_a_link_of_the_same_connection_is_not_an_option(rule):
+    band, best, found, none = _ALTERNATIVE_RULES[rule]
+    where = {"2.4": {"band": "2.4", "channel": 1, "freq": 2412}, "5": {"band": "5", "channel": 36, "freq": 5180}}
+    other_band = band if rule == "own.stronger_same_band" else ("5" if band == "2.4" else "2.4")
+
+    def run(mine, theirs):
+        networks = [_net("aa", signal=-80.0, mld_address=mine, **where[band]),
+                    _net("bb", signal=-50.0, mld_address=theirs, **where[other_band])]
+        return _one(rule, networks, _link("aa", signal=-80.0, **where[band]))
+
+    same = run(_OWN_MLD, _OWN_MLD)
+    assert (same.cls, best(same.value)) == (none, None)
+    # Another multi-link AP, one that is not multi-link, and two records
+    # without an MLD address are options as before.
+    for mine, theirs in ((_OWN_MLD, _OTHER_MLD), (_OWN_MLD, None), (None, _OTHER_MLD), (None, None)):
+        r = run(mine, theirs)
+        assert r.cls == found and best(r.value)["ap"] == "bb", (mine, theirs)
+
+
+def test_a_link_of_the_same_connection_is_still_the_own_network():
+    networks = [_net("aa", mld_address=_OWN_MLD), _net("bb", band="2.4", channel=1, freq=2412, mld_address=_OWN_MLD)]
+    summary = _one("own.summary", networks, _link("aa")).value
+    assert summary["bands_heard"] == ["2.4", "5"]
+    assert _one("own.all_weak", networks, _link("aa")).value["count"] == 2

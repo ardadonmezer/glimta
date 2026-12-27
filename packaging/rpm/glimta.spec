@@ -12,7 +12,7 @@
 # is the automation; a CI step that rewrites this line is still worth having,
 # but it is not what stops the drift.
 Name:           glimta
-Version:        0.1.5
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        Simple, honest WiFi scanning and analysis for Linux
 
@@ -93,8 +93,9 @@ is. It reads what iw reports and nothing more - a field it cannot determine is
 shown as unknown rather than guessed or interpolated.
 
 The interface is a local web page, served on 127.0.0.1 and opened in your
-browser; there is also a command-line scanner. Scanning needs privilege, and
-Glimta asks for it through polkit rather than installing a sudoers rule.
+browser; there is also a command-line scanner. Where NetworkManager manages
+the WiFi card, scans go through it and need no password; elsewhere Glimta asks
+for the privilege through polkit rather than installing a sudoers rule.
 
 # A subpackage, not a Recommends on the main package: dnf installs weak deps by
 # default, so a Recommends would pull python3-gobject + webkitgtk6.0 and the
@@ -210,48 +211,22 @@ rm -f %{buildroot}%{_bindir}/glimta-scan-authorize-helper
 # of the macro, and the standard Fedora practice: test what was installed, not
 # what is in the source tree.
 #
-# Most of the suite does not notice. tests/*.py reach their data through an
-# explicit FIXTURES = Path(__file__).parents[1] / "fixtures", which is the
-# source root no matter what sys.path says. MockScanner() is the exception: its
-# default fixture directory is
-#     Path(glimta.__file__).resolve().parent.parent / "fixtures"
-# which under %%check resolves to %%{buildroot}%%{python3_sitelib}/fixtures. The
-# recordings are deliberately not packaged, so nothing is there and every
-# parameterless MockScanner() fails. Not a hypothetical: the first real %%check
-# on the Fedora test machine reported 45 failures and 34 errors, all of them
-# from that one root.
-#
-# So the source fixtures/ is linked to where the installed package looks for
-# it, for the length of %%check only. This is the mirror image of the .deb
-# problem rather than a copy of it: Debian runs the suite from the source tree
-# (see override_dh_auto_test in debian/rules), where fixtures/ already sits
-# beside the package, while Fedora runs it from the installed one, where it
-# does not. Each layer needs the opposite correction.
-#
-# %%{python3_sitelib} needs no definition of its own here: python3-devel
-# brings python-rpm-macros, which defines it, and %%pyproject_install above
-# already installs into that very directory - so the link is placed exactly
-# where the package itself went, by the same name for it.
-#
-# The trap removes the link on failure as well as success. It is not in
-# %%files, so leaving it would raise an "unpackaged files" warning - and worse,
-# leave an absolute symlink pointing into the build tree inside the buildroot.
-#
-# !!! UNVERIFIED !!! Written from the failure report, not from a green build.
-# rpmbuild does not exist on this machine (Ubuntu 26, no rpm), so all that has
-# been checked here is that ln -sfn and rm -f behave as written against a mock
-# directory layout - that the link lands where %%pytest will look, and that
-# removing it does not touch the source fixtures/. Confirming the %%check
-# itself needs rpmbuild: the repo is on a partition Fedora 44 also mounts, so
-# that is a reboot into the other distribution, not a file copy.
+# The suite needs nothing beside the installed package. The tests reach the
+# recordings in fixtures/ through a path taken from their own file
+# (Path(__file__).parents[1] / "fixtures", or tests/fixture_files.py), which is
+# the source root no matter what sys.path says. The five recordings
+# MockScanner() reads by default are package data in
+# glimta/core/scanner/mock_fixtures/, read through importlib.resources, so
+# they are in %%{buildroot} with the package itself. An earlier %%check linked
+# the source fixtures/ into %%{python3_sitelib} for the length of the run,
+# because MockScanner() then looked for its recordings two levels above the
+# installed package; that lookup is gone, and so is the link.
 desktop-file-validate %{buildroot}%{_datadir}/applications/net.glimta.Glimta.desktop
 desktop-file-validate %{buildroot}%{_datadir}/applications/net.glimta.Glimta.Window.desktop
 # --nonet: a buildroot has no network, and the screenshot addresses are not
 # this build's to check.
 appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/net.glimta.Glimta.metainfo.xml
 
-ln -sfn "$(pwd)/fixtures" "%{buildroot}%{python3_sitelib}/fixtures"
-trap 'rm -f "%{buildroot}%{python3_sitelib}/fixtures"' EXIT
 %pytest
 
 # No %%post, on purpose - and %%postun exists for exactly one file, not for the
@@ -325,6 +300,13 @@ fi
 %{_datadir}/applications/net.glimta.Glimta.Window.desktop
 
 %changelog
+* Sun Dec 27 2026 Glimta <maintainer@glimta.app> - 0.2.0-1
+- Scan through NetworkManager where it manages the WiFi card, without a
+  password; use the polkit helper elsewhere.
+- Show how long ago each network was last heard, and the links of a WiFi 7
+  multi-link connection.
+- Tell hidden networks and networks that sent no name apart.
+
 * Thu Dec 24 2026 Glimta <maintainer@glimta.app> - 0.1.5-1
 - Write CSV text that starts like a formula with an apostrophe in front.
 

@@ -8,6 +8,18 @@ tables drawing into any container); the refactor keeps them green. A pin is
 the DOM's structure: tags, classes, ids, data attributes, colours and texts.
 Coordinates and sizes are left out, so the pin does not depend on the fonts
 of the machine it runs on; what a label says and which marks exist does.
+So are the spectrum panels' labels of empty channels, which the page thins
+by their width - the font decides which of them fit (SERIALISER).
+
+A channel with a network on it is labelled with its number on all three
+bands; a number that would come closer than 2px to one already placed
+steps down to a second or a third row under the first, and only one that
+fits in none of the three is left out (drawSpectrumPanel in index.html).
+Those labels are pinned, without their row: the row is a y, and the font
+decides it. On the pages pinned here one number steps down, on 5 GHz,
+where 40 (one network) overlaps 36 (two) by about 4px in a panel about
+400px wide; the panel's height grows with it, and is not pinned either.
+
 
 GLIMTA_WRITE_PINS=1 rewrites the file (only ever on purpose, with the page
 known to be right).
@@ -24,6 +36,7 @@ import shutil
 import subprocess
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.responses import HTMLResponse
@@ -34,7 +47,7 @@ from glimta.web.app import create_app
 
 from test_hedy_attach import write_snapshot, write_walktest
 from test_license_page import serving
-from browser_run import launch
+from browser_run import BROWSER_TZ, launch, page_clock, page_zone
 
 PINS = Path(__file__).resolve().parent / "pins" / "pages.json"
 _HARNESS_NUMBERS = itertools.count(1)
@@ -42,6 +55,21 @@ _HARNESS_NUMBERS = itertools.count(1)
 # The DOM, reduced to what a reader sees: no coordinates, no sizes.
 SERIALISER = r"""
 const KEEP = /^(class|id|data-[\w-]+|fill|stroke|stroke-dasharray|fill-opacity|stroke-opacity|opacity|title|aria-[\w-]+|hidden|text-anchor|colspan|style)$/;
+// A spectrum panel labels every channel with a network on it, a number
+// that does not fit beside the others a row or two lower, and thins the
+// empty channels' labels to what fits between those in the first row -
+// by the labels' width, which only the font decides (drawSpectrumPanel in
+// index.html). An occupied channel's label is drawn right after its own
+// tick line, at its x, in whichever row (its y is not kept); the empty
+// ones come after all tick lines. Those are left out of the pin. (Only the last tick's own label could sit there for an empty
+// channel; it is then kept, which makes the pin stricter, not looser.)
+function emptyChannelLabel(node) {
+  if (node.tagName.toLowerCase() !== "text" || node.getAttribute("text-anchor") !== "middle") return false;
+  const grid = node.parentNode;
+  if (!grid || grid.getAttribute("class") !== "grid" || !grid.closest("#panels section.panel")) return false;
+  const tick = node.previousElementSibling;
+  return !(tick && tick.tagName.toLowerCase() === "line" && tick.getAttribute("x1") === node.getAttribute("x"));
+}
 function pin(node) {
   if (!node) return null;
   if (node.nodeType === 3) {
@@ -49,6 +77,7 @@ function pin(node) {
     return text ? text : null;
   }
   if (node.nodeType !== 1) return null;
+  if (emptyChannelLabel(node)) return null;
   const attrs = {};
   for (const a of node.attributes) {
     if (!KEEP.test(a.name)) continue;
@@ -131,15 +160,36 @@ def render(src: str, steps: str, budget: int = 15000, app=None, width: int = 140
     return out
 
 
-def check(name: str, got: dict) -> None:
+def _as_shown_here(node, pieces: dict):
+    """A pin with each whole text piece in `pieces` replaced."""
+    if isinstance(node, str):
+        return pieces.get(node, node)
+    if isinstance(node, list) and len(node) == 3 and isinstance(node[1], dict):
+        return [node[0], node[1], [_as_shown_here(kid, pieces) for kid in node[2]]]
+    if isinstance(node, dict):
+        return {key: _as_shown_here(value, pieces) for key, value in node.items()}
+    return node
+
+
+def check(name: str, got: dict, local=()) -> None:
+    """`local`: the UTC stamps the page shows as local date and time pieces.
+    Pins are written where the page runs in BROWSER_TZ; compared anywhere
+    else, each pinned piece becomes the one the page shows for the same
+    instant in the zone it reports (page_zone)."""
     pins = json.loads(PINS.read_text(encoding="utf-8")) if PINS.exists() else {}
     if os.environ.get("GLIMTA_WRITE_PINS") == "1":
+        assert not local or page_zone() == BROWSER_TZ, f"pins with local times are written in {BROWSER_TZ}"
         pins[name] = got
         PINS.parent.mkdir(parents=True, exist_ok=True)
         PINS.write_text(json.dumps(pins, indent=1, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
         return
     assert name in pins, f"no pin for {name}: run once with GLIMTA_WRITE_PINS=1"
-    for part, expected in pins[name].items():
+    pieces = {}
+    for stamp in local:
+        pinned, here = datetime.fromisoformat(stamp).astimezone(ZoneInfo(BROWSER_TZ)), page_clock(stamp)
+        for fmt in ("%Y-%m-%d", "%H:%M:%S"):
+            pieces[pinned.strftime(fmt)] = here.strftime(fmt)
+    for part, expected in _as_shown_here(pins[name], pieces).items():
         assert got.get(part) == expected, f"{name}: {part} differs from its pin"
     assert set(got) == set(pins[name])
 
@@ -204,7 +254,7 @@ def test_the_snapshot_area_summary():
     await settle();
     grab(["snapshots-summary-table", "snapshots-summary-empty", "snapshots-sources-table"]);
 """)
-    check("snapshot_summary", got)
+    check("snapshot_summary", got, local=("2026-09-29T11:00:00+00:00", "2026-09-30T11:00:00+00:00"))
 
 
 def test_the_walktest_site_and_area_charts():

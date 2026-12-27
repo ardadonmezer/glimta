@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from glimta import messages
+from glimta import i18n, messages
 from glimta.core.scanner import errors
 from glimta.core.scanner.radio import radio_state
 from glimta.core.scanner.real import SCAN_VIA_DIRECT, RealScanner
@@ -19,7 +19,7 @@ from glimta.web.app import create_app
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 DOWN = "command failed: Network is down (-100)"
-SOFT_TEXT = "WiFi is turned off on this computer. Turn it on and try again."
+SOFT_TEXT = "WiFi is turned off for this card. Turn it on and try again."
 HARD_TEXT = "WiFi is switched off with a hardware switch or key on this computer."
 
 
@@ -101,6 +101,17 @@ def scan_error(root, interface="wlp7s0") -> errors.ScannerError:
     return caught.value
 
 
+@pytest.mark.parametrize("language, text", [
+    ("en", SOFT_TEXT),
+    ("de", "WiFi ist für diese Karte ausgeschaltet. Schalten Sie es ein und versuchen Sie es erneut."),
+    ("sv", "WiFi är avstängt för det här kortet. Slå på det och försök igen."),
+    ("tr", "Bu kart için WiFi kapalı. Açıp yeniden deneyin."),
+])
+def test_the_sentence_speaks_of_the_card_not_of_the_computer(language, text):
+    """With two cards, one may be off and the other on."""
+    assert i18n.load(language)["error.scan_radio_off_soft"] == text
+
+
 @pytest.mark.parametrize("soft, hard, switch, text", [(1, 0, "soft", SOFT_TEXT), (0, 1, "hard", HARD_TEXT)])
 def test_network_is_down_with_the_radio_off_is_radio_off_on_every_surface(tmp_path, soft, hard, switch, text):
     root = sysfs(tmp_path, {"wlp7s0": ("phy0", {"rfkill1": (soft, hard)})})
@@ -130,6 +141,7 @@ def test_an_unreadable_radio_state_stays_interface_down(tmp_path):
     assert type(error) is errors.ScanInterfaceDown
 
 
+@pytest.mark.linux_only(reason="rfkill: the iw scanner reads the radio switch under /sys")
 def test_without_a_sysfs_root_no_radio_is_read():
     """A scanner whose operstate was moved off /sys and that names no root
     reads no rfkill at all - never this machine's."""

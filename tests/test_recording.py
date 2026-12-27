@@ -1,12 +1,16 @@
 """The recorder's on-disk contract: where scans go, and how they are named.
 
-scans_root() follows the XDG Base Directory spec and never a hardcoded path.
+scans_root() follows the XDG Base Directory spec and never a hardcoded path;
+on Windows it is the records folder (glimta/core/dirs.py), and each XDG test
+below has its Windows counterpart beside it.
 """
 
 from __future__ import annotations
 
 import json
+import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import PureWindowsPath
 
 import pytest
 
@@ -51,29 +55,52 @@ def _result() -> ScanResult:
     )
 
 
+WINDOWS = sys.platform == "win32"
+
+@pytest.mark.linux_only(reason="the XDG data home: Windows reads no XDG variable (glimta/core/dirs.py)")
 def test_scans_root_follows_xdg_data_home(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
     assert scans_root() == tmp_path / "glimta" / "scans"
 
 
-def test_scans_root_falls_back_to_dot_local_share_when_unset(monkeypatch, tmp_path):
+def test_on_windows_scans_root_follows_glimta_records_dir(windows_dirs, monkeypatch):
+    monkeypatch.setenv("GLIMTA_RECORDS_DIR", r"D:\Glimta records")
+    assert PureWindowsPath(scans_root()) == PureWindowsPath(r"D:\Glimta records\scans")
+
+
+@pytest.mark.linux_only(reason="the XDG data home: Windows reads no XDG variable (glimta/core/dirs.py)")
+def test_scans_root_falls_back_to_dot_local_share_when_unset(monkeypatch, fake_home):
     monkeypatch.delenv("XDG_DATA_HOME", raising=False)
-    monkeypatch.setenv("HOME", str(tmp_path))
-    assert scans_root() == tmp_path / ".local" / "share" / "glimta" / "scans"
+    assert scans_root() == fake_home / ".local" / "share" / "glimta" / "scans"
 
 
-def test_scans_root_ignores_an_empty_xdg_data_home(monkeypatch, tmp_path):
+def test_on_windows_scans_root_falls_back_to_documents_when_unset(windows_dirs):
+    assert PureWindowsPath(scans_root()) == PureWindowsPath(windows_dirs.documents / "Glimta" / "scans")
+
+
+@pytest.mark.linux_only(reason="the XDG data home: Windows reads no XDG variable (glimta/core/dirs.py)")
+def test_scans_root_ignores_an_empty_xdg_data_home(monkeypatch, fake_home):
     monkeypatch.setenv("XDG_DATA_HOME", "")
-    monkeypatch.setenv("HOME", str(tmp_path))
-    assert scans_root() == tmp_path / ".local" / "share" / "glimta" / "scans"
+    assert scans_root() == fake_home / ".local" / "share" / "glimta" / "scans"
 
 
-def test_scans_root_ignores_a_relative_xdg_data_home(monkeypatch, tmp_path):
+def test_on_windows_scans_root_ignores_an_empty_glimta_records_dir(windows_dirs, monkeypatch):
+    monkeypatch.setenv("GLIMTA_RECORDS_DIR", "")
+    assert PureWindowsPath(scans_root()) == PureWindowsPath(windows_dirs.documents / "Glimta" / "scans")
+
+
+@pytest.mark.linux_only(reason="the XDG data home: Windows reads no XDG variable (glimta/core/dirs.py)")
+def test_scans_root_ignores_a_relative_xdg_data_home(monkeypatch, fake_home):
     """XDG spec: a relative path in one of these variables is invalid and must
     be ignored, not joined to the cwd."""
     monkeypatch.setenv("XDG_DATA_HOME", "relative/data")
-    monkeypatch.setenv("HOME", str(tmp_path))
-    assert scans_root() == tmp_path / ".local" / "share" / "glimta" / "scans"
+    assert scans_root() == fake_home / ".local" / "share" / "glimta" / "scans"
+
+
+def test_on_windows_scans_root_ignores_a_relative_glimta_records_dir(windows_dirs, monkeypatch):
+    """The same rule for the override: never joined to the cwd."""
+    monkeypatch.setenv("GLIMTA_RECORDS_DIR", r"relative\records")
+    assert PureWindowsPath(scans_root()) == PureWindowsPath(windows_dirs.documents / "Glimta" / "scans")
 
 
 def test_scans_root_creates_nothing(monkeypatch, tmp_path):
@@ -135,6 +162,8 @@ def test_create_session_dir_keeps_counting_past_two(tmp_path):
 
 def test_create_session_dir_defaults_to_scans_root(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    if WINDOWS:   # the records folder that mirrors <data home>/glimta
+        monkeypatch.setenv("GLIMTA_RECORDS_DIR", str(tmp_path / "glimta"))
     created = create_session_dir(datetime(2026, 8, 31, 14, 0, 0), 10)
     assert created == tmp_path / "glimta" / "scans" / "2026-08-31_14-00-00_10min"
     assert created.is_dir()
@@ -350,6 +379,8 @@ def test_read_session_meta_missing_required_field_is_broken(tmp_path):
 
 def test_write_manual_scan_lands_under_manual(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    if WINDOWS:   # the records folder that mirrors <data home>/glimta
+        monkeypatch.setenv("GLIMTA_RECORDS_DIR", str(tmp_path / "glimta"))
     written = write_manual_scan(_result(), ["json"], datetime(2026, 8, 31, 15, 22, 10))
     assert written == [
         tmp_path / "glimta" / "scans" / "manual" / "2026-08-31_15-22-10.json"

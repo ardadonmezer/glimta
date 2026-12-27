@@ -34,6 +34,8 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from glimta.core import dirs
+from glimta.core.inplace import read_bytes, remove_file
 from glimta.core.license import TIER_AI, TIER_COMMUNITY, LicenseChecker
 from glimta.core.license_client import (
     LICENSE_STATUSES,
@@ -44,7 +46,6 @@ from glimta.core.license_client import (
     LicenseError,
 )
 from glimta.core.securefile import write_private
-from glimta.core.xdg import config_home
 
 SCHEMA_VERSION = 1
 
@@ -61,8 +62,9 @@ REFRESH_AFTER = timedelta(hours=24)
 AI_STATUSES = frozenset({"active", "past_due"})
 
 #: Contract section 2: the client's default label is the platform name,
-#: never the hostname.
-DEFAULT_DEVICE_LABEL = "Linux device"
+#: never the hostname - one per platform value (glimta.core.platform).
+DEVICE_LABELS = {"linux": "Linux device", "windows": "Windows device"}
+DEFAULT_DEVICE_LABEL = DEVICE_LABELS[PLATFORM]
 
 #: Why a state file was not used. None of them is raised; each comes back
 #: next to an empty state.
@@ -78,8 +80,10 @@ CACHE_NONE = "none"
 
 
 def state_path() -> Path:
-    """``<config home>/glimta/license.json``, derived on every call."""
-    return config_home() / "glimta" / "license.json"
+    """``<config home>/glimta/license.json`` on Linux,
+    ``<private>\\license.json`` on Windows (``glimta.core.dirs.license_file``),
+    derived on every call."""
+    return dirs.license_file()
 
 
 @dataclass(frozen=True)
@@ -168,7 +172,8 @@ def load(path: Path | None = None) -> LoadedState:
     that cannot be used is an empty state with the reason."""
     path = path or state_path()
     try:
-        raw = path.read_bytes()
+        # inplace.read_bytes: on Windows waits briefly for a save in progress.
+        raw = read_bytes(path)
     except FileNotFoundError:
         return LoadedState(LicenseState())
     except OSError:
@@ -200,7 +205,7 @@ def clear(path: Path | None = None) -> None:
     path = path or state_path()
     for target in (path, path.with_name(path.name + ".tmp")):
         try:
-            target.unlink()
+            remove_file(target)
         except FileNotFoundError:
             pass
 

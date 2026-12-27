@@ -15,8 +15,9 @@
     </p>
     <p>
       The interface is a local web page, served on 127.0.0.1 and opened in your
-      browser; there is also a command-line scanner. Scanning needs privilege, and
-      Glimta asks for it through polkit rather than installing a sudoers rule.
+      browser; there is also a command-line scanner. Where NetworkManager manages the
+      WiFi card, scans go through it and need no password; elsewhere Glimta asks for
+      the privilege through polkit rather than installing a sudoers rule.
     </p>
   </description>
 
@@ -83,6 +84,16 @@
   </screenshots>
 
   <releases>
+    <release version="0.2.0" date="2026-12-27">
+      <description>
+        <ul>
+          <li>Where NetworkManager manages the WiFi card, scanning no longer asks for a password.</li>
+          <li>Every network shows how long ago it was last heard.</li>
+          <li>A WiFi 7 connection over several links is shown with its links.</li>
+          <li>Hidden networks and networks that sent no name are told apart.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.5" date="2026-12-24">
       <description>
         <p>In CSV files, text that starts like a formula is written with an apostrophe in front.</p>

@@ -31,6 +31,12 @@ than assumed:
   lowercase. Different command, different casing - matched literally rather
   than folded, so a real difference between the two commands is not hidden.
 
+A multi-link (WiFi 7) connection is one block too, under the address of the
+whole (fixtures/wifi7-client-station-dump-multi-link.txt). iw can print the
+links after the station's own fields, each as "<tab>Link N:" with fields of
+the same names two tabs deep; reading stops there, so a link's value is never
+taken for the connection's.
+
 The header line carries a MAC, not a BSSID - same shape as `iw link`'s
 "Connected to <bssid> (on <if>)" (a space before the parenthesis), but the
 output is a LIST of these blocks, not one. `station dump` prints one block per
@@ -66,13 +72,20 @@ _HEADER = re.compile(
 # fuzzing); now the split between the two is the only one possible.
 _FIELD = re.compile(r"^\t+([^:\t][^:]*):[ \t]?(.*)$")
 
+# The first line of a link's own block; no field of the station itself is
+# named so.
+_LINK_BLOCK = re.compile(r"^\t+Link -?[0-9]{1,3}:")
+
 _YES_NO = {"yes": True, "no": False}
 
 
 def _fields(text: str) -> dict[str, str]:
-    """Key -> value for every field line in one station's block."""
+    """Key -> value for every field line of the station itself, up to the
+    first block of one of its links."""
     out: dict[str, str] = {}
     for line in text.splitlines():
+        if _LINK_BLOCK.match(line):
+            break
         m = _FIELD.match(line)
         if m:
             # First occurrence wins, matching link_parser's _fields.

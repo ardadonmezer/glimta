@@ -721,3 +721,28 @@ def test_status_reports_a_turn_error_as_a_sentence(tmp_path, monkeypatch):
     assert session["abort_reason"] == t("web.run_error_internal")
     assert "internal_error" not in session["abort_reason"]
     assert read_session_meta(tmp_path / session["session_id"]).abort_reason == "internal_error"
+
+
+# --- the NetworkManager route -----------------------------------------------
+
+
+def test_an_unusable_nm_route_is_structural(tmp_path):
+    """scan_via "nm" and a card NetworkManager cannot scan: retrying the
+    next turn finds the same NetworkManager, so the session aborts."""
+    from glimta.core.scanner.errors import ScanRouteUnavailable
+
+    for reason in ("no_nm", "unmanaged", "not_local", "refused"):
+        err = ScanRouteUnavailable(reason, "wlan0", "Call failed: x")
+        result = _turn_for(err)(1, tmp_path, ["json"], wait=_NO_RETRY)
+        assert result.outcome is TurnOutcome.ABORT, reason
+        assert result.reason == messages.describe(err)
+        assert result.exit_code == 3
+
+
+def test_a_scan_nm_never_finished_stays_a_skip(tmp_path):
+    """The same ScanTimedOut class, waiting for the scan rather than for a
+    prompt: transient, like every timeout."""
+    err = ScanTimedOut("busctl ... RequestScan a{sv} 0", 30.0, waited_for="scan")
+    result = _turn_for(err)(1, tmp_path, ["json"], wait=_NO_RETRY)
+    assert result.outcome is TurnOutcome.SKIPPED
+    assert result.exit_code == 5

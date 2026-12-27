@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -30,10 +31,18 @@ def test_every_browser_launch_goes_through_the_helper():
     assert offenders == [], "start the browser with browser_run.launch(): " + ", ".join(offenders)
 
 
+#: What Edge on Windows leaves in the temp directory it is given (TEMP and
+#: TMP): files named by a GUID, "1a2b3c4d-....tmp", about 160 KB each.
+_GUID_TMP = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp", re.IGNORECASE)
+
+
 def _system_tmp_leftovers() -> set[str]:
-    # The system's own temp directory - this process's TMPDIR is not changed.
+    # The system's own temp directory - this process's TMPDIR, TEMP and TMP
+    # are not changed, so it is also the one a browser would be given by
+    # the environment.
     return {p.name for p in Path(tempfile.gettempdir()).glob("*") if "msedge_url_fetcher" in p.name or p.name.startswith(".com.microsoft.Edge")
-            or p.name.startswith(".org.chromium.Chromium") or p.name.startswith(".com.google.Chrome")}
+            or p.name.startswith(".org.chromium.Chromium") or p.name.startswith(".com.google.Chrome")
+            or _GUID_TMP.fullmatch(p.name)}
 
 
 def test_a_launch_leaves_nothing_in_the_system_temp_directory():
@@ -77,3 +86,25 @@ def test_a_folder_that_survives_the_first_removal_is_removed_by_the_second(monke
     monkeypatch.setattr(browser_run.time, "sleep", lambda s: None)
     browser_run._remove(folder)
     assert not folder.exists() and len(calls) == 2
+
+
+def test_every_launch_states_the_motion_preference(monkeypatch):
+    """The page plays no animation under prefers-reduced-motion: reduce, so
+    the motion preference is not left to the machine: on a Windows runner
+    with client-area animations off the browser reports reduce by itself,
+    and no preference with this setting. Every launch states it once, as
+    Blink's own setting: no preference, unless the test's args ask for
+    reduced motion with --force-prefers-reduced-motion."""
+    built = []
+
+    def run(command, *args, **kwargs):  # never started: the command line is what is checked
+        built.append(command)
+        return subprocess.CompletedProcess(command, 0, b"", b"")
+
+    monkeypatch.setattr(browser_run, "browser", lambda: "/bin/true")
+    monkeypatch.setattr(browser_run.subprocess, "run", run)
+    for args, stated in (((), "false"), (("--window-size=800,600",), "false"),
+                         (("--force-prefers-reduced-motion",), "true")):
+        launch(page_html="<!doctype html><body></body>", args=args, budget=500, timeout=60)
+        settings = [a for a in built[-1] if "prefersReducedMotion" in a]
+        assert settings == [f"--blink-settings=prefersReducedMotion={stated}"], (args, built[-1])

@@ -23,6 +23,8 @@ FREQUENCY_MHZ = (100, 100_000)
 OCTET = (0, 255)
 #: A value an element carries in two octets: a station count, a beacon interval.
 TWO_OCTETS = (0, 65_535)
+#: The link of a multi-link access point: four bits, 15 meaning none.
+MLO_LINK_ID = (0, 14)
 #: Seconds on a clock that starts at boot, and an age on it: 300 years, the
 #: ten digits the text parsers read at most.
 SECONDS = (0, 9_999_999_999)
@@ -58,6 +60,10 @@ def octet(value):
 
 def two_octets(value):
     return bounded(value, TWO_OCTETS)
+
+
+def mlo_link_id(value):
+    return bounded(value, MLO_LINK_ID)
 
 
 def seconds(value):

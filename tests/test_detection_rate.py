@@ -186,3 +186,46 @@ def test_several_aps_are_scored_independently():
     # c was absent from s1, so its return in s2 is a fresh detection - it left
     # the table and came back, which the immediately-preceding-scan rule catches.
     assert result.per_bssid["c"].heard == 1
+
+
+# --- every reason the module can give is in the declared set ------------------
+#
+# UNCOMPUTABLE_REASONS is the closed set the payload check reads
+# (hedy_payload.CLOSED_VALUES["uncomputable"]): a reason missing from it is
+# refused there the moment a user names an area after it. Each branch is
+# reached from data here, not read off the source.
+#
+# NEGATIVE CONTROL (made, the first test failed naming the missing reason,
+# undone): "missing_last_seen_boottime_s" taken out of UNCOMPUTABLE_REASONS.
+
+
+def _every_uncomputable_branch() -> dict[str, list[list[Network]]]:
+    return {
+        "every scan empty": [[], []],
+        "one scan empty": [[_net("ap", 1.0)], []],
+        "a network without boottime": [[_net("ap", 1.0)], [_net("ap", None)]],
+    }
+
+
+def test_every_reason_detection_rate_can_give_is_declared():
+    from glimta.core.detection_rate import UNCOMPUTABLE_REASONS
+
+    given = {}
+    for label, scans in _every_uncomputable_branch().items():
+        out = detection_rate(scans)
+        assert isinstance(out, Uncomputable), label
+        given[label] = out.reason
+    assert {label: reason for label, reason in given.items() if reason not in UNCOMPUTABLE_REASONS} == {}
+    # ... and the set holds nothing the module never gives.
+    assert set(given.values()) == set(UNCOMPUTABLE_REASONS)
+
+
+def test_the_branches_above_are_all_the_module_has():
+    """The one fact behaviour cannot show: that no fourth Uncomputable(...)
+    exists for a branch the data above does not reach. Counted in the
+    source, so a new branch fails here until it is added above."""
+    import inspect
+
+    from glimta.core import detection_rate as module
+
+    assert inspect.getsource(module).count("Uncomputable(reason=") == len(_every_uncomputable_branch())

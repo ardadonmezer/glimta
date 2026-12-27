@@ -42,6 +42,7 @@ from glimta.core.license_client import (
     parse_license,
 )
 from glimta.core.license_state import CACHE_EXPIRED, ActivatedLicense
+from glimta.core.platform import PLATFORM
 from glimta.web.license_service import (
     DeactivateOffline,
     LicenseService,
@@ -239,6 +240,10 @@ def license_view(service: LicenseService) -> dict:
         # gives no AI or is a trial, Manage for a live subscription.
         "buy_url": BUY_URL,
         "manage_url": MANAGE_URL,
+        # Which platform this client is (glimta.core.platform): the page
+        # shows the device-name placeholder, which names a Linux device,
+        # only where that is what an empty field sends.
+        "platform": PLATFORM,
     }
 
 

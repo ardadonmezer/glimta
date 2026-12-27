@@ -1,0 +1,1 @@
+Failed to get property LastScan on interface org.freedesktop.NetworkManager.Device.Wireless: No such interface “org.freedesktop.NetworkManager.Device.Wireless”

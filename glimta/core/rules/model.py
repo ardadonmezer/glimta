@@ -17,8 +17,9 @@ from dataclasses import dataclass, field
 
 from glimta.core.models import Network
 from glimta.core.models.link import Link
+from glimta.core.network_name import HIDDEN, UNNAMED
 
-RULES_VERSION = 2
+RULES_VERSION = 5
 
 # Status values (section 1a). Closed list.
 COMPUTED = "computed"
@@ -29,8 +30,10 @@ STATUSES = (COMPUTED, UNKNOWN, NOT_APPLICABLE)
 # Reason codes (section 1b). Closed list: a rule that cannot compute says which
 # of these stopped it, and nothing else.
 NO_CONNECTED_BSS = "no_connected_bss"
+CONNECTED_LINK_UNKNOWN = "connected_link_unknown"
 NO_OWN_NETWORK = "no_own_network"
 OWN_NETWORK_HIDDEN = "own_network_hidden"
+OWN_NETWORK_UNNAMED = "own_network_unnamed"
 SIGNAL_UNKNOWN = "signal_unknown"
 WIDTH_UNKNOWN = "width_unknown"
 GENERATION_UNKNOWN = "generation_unknown"
@@ -42,8 +45,10 @@ NO_WALKTEST = "no_walktest"
 WRONG_BAND = "wrong_band"
 REASONS = (
     NO_CONNECTED_BSS,
+    CONNECTED_LINK_UNKNOWN,
     NO_OWN_NETWORK,
     OWN_NETWORK_HIDDEN,
+    OWN_NETWORK_UNNAMED,
     SIGNAL_UNKNOWN,
     WIDTH_UNKNOWN,
     GENERATION_UNKNOWN,
@@ -148,27 +153,62 @@ def not_applicable(reason: str) -> Result:
     return Result(NOT_APPLICABLE, reason=reason)
 
 
+def nameless_reason(state: str | None) -> str | None:
+    """Why a rule that needs the own network's name cannot compute, from the
+    name's state (glimta.core.network_name); None when it has one, or when
+    there is no own network."""
+    return {HIDDEN: OWN_NETWORK_HIDDEN, UNNAMED: OWN_NETWORK_UNNAMED}.get(state)
+
+
 @dataclass
 class Subject:
     """Whose network the rules are about.
 
     `bss` is the connected BSS as the SCAN saw it, or None - when nothing is
-    connected, or when the link names a BSS the scan did not list. `link` is
-    the connection itself, or None. `own` is every BSS counted as the user's
-    network. `own_ssid` is None for a hidden own network (and then `own` is
-    the connected BSS alone) as well as when there is no own network.
+    connected, when the link names a BSS the scan did not list, or when a
+    multi-link connection does not say which of its links is the one. `link` is
+    the connection itself, or None. `members` is every scanned BSS the
+    connection uses: `bss`, or the links of a multi-link one. `own` is every
+    BSS counted as the user's network. `own_ssid` is None for an own network
+    without a name (and then `own` is `members` alone) as well as when there
+    is no own network; `own_nameless` is then why: OWN_NETWORK_HIDDEN or
+    OWN_NETWORK_UNNAMED.
     """
 
     bss: Network | None = None
     link: Link | None = None
+    members: list[Network] = field(default_factory=list)
     own: list[Network] = field(default_factory=list)
     own_ssid: str | None = None
     own_basis: str = OWN_BASIS_NONE
-    own_hidden: bool = False
+    own_nameless: str | None = None
 
     @property
     def connected(self) -> bool:
         return self.link is not None and self.link.connected
+
+    @property
+    def alternatives(self) -> list[Network]:
+        """The own BSSs the device could change to: `own` without the connected
+        one and without the other links of the same multi-link connection -
+        those are in use already. They stay in `own`: they are the user's."""
+        whole = {self.bss.mld_address if self.bss is not None else None,
+                 self.link.mld_address if self.link is not None else None} - {None}
+        return [n for n in self.own if n.mld_address not in whole and not any(n is m for m in self.members)]
+
+    @property
+    def link_unknown(self) -> bool:
+        """Connected over several links, and which one is in use is not known."""
+        return self.connected and self.link.link_unknown
+
+    @property
+    def no_bss_reason(self) -> str:
+        """Why a rule that needs the connected BSS, or its band, cannot
+        compute: there is a connection and only its link is not known, or
+        nothing is known to be connected."""
+        if self.link_unknown:
+            return CONNECTED_LINK_UNKNOWN
+        return NO_CONNECTED_BSS
 
     @property
     def bssid(self) -> str | None:
@@ -198,11 +238,13 @@ class OwnNetwork:
     own network. Those findings describe a stretch of time, not one
     connection, so there is no single connected AP or band here - the
     connection over time is a rule of its own (series.connection,
-    walk.roams). `bssids` are the connected BSSIDs of a hidden own network."""
+    walk.roams). `bssids` are the connected BSSIDs of an own network without a
+    name, `nameless` why it has none: OWN_NETWORK_HIDDEN or
+    OWN_NETWORK_UNNAMED."""
 
     ssid: str | None = None
     basis: str = OWN_BASIS_NONE
-    hidden: bool = False
+    nameless: str | None = None
     bssids: tuple[str, ...] = ()
 
     def to_dict(self) -> dict:

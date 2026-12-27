@@ -13,17 +13,18 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from fixture_files import fixture
 
+from glimta.core.models.phy import PhyChannel
 from glimta.core.scanner.iface import parse_iw_dev
 from glimta.core.scanner.phy_parser import (
-    PhyChannel,
     bands_by_phy,
     parse_iw_phy,
     phy_index,
 )
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
-PHY = FIXTURES / "intel-ax56-iw-phy.txt"
+PHY = fixture("intel-ax56-iw-phy.txt")
 
 
 @pytest.fixture(scope="module")
@@ -245,7 +246,7 @@ def test_a_decimal_frequency_still_lands_in_the_right_band():
 # both, so the AX210 reported no DFS channel at all. The expected numbers below
 # were counted with grep on the recording, not with this parser.
 
-PHY2 = FIXTURES / "intel-ax56-iw-phy.txt"
+PHY2 = fixture("intel-ax56-iw-phy.txt")
 
 
 def _channel(phy, band, number):

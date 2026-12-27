@@ -11,6 +11,7 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+from fixture_files import every_recording
 
 from glimta.core.scanner.iface import parse_iw_dev, scannable, select_interface
 from glimta.core.scanner.errors import AmbiguousInterface
@@ -1059,7 +1060,7 @@ def test_no_5ghz_network_anywhere_gets_a_6ghz_source():
     from glimta.core.scanner.iw_parser import _entries, _first_ci
 
     with_eht = 0
-    for path in sorted(FIXTURES.glob("*.txt")):
+    for path in every_recording():
         raw = path.read_text(encoding="utf-8")
         by_bssid = {n.bssid: n for n in parse_scan(raw)}
         for block in split_blocks(raw):
@@ -1163,7 +1164,7 @@ def test_no_recording_gains_or_loses_a_width():
     from collections import Counter
 
     sources = Counter()
-    for path in sorted(FIXTURES.glob("*.txt")):
+    for path in every_recording():
         for network in parse_scan(path.read_text(encoding="utf-8")):
             sources[network.center_source] += 1
     # 2026-09-17: ax210-scan-paired.txt (AX210, two-card
@@ -2358,8 +2359,8 @@ def test_a_second_associated_mark_discredits_both():
     """A neighbour's WPS device name holding a line break and a fake
     "BSS <bssid>(on wlp2s0) -- associated" header (iw prints the field
     unescaped) used to make a second network read as the one this machine
-    is connected to. The kernel marks at most one BSS; two marks mean the
-    text is not to be trusted, and neither is read as associated."""
+    is connected to. With two marks the text cannot say which one is real:
+    both marked records are unknown, and every other one stays False."""
     text = (FIXTURES / "ax210-scan-paired.txt").read_text(encoding="utf-8")
     assert text.startswith("BSS 36:c5:99:e1:4a:a6(on wlp2s0) -- associated\n")
     assert sum(n.associated for n in parse_scan(text)) == 1
@@ -2371,5 +2372,8 @@ def test_a_second_associated_mark_discredits_both():
     )
     assert injected != text
     networks = parse_scan(injected)
-    assert any(n.bssid == "02:ee:ee:ee:ee:01" for n in networks)  # the fake block is still a block
-    assert not any(n.associated for n in networks)
+    marks = {n.bssid: n.associated for n in networks}
+    assert len(marks) > 2
+    # The fake block is still a block.
+    assert [b for b, mark in marks.items() if mark is None] == [networks[0].bssid, "02:ee:ee:ee:ee:01"]
+    assert [b for b, mark in marks.items() if mark is not False] == [networks[0].bssid, "02:ee:ee:ee:ee:01"]

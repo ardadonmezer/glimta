@@ -46,26 +46,28 @@ from __future__ import annotations
 
 import json
 import logging
-import os
+# Not called here any more (glimta.core.inplace makes the call), but kept:
+# tests patch glimta.core.snapshots.os.replace - the os module's own attribute,
+# which inplace.put_in_place calls.
+import os  # noqa: F401
 import re
-import shutil
 import unicodedata
 from dataclasses import dataclass, field, fields
 from datetime import datetime
 from pathlib import Path
 
+from glimta.core import dirs
+from glimta.core.card_label import without_card_names, wrote
+from glimta.core.inplace import put_in_place, remove_tree
 from glimta.core.models import ScanResult
+from glimta.core.models.link import ConnectionIdentity
+from glimta.core.network_name import hidden_key
 from glimta.core.recording import write_scan as _write_recording_scan
 from glimta.core.record_codes import load_meta
 from glimta.core.recording import atomic_write_text
 from glimta.core.run_state import INTERRUPTED, displayed_status
-from glimta.core.xdg import data_home
 
-# Snapshots are data, not config, so this hangs off the DATA home - the same
-# reasoning as recording.py's _SUBPATH, just its own leaf directory.
 log = logging.getLogger(__name__)
-
-_SUBPATH = ("glimta", "sites")
 
 SITE_META_NAME = "site.json"
 SITE_META_SCHEMA = 1
@@ -123,7 +125,9 @@ _NON_ALNUM = re.compile(r"[^a-z0-9]+")
 
 def sites_root() -> Path:
     """The directory sites (and, under each, its areas and snapshots) are
-    written under: ``<data home>/glimta/sites``.
+    written under: ``<data home>/glimta/sites`` on Linux, ``<records>\\sites``
+    on Windows. Snapshots are records, like the scans: the same root as
+    ``recording.scans_root``, its own leaf directory (``glimta.core.dirs``).
 
     Derived on every call, never cached - same reasoning as ``recording.scans_root``.
     Every function below that takes a ``root=`` parameter means THIS root -
@@ -131,7 +135,7 @@ def sites_root() -> Path:
     it, so a caller checking "did this stay under my root" always compares
     against the same thing regardless of how deep the path it is checking is.
     """
-    return data_home().joinpath(*_SUBPATH)
+    return dirs.sites_dir()
 
 
 def safe_child(parent: Path, name: str) -> Path:
@@ -178,7 +182,33 @@ def slugify_name(name: str) -> str:
     empty, all whitespace, or pure punctuation. Producing a silently empty
     directory name would be exactly the kind of made-up data this project
     refuses to write.
+
+    A slug that is a Windows device name (WINDOWS_DEVICE_NAMES) is taken
+    from the start: ``"NUL"`` -> ``"nul-2"``, the suffix a taken slug gets.
+    This is the id such a name gets, and the endpoints compare a new name
+    with the existing ids through this function, so a second "NUL" is the
+    same name as the first.
     """
+    slug = _folded_slug(name)
+    return f"{slug}-2" if slug in WINDOWS_DEVICE_NAMES else slug
+
+
+#: The names Windows keeps for devices. A directory of one of these names
+#: cannot be made there ("nul" seems to be made and is not; a write into it
+#: fails), so a slug that is one is treated as already taken - on every
+#: platform, so that a record's id is the same wherever it was made. A slug
+#: is lowercase ASCII and NFKD has already turned a superscript digit into
+#: its plain one ("COM" + superscript one -> "com1"), so this list is the
+#: whole of it.
+WINDOWS_DEVICE_NAMES = frozenset(
+    {"con", "prn", "aux", "nul"}
+    | {f"com{n}" for n in range(10)}
+    | {f"lpt{n}" for n in range(10)}
+)
+
+
+def _folded_slug(name: str) -> str:
+    """slugify_name's fold, before the device-name rule."""
     folded = name.translate(_TR_MAP)
     folded = unicodedata.normalize("NFKD", folded).encode("ascii", "ignore").decode("ascii")
     slug = _NON_ALNUM.sub("-", folded.lower()).strip("-")
@@ -194,10 +224,14 @@ def _create_slugged_dir(parent: Path, name: str) -> tuple[Path, str]:
     callers racing for one name cannot both think they won" pattern, and
     used to be two copies of the same loop with only the base directory
     differing. Returns ``(directory, slug)``.
+
+    For a Windows device name slugify_name already gave the "-2": "NUL"
+    becomes "nul-2", or "nul-3" when that exists. The name shown stays
+    the one given.
     """
-    base_slug = slugify_name(name)
-    candidate_slug = base_slug
-    counter = 2
+    base_slug = _folded_slug(name)
+    candidate_slug = slugify_name(name)
+    counter = 2 if candidate_slug == base_slug else 3
     while True:
         candidate = parent / candidate_slug
         try:
@@ -236,7 +270,7 @@ class SiteMeta:
     site_id: str
     site_name: str
     description: str | None
-    created_at: str  # UTC ISO 8601
+    created_at: str  # local time with its UTC offset, ISO 8601, to the second
     schema_version: int = SITE_META_SCHEMA
 
     def to_dict(self) -> dict:
@@ -321,7 +355,7 @@ class AreaMeta:
     area_id: str
     area_name: str
     description: str | None
-    created_at: str  # UTC ISO 8601
+    created_at: str  # local time with its UTC offset, ISO 8601, to the second
     schema_version: int = AREA_META_SCHEMA
 
     def to_dict(self) -> dict:
@@ -368,8 +402,18 @@ class BrokenSnapshotMeta(Exception):
         return f"BrokenSnapshotMeta(snapshot_dir={self.snapshot_dir!r}, reason={self.reason!r})"
 
 
+def known_fields(cls, data: dict) -> dict:
+    """The fields of `cls` a stored connection row has; `link_bssids`, a list
+    in the file, as the tuple it is in memory."""
+    known = {f.name for f in fields(cls)}
+    kwargs = {key: value for key, value in data.items() if key in known}
+    if "link_bssids" in kwargs:
+        kwargs["link_bssids"] = tuple(kwargs["link_bssids"] or ())
+    return kwargs
+
+
 @dataclass(frozen=True)
-class ConnectionSnapshot:
+class ConnectionSnapshot(ConnectionIdentity):
     """What the device was connected to at one instant - captured at a
     snapshot's start and again at its end. Two readings, not one: the
     connection can change MID-snapshot (a roam), and a single reading would
@@ -384,6 +428,15 @@ class ConnectionSnapshot:
     Never conflate the two into one "unknown-or-disconnected" value - the
     whole reason for the distinction is honesty about what was and was not
     measured.
+
+    ``hidden`` says whether the network of a connection without a name hid
+    it. None: the name is known, there is no connection, or nobody recorded
+    it (a file written before the field existed). Written only for a
+    connection without a name (network_name.hidden_key).
+
+    ``mld_address`` and ``link_bssids``: a multi-link connection only
+    (ConnectionIdentity), and written only for one. With several links its
+    bssid, band and channel are None.
     """
 
     connected: bool
@@ -391,6 +444,9 @@ class ConnectionSnapshot:
     ssid: str | None
     band: str | None
     channel: int | None
+    hidden: bool | None = None
+    mld_address: str | None = None
+    link_bssids: tuple[str, ...] = ()
 
     def to_dict(self) -> dict:
         return {
@@ -399,12 +455,13 @@ class ConnectionSnapshot:
             "ssid": self.ssid,
             "band": self.band,
             "channel": self.channel,
+            **(hidden_key(self.ssid, self.hidden) if self.connected else {}),
+            **self.multi_link_keys(),
         }
 
     @classmethod
     def from_dict(cls, data: dict) -> "ConnectionSnapshot":
-        known = {f.name for f in fields(cls)}
-        return cls(**{key: value for key, value in data.items() if key in known})
+        return cls(**known_fields(cls, data))
 
 
 @dataclass
@@ -599,8 +656,10 @@ def write_snapshot_meta(snapshot_dir: Path, meta: SnapshotMeta) -> Path:
     """
     target = snapshot_dir / SNAPSHOT_META_NAME
     tmp = snapshot_dir / (SNAPSHOT_META_NAME + ".tmp")
-    tmp.write_text(json.dumps(meta.to_dict(), **_JSON_DUMP) + "\n", encoding="utf-8")
-    os.replace(tmp, target)
+    tmp.write_text(json.dumps(without_card_names(meta.to_dict()), **_JSON_DUMP) + "\n",
+                   encoding="utf-8", newline="\n")
+    put_in_place(tmp, target)
+    wrote(target, meta.interface)
     return target
 
 
@@ -701,7 +760,7 @@ def delete_snapshot_dir(snapshot_dir: Path) -> None:
         raise ValueError(
             f"refusing to delete outside sites_root(): {resolved} not under {root}"
         )
-    shutil.rmtree(resolved)
+    remove_tree(resolved)
 
 
 class UnknownArea(Exception):
@@ -764,7 +823,7 @@ def ensure_default_site(root: Path | None = None) -> SiteMeta:
 
 
 def list_sites(root: Path | None = None) -> list[dict]:
-    """Every site, newest-created first, each with its area count.
+    """Every site, newest-created first (ties by site id), each with its area count.
 
     Same shape and the same reasoning as ``list_areas`` below (which this
     calls, per site, to compute ``area_count``): a site whose ``site.json``
@@ -808,6 +867,11 @@ def list_sites(root: Path | None = None) -> list[dict]:
                 "walktest_count": walktest_count,
             }
         )
+    # Newest first; sites made in the same second (an equal created_at,
+    # which is to the second) by site id, ascending, whatever order the
+    # directory listing came in. Two stable sorts: the second decides, the
+    # first breaks its ties.
+    sites.sort(key=lambda item: str(item["site_id"]))
     sites.sort(key=lambda item: item.get("created_at", ""), reverse=True)
     return sites
 
@@ -891,7 +955,7 @@ def delete_site(site_id: str, root: Path | None = None) -> None:
     site_dir = _site_dir(root or sites_root(), site_id)
     if not site_dir.is_dir():
         raise UnknownSite(site_id)
-    shutil.rmtree(site_dir)
+    remove_tree(site_dir)
 
 
 def create_area(
@@ -935,7 +999,7 @@ def snapshot_is_readable(formats: list[str]) -> bool:
 
 
 def list_areas(site_id: str, root: Path | None = None, live_snapshot_id: str | None = None) -> list[dict]:
-    """Every area of ``site_id``, newest-created first, each with its
+    """Every area of ``site_id``, newest-created first (ties by area id), each with its
     snapshot and measurement counts.
 
     An area whose ``area.json`` is missing or unreadable is listed as
@@ -1015,6 +1079,8 @@ def list_areas(site_id: str, root: Path | None = None, live_snapshot_id: str | N
                 "last_at": max((item["started_at"] for item in usable), default=None),
             }
         )
+    # Newest first, ties by area id ascending - the same rule as list_sites.
+    areas.sort(key=lambda item: str(item["area_id"]))
     areas.sort(key=lambda item: item.get("created_at", ""), reverse=True)
     return areas
 
@@ -1049,7 +1115,7 @@ def delete_area(site_id: str, area_id: str, root: Path | None = None) -> None:
     area_dir = _area_dir(root or sites_root(), site_id, area_id)
     if not area_dir.is_dir():
         raise UnknownArea(area_id)
-    shutil.rmtree(area_dir)
+    remove_tree(area_dir)
 
 
 def rename_site(site_id: str, name: str, root: Path | None = None) -> SiteMeta:

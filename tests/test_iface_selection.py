@@ -20,6 +20,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from fixture_files import fixture
 
 from glimta import messages
 from glimta.core.scanner.errors import (
@@ -28,8 +29,8 @@ from glimta.core.scanner.errors import (
     NoInterfaceFound,
     UnknownInterface,
 )
+from glimta.core.models.interface import WirelessInterface
 from glimta.core.scanner.iface import (
-    WirelessInterface,
     parse_iw_dev,
     select_interface,
     select_link_interface,
@@ -412,7 +413,7 @@ def test_choosing_a_scan_interface_does_not_move_the_panel():
     Scanning is pointed at the idle adapter; the panel stays on the connected
     one, and the payload says so rather than leaving the user to notice.
     """
-    client, _ = client_for(REAL_TWO, link_text=LINK_TEXT, **kernel_has(entry(1)))
+    client, _ = client_for(REAL_TWO, link_text=LINK_TEXT, scan_via="pkexec", **kernel_has(entry(1)))
     with client as c:
         scan = c.get("/api/scan", params={"interface": "wlx025a563e91c4"}).json()
         link = c.get("/api/link").json()
@@ -506,6 +507,7 @@ def test_operstate_rides_on_both_interface_lists(tmp_path):
     assert {call[1] for call in runner.calls} <= {"dev", "phy"}
 
 
+@pytest.mark.linux_only(reason="the interface state the iw scanner reads from /sys/class/net/<name>/operstate")
 def test_an_unreadable_operstate_is_unknown_not_down(tmp_path):
     """No directory, no file, an empty file, a file this user may not read:
     all None, and None is a NORMAL card on the page. An unreadable state is
@@ -607,7 +609,7 @@ def test_the_link_poll_carries_the_whole_interface_list():
 def test_the_note_follows_the_scan_that_actually_ran():
     """Before any scan there is nothing to compare against; after one, the note
     describes what is on screen rather than what is merely selected."""
-    client, _ = client_for(REAL_TWO, link_text=LINK_TEXT, **kernel_has(entry(1)))
+    client, _ = client_for(REAL_TWO, link_text=LINK_TEXT, scan_via="pkexec", **kernel_has(entry(1)))
     with client as c:
         assert c.get("/api/link").json()["interfaces"]["differ"] is False
         c.get("/api/scan", params={"interface": "wlx025a563e91c4"})
@@ -647,7 +649,7 @@ def test_every_listed_interface_carries_a_bands_field(phy_available):
     from glimta.core.scanner.real import RealScanner
     from glimta.web.app import create_app
 
-    phy_text = (FIXTURES / "intel-ax56-iw-phy.txt").read_text(encoding="utf-8")
+    phy_text = fixture("intel-ax56-iw-phy.txt").read_text(encoding="utf-8")
 
     class Iw(FakeIw):
         def __call__(self, argv, timeout=None):

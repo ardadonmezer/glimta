@@ -1,0 +1,29 @@
+Station 02:00:00:00:00:05 (on wifi7)
+	authorized:	yes
+	authenticated:	yes
+	associated:	yes
+	preamble:	long
+	WMM/WME:	yes
+	MFP:		yes
+	TDLS peer:	no
+	inactive time:	0 ms
+	rx bytes:	176224
+	rx packets:	685
+	tx bytes:	34937
+	tx packets:	200
+	tx retries:	0
+	tx failed:	0
+	beacon loss:	0
+	rx drop misc:	22
+	signal:  	-69 dBm
+	signal avg:	-68 dBm
+	tx bitrate:	86.0 MBit/s EHT-MCS 7 EHT-NSS 1 EHT-GI 0
+	tx duration:	0 us
+	rx bitrate:	34.4 MBit/s EHT-MCS 1 EHT-NSS 2 EHT-GI 0
+	rx duration:	0 us
+	DTIM period:	1
+	beacon interval:200
+	connected time:	0 seconds
+	associated at [boottime]:	0.0s
+	associated at:	0 ms
+	current time:	0 ms

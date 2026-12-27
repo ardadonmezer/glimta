@@ -81,6 +81,25 @@ def test_a_session_card(api, server):
     assert_no_tokens(response)
 
 
+def test_a_session_card_marks_the_own_network_the_way_the_rules_choose_it(api, server):
+    """Two connections at once to two different networks choose none; two
+    under one name choose it."""
+    session_id = write_session(scans=2)
+    view, _ = turn(api, server, {"kind": "session", "ref": f"local:{session_id}"})
+
+    def mark(all_of_them):
+        for path in sorted((scans_root() / session_id).glob("scan_*.json")):
+            record = json.loads(path.read_text(encoding="utf-8"))
+            for n in record["networks"]:
+                n["associated"] = all_of_them or n["bssid"] == HOME_AP
+            path.write_text(json.dumps(record), encoding="utf-8")
+        return {a["bssid"]: a["own"] for a in card(api, view["id"]).json()["aps"]}
+
+    one = mark(False)
+    assert one[HOME_AP] and not all(one.values())
+    assert not any(mark(True).values())
+
+
 def test_a_snapshot_card_is_the_snapshots_pages_report_for_that_snapshot(api, server, site):
     site_id, salon, _ = site
     first = write_snapshot(site_id, salon, scans=3)

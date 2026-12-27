@@ -77,7 +77,8 @@ def test_from_dict_preserves_zero_against_none():
 def test_from_dict_leaves_absent_keys_to_the_dataclass_default():
     """A key missing from the dict is not a value to invent. It falls to the
     dataclass default - None for most fields, "unknown" for vendor_basis,
-    False for the flags - never to a zero or an empty stand-in."""
+    False for hidden - never to a zero or an empty stand-in. associated is
+    None: an absent key says nothing about the association."""
     n = Network.from_dict({"bssid": "aa:bb:cc:dd:ee:ff"})
     assert n.station_count is None
     assert n.channel_utilisation is None
@@ -85,8 +86,10 @@ def test_from_dict_leaves_absent_keys_to_the_dataclass_default():
     assert n.vendor is None
     assert n.vendor_basis == "unknown"
     assert n.hidden is False
-    assert n.encrypted is False
-    assert n.associated is False
+    # Neither encrypted nor security: nothing is said about either.
+    assert n.encrypted is None
+    assert Network.from_dict({"bssid": "aa:bb:cc:dd:ee:ff", "security": None}).encrypted is False
+    assert n.associated is None
 
 
 def test_last_seen_boottime_is_omitted_from_the_dict_when_none():

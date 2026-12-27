@@ -26,10 +26,12 @@ source .venv/bin/activate
 pip install -e '.[dev]'
 ```
 
-`glimta --mock` runs the interface on recorded scans from `fixtures/`, so you
-can work on most of it without touching a real adapter. A development checkout
-cannot use the pkexec helper; for real scans from a checkout use
-`glimta --scan-via=sudo`.
+`glimta --mock` runs the interface on recorded scans that ship with the
+package (`glimta/core/scanner/mock_fixtures/`), so you can work on most of it
+without touching a real adapter. Real scans from a
+checkout work with the default, `--scan-via=auto`, where NetworkManager manages
+the card. The pkexec helper does not work from a checkout; where NetworkManager
+cannot scan, use `glimta --scan-via=sudo`.
 
 The desktop window needs the system's GTK and WebKit bindings
 (`python3-gi gir1.2-webkit-6.0` on Ubuntu, `python3-gobject webkitgtk6.0` on
@@ -65,6 +67,9 @@ supports Python 3.11. `pip install -e '.[audit]'` installs ruff.
   page says unknown. A chart shows a gap where there was no measurement.
 - Nothing under `glimta/core/` imports the web, CLI or i18n layers;
   `tests/test_layering.py` checks this.
+- Code outside `glimta/core/scanner/` takes the models and the code
+  vocabularies from `glimta/core/models/`, and from the scanner package
+  only the scanner contract; `tests/test_scanner_boundary.py` checks this.
 - Every sentence a user can see is a key in `glimta/locales/en.json`, with the
   same key in the other languages. Code passes keys around, never English text.
 - A test that sweeps for something (a leaked name, a missing key) should be
@@ -72,16 +77,19 @@ supports Python 3.11. `pip install -e '.[audit]'` installs ruff.
   that; please keep the habit.
 - When you explain a choice in a comment, point at code or tests in this
   repository.
-- The files in `fixtures/` are iw output the tests and the mock run
-  against. Most are real recordings with every network name, address and
+- The files in `fixtures/` are iw output the tests run against; the five
+  the mock reads by default are in `glimta/core/scanner/mock_fixtures/`.
+  Most are real recordings with every network name, address and
   other identifying detail replaced by made-up ones; a few were written
   by hand. `fixtures/README.md` says which is which. If you add a
   recording, replace those details before you commit it.
+- `tests/vectors/` holds shared test-vector data files, with synthetic
+  values only.
 
 ## User-facing text and translations
 
-The English text is frozen for the 0.1.0 release, and translations are kept in
-step with it by the maintainer. If you think a sentence is wrong, unclear or
+The English text is frozen, and translations are kept in step with it by the
+maintainer. If you think a sentence is wrong, unclear or
 badly translated, please open an issue and quote it. A pull request that
 changes `glimta/locales/` has to pass `tests/test_i18n.py`: every language has
 the same keys as English, placeholders are kept, and the plural forms each

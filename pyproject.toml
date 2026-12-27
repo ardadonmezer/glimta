@@ -1,6 +1,6 @@
 [project]
 name = "glimta"
-version = "0.1.5"
+version = "0.2.0"
 description = "Simple, honest WiFi scanning and analysis for Linux"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -54,6 +54,13 @@ dev = [
     "pytest>=7.4",
     "httpx>=0.26",  # required by fastapi.testclient
     "watchfiles>=0.20",  # as [reload]: the suite starts --reload for real
+    "pyyaml>=6.0",  # five workflow checks in tests/test_repo_tools.py skip without it
+    # The IANA zone database. Linux has it in /usr/share/zoneinfo; Windows
+    # has none, and the tests that name a zone (ZoneInfo("Europe/Stockholm")
+    # in tests/test_hedy_payload.py, tests/test_session_summary.py) need it.
+    # The application itself names no zone, so it is a test dependency only.
+    # The floor is the version the Windows suite was run with.
+    "tzdata>=2026.6; sys_platform == 'win32'",
 ]
 # --reload only, and the application already runs without it: the import is
 # inside watch_and_restart and its ImportError is handled. The floor is
@@ -118,6 +125,9 @@ include = ["glimta*"]
 # vendor-data/ at the repo root and are not packaged (outside glimta/, like
 # fixtures/). README.md in that directory is not matched and does not ship.
 "glimta.core" = ["data/*.tsv", "data/*.json"]
+# The five recordings --mock reads by default (glimta/core/scanner/mock.py);
+# every other recording stays in fixtures/ at the root, for the tests only.
+"glimta.core.scanner" = ["mock_fixtures/*.txt"]
 
 [tool.pytest.ini_options]
 # The default run leaves out the one test that builds the .deb for real

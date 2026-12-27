@@ -5,6 +5,12 @@ polkit action, and nothing else in the project is privileged: listing
 interfaces, reading the connected link and reading band support all run as an
 ordinary user.
 
+Where NetworkManager manages the WiFi card, a scan does not use the helpers at
+all: Glimta asks NetworkManager for the scan over D-Bus (with `busctl`, and with
+interactive authorisation turned off) and reads the result with an unprivileged
+`iw`. Nothing on that path runs as root. The two helpers and their polkit
+actions are unchanged:
+
 - `net.glimta.scan` authorises `/usr/libexec/glimta-scan-helper`, which runs
   the scan itself.
 - `net.glimta.authorize` authorises `/usr/libexec/glimta-scan-authorize-helper`,
@@ -59,10 +65,11 @@ Two design decisions are worth knowing before reporting:
   Finding a shipped `/usr/bin/glimta-scan-helper` or
   `/usr/bin/glimta-scan-authorize-helper` is a bug worth reporting.
 
-- **How a scan gets its privilege is a choice, not a default.** `--scan-via`
-  selects between the polkit helper and `sudo`; the polkit path is what a
-  packaged installation uses, and the `sudo` path exists for development
-  checkouts, where the interpreter lives in a virtualenv that `pkexec` refuses
-  on purpose - it is not owned by root and is writable by the user. Reports
-  about the development path are still welcome, but that difference is
-  intentional.
+- **How a scan gets its privilege is a setting, with written rules.** The
+  default, `--scan-via auto`, chooses between NetworkManager and the polkit
+  helper only: it never goes to `sudo` or to `direct`, which stay explicit
+  choices, and it reports the route it took. The `sudo` path exists for
+  development checkouts, where the interpreter lives in a virtualenv that
+  `pkexec` refuses on purpose - it is not owned by root and is writable by the
+  user. Reports about the development path are still welcome, but that
+  difference is intentional.

@@ -1,5 +1,279 @@
 # Changelog
 
+## [0.2.0] - 2026-12-27
+
+### In short
+
+- Where NetworkManager manages the WiFi card, scanning no longer asks for a password.
+- Every network shows how long ago it was last heard; an entry older than 15 seconds is marked "old".
+- A WiFi 7 connection over several links is shown with its links and counts as one connection.
+- Hidden networks, networks that sent no name and names that are not valid UTF-8 are told apart.
+- A walk test does not count a connection lost during a scan as a drop, and shows moments without a signal value.
+- Snapshots try again when the card does not answer, and their AI analysis counts every access point heard.
+- Error messages say what happened: the card is gone, a permission is missing, the results could not be read.
+- When you upgrade, your records, settings and licence stay as they are. Restart Glimta if it was running.
+- If you read the files with your own programs: the CSV has one more column, and some JSON values are new or null.
+- If you go back to 0.1.5, files saved by 0.2.0 still open there, but some names and links are not shown.
+
+### Changed
+
+- Where NetworkManager manages the WiFi card, scans go through it and ask for
+  no password. Elsewhere Glimta uses its polkit helper as before, and
+  glimta-scan says on stderr that the scan did not go through NetworkManager.
+- `glimta-scan` also ends with exit code 5 when NetworkManager accepted a scan
+  and did not finish it in time. Until now 5 meant an unanswered password
+  prompt.
+- The offers to authorise scanning permanently appear only when a scan would
+  ask for a password.
+- Whether that offer appears is decided for the card that is selected. With two
+  cards it can differ from one to the other.
+- The source of mock data names the recording's file, not its full path, on
+  the page, in exports and in saved records.
+- The spectrum panels show the number of every channel with a network on
+  it, on all three bands. Numbers that don't fit side by side move down a
+  line.
+- `glimta-scan` says on stderr when the results of a scan could not be read
+  from the kernel and were read from the text that iw prints.
+- A scan file opens even when a field of a network has a value of the wrong
+  type; that field is unknown. Until now such a file was refused, or the
+  value was shown as it stood. In most fields with a fixed list of words, a
+  word that is not on the list is unknown too.
+- A scan file that contradicts itself - it says that a field does not apply
+  and also gives it a value - is refused. So is one in which a network's
+  BSSID is not an address. A value that could not be read does not count as
+  one here. The page names the field or fields, in its own language.
+- A new site or area named after a Windows device, such as "NUL", gets a
+  folder name with a number after it ("nul-2").
+- `glimta-scan-authorize` says that only a scan that goes through pkexec asks
+  for a password.
+- With `--scan-via direct`, the data sent with an AI analysis says that no
+  authorisation is needed, instead of leaving it unknown.
+- A scan that fails says what happened: the card is gone, the permission is
+  missing, or the results could not be read. No error shows the name of an
+  error class any more.
+- When a scan takes too long, the page says that it had not finished, not that
+  it was stopped.
+- When the list of networks kept changing while it was read, auto-scan and
+  snapshots try again. Auto-scan skips a turn that still fails, instead of
+  stopping, and its panel says so. `glimta-scan` then ends with exit code 4,
+  as for a busy radio. Results that could not be read at all still stop
+  auto-scan; the panel has a sentence for that too.
+- When the connection cannot be read, the Connected network panel and
+  `glimta-scan --link` say that, not that a scan failed.
+- The tooltip of a network without a manufacturer says why there is none: its
+  OUI is not in Glimta's copy of the IEEE registry, or the opened file does
+  not say who made the access point.
+- The width and the WiFi generation in a scan file from the Android app have
+  a tooltip that says where they come from.
+- The CSV has a new last column, `age_s`. The first 25 columns are as they
+  were; a program that expects exactly 25 columns must be adjusted.
+- A wireless card whose name is built from its hardware address ("wlx" and
+  twelve digits) is called "card 1", "card 2" and so on in every scan file,
+  export and record, in `interface` and `source`, and in the output of
+  `--json`. The page still shows the card's own name. The number stays with
+  the card until Glimta is closed; it can be another one the next time. Files
+  saved earlier are not changed. `glimta-scan --list-interfaces` still prints
+  the card's own name, because that is what `--interface` takes.
+- An AI analysis of a saved scan, session, snapshot or walk test that names
+  its card this way says which card of this computer it was only while the
+  Glimta that saved the file is still running and the file has not changed.
+  Otherwise it is sent without the card. The same goes for the result of a
+  series of scans that the AI analysis asked for, if Glimta was restarted
+  before the result was sent.
+- Two or more access point entries that are links of one WiFi 7 multi-link
+  connection count as one connection in the data sent with an AI analysis.
+  Until now a session with such a connection was sent as "not connected", and
+  another link of the same connection could be offered as a better network.
+- With a WiFi 7 multi-link connection, the Connected network panel and
+  `glimta-scan --link` list the links, each with its band, channel and BSSID,
+  and show the address of the whole connection as "Multi-link address". Until
+  now that address was shown as the BSSID. With two or more links, BSSID, band,
+  channel and frequency show "-", because the system does not say which link
+  the signal and the rates belong to; a note on the panel says so. With one
+  link, everything is that link's.
+- A walk test follows a multi-link connection as one connection: a change of
+  its links is not a roam, and its own links are not reported as better access
+  points the card did not move to. Its links are named on the page in place of
+  one access point.
+- The data sent with an AI analysis names the links of a multi-link connection
+  as its access points, in `connected_aps`, `from_aps` and `to_aps`, and no
+  longer names an access point that does not exist. A rule that needs to know
+  the link in use says that it is unknown. `rules_version` is 5.
+- In the data sent with an AI analysis, a network whose name is not known is
+  marked `unnamed` on its own entry, the networks around a walk test say
+  whether they are `hidden`, and a reconnect or a quick return over several
+  links lists them in `aps`. The drops of a walk test area without a single
+  sample are null, not 0.
+- An AI analysis of a snapshot counts every access point that any of its scans
+  listed. Until now its list of networks and its findings were those of the
+  last scan alone, so one snapshot could give two counts. The signal is the
+  average over the scans that heard the access point. `findings_basis` in the
+  data sent is `all_scans`, or `last_scan` where that cannot be computed.
+- A snapshot, and a walk test's closing snapshot, tries again when the card
+  did not answer a scan, as it does for a busy radio or a timeout.
+- A counter that the card never gave shows "-" in the report of a walk test:
+  retries, failures and lost beacons, each on its own. Until now the report
+  said 0. In an area without a single sample, drops and roams show "-" too.
+- When a scan fails because WiFi is off, the message speaks of the card, not
+  of the computer: with two cards, the other one can be on. So does the
+  message when a measurement for an AI analysis is approved with a card
+  selected.
+- For programs that read `glimta-scan --link --json`: a multi-link connection
+  has the new keys `mld_address` and `links` (`link_id`, `bssid`, `freq_mhz`),
+  and with two or more links `bssid`, `freq_mhz`, `band` and `channel` are
+  null. `link_id` is null when the system gives none.
+- For programs that read the files of a walk test or a snapshot: with a
+  multi-link connection, a line of `samples.jsonl`, a connection segment in
+  `area-meta.json`, and `connection_start` and `connection_end` in
+  `snapshot-meta.json` have the new keys `mld_address` and `link_bssids`, and
+  `bssid` is null with two or more links. Any other connection has no such key,
+  and files saved earlier are read as before and are not changed.
+- When a scan cannot say which network is the connected one, the data sent
+  with an AI analysis says that this is unknown, not that there was no
+  connection. When the text that iw prints marks two networks as connected,
+  those two have no `associated` key in a JSON file, which means unknown;
+  until now it was false.
+- On the Live page, a moment when the card was connected but gave no signal
+  value is a break in the line without a red mark. It no longer counts as an
+  outage, and a note under the chart says what the break can be.
+- The report of a walk test shows such a moment the same way, with a tooltip
+  of its own and a line that says how many samples had no signal value. The
+  share of the time below -80 dBm is taken of the time that has a signal
+  value.
+- A connection that is lost while its card scans during a walk test, for
+  example after Rescan, is not counted as a drop, because the scan itself can
+  be the cause. A scan on another card changes nothing.
+- For programs that read `samples.jsonl` of a walk test: a sample taken while
+  its card was scanning has the new key `during_scan`, always true. Every
+  other sample has no such key, and no sample is left out.
+- A network name that is not valid UTF-8 is written in JSON files as `ssid`
+  null, with its bytes in the new field `ssid_hex`. The page, the table and
+  the CSV show the name as before.
+- A network that sends no name element at all is not called hidden any more:
+  `hidden` is false and the name is unknown. The table of a snapshot area and
+  a session's card on the AI analysis page do not call it hidden either.
+- The pages of a walk test show the address, or "-", for a network that sent no
+  name and is not hidden. In a walk test recorded with an earlier version the
+  network of the connection has no word for hidden either, because the file
+  does not say which it was.
+- In an answer on the AI analysis page such a network is called "network
+  without a name", also one that is known only from the surroundings of a walk
+  test or only from the connection of a snapshot. In a conversation started
+  with an earlier version, one of the last two kinds can still be called a
+  hidden network.
+- The data sent with an AI analysis says that the connected network has no name,
+  not that it hides it, unless it is hidden, and counts the networks without a
+  name apart from the hidden ones.
+- For programs that read `samples.jsonl` of a walk test, or `connection_start`
+  and `connection_end` in the `snapshot-meta.json` of a snapshot: where the
+  connected network had no name, the new key `hidden` says whether it was a
+  hidden one. Where the name is known, or nothing said it, there is no such key.
+- When the data a network sent was cut short, what follows only from a
+  missing part is unknown: "no encryption", an old WiFi generation, a width of
+  20 MHz. In a JSON file such a field is null or left out. What was received
+  is still shown and written.
+- In the networks table, an unknown WiFi generation or security has a tooltip
+  that says so when the network's data arrived incomplete. The unknown name
+  of a network that sent none has a tooltip too, also in the vendor table. A
+  scan opened from a file does not have them, because the file does not say
+  it.
+- On the AI analysis page and in the sources of a snapshot area, a card called
+  "card 1" has a tooltip that says what this name is.
+- Under the chart of a walk test, on the area screen and in the site report, a
+  note says what a gap in the line without a mark is.
+- The charts of a walk test break their line where no sample was taken for more
+  than 5 seconds, as the Live chart does. The note under the chart appears for
+  such a gap too.
+- The card of a walk test on the AI analysis page has the same note under its
+  chart.
+- The report of a walk test says how many samples were taken while its card
+  was scanning, and how often the connection was lost during a scan without being
+  counted as a drop.
+- On the Live page, when no moment of the window has a signal value and the
+  card was not connected for part of it, a sentence says so instead of an
+  empty chart.
+- The chart on the Live page can also mark a scan that only the scanner tells
+  of. On Linux every scan Glimta makes was marked before, so nothing looks
+  different there.
+- The addresses in a scan file are read in lower case, whichever way the file
+  writes them.
+- The opening animation plays once more after the update, as it does for every
+  new version.
+
+### Added
+
+- `glimta --version` and `glimta-scan --version` print the installed version.
+- A package repository for Debian, Ubuntu and Fedora. Glimta installed from it is
+  updated together with the rest of the system.
+- `--scan-via auto`, the new default, and `--scan-via nm`.
+- Every network in a scan has `age_s`: how many seconds before the scan was
+  read it was last heard.
+- The networks table has a "Last heard" column with that age, on the Live page,
+  in a scan opened from History and in a scan on the AI analysis page. A
+  network last heard more than 15 seconds before the scan was read is marked
+  "old", unless it is the connected one.
+- When most of the networks in a scan were last heard that long ago, the page
+  and `glimta-scan` say so: the card may not have scanned.
+- The table that `glimta-scan` prints ends with a "Last heard" column.
+- An imported scan that names no manufacturers, such as one from the Android
+  app, gets them from the network addresses, the way a scan made here does.
+  Where only some networks have no manufacturer entry, those get theirs too.
+- A saved scan keeps the multi-link address and the link number that a WiFi 7
+  access point sends (`mld_address`, `mlo_link_id`). `mlo_link_id` is null
+  when the address was read and the link number was not. When the address could
+  not be read, neither field is written.
+- A JSON scan file says which fields do not apply to a network
+  (`not_applicable_fields`), such as a second centre frequency at a width other
+  than 80+80 MHz, and which fields nothing in the scan could give
+  (`not_available_fields`). A field named in a list has no key of its own, so
+  most networks no longer have `center_freq2_mhz`; until now it was null there.
+  A file has a list only when there is something to name.
+
+### Fixed
+
+- An auto-scan or a snapshot no longer starts when Glimta cannot tell which
+  WiFi card to scan with; the page says that no wireless interface was found.
+- A walk test no longer shows a negative total when a counter of the card
+  starts again during one connection; that step is left out.
+- During a long scan the button no longer says that an authorisation prompt
+  may be waiting when the scan does not ask for a password.
+- The Connected network panel shows "-" for a connection without a BSSID, not
+  "null".
+- The summary of a walk test area shows "-" for retries, failures and lost
+  beacons when nothing could be counted, not +0.
+- A scan route reason Glimta does not know is now shown in a neutral
+  sentence with the reason in it, not as "NetworkManager refused the scan
+  request".
+- Sites and areas created in the same second are always listed in the same
+  order.
+- A WiFi 7 card with a multi-link connection is no longer taken for not
+  connected when `iw dev` gives no network name for it.
+- `--mock` works from an installed package: the demo recordings now ship with
+  it.
+- A walk test no longer ends as "interface lost" when `iw` answers
+  "No such device or address". Only "No such device" means the card is gone;
+  the other error now ends the test as a failed scan.
+
+### For programs that read the files
+
+- The CSV has 26 columns. The new one, `age_s`, is the last.
+- In the output of `--json` and in every JSON file, a card whose name is built
+  from its hardware address is "card 1", "card 2" and so on, in `interface` and
+  `source`.
+- With two or more links in a multi-link connection, `bssid`, `freq_mhz`, `band`
+  and `channel` of `glimta-scan --link --json` are null; read `links` instead.
+- A field that does not apply, or that nothing in the scan could give, has no
+  key of its own; its name is in `not_applicable_fields` or
+  `not_available_fields`.
+
+### Going back to 0.1.5
+
+- No file format number has changed. 0.1.5 opens the scans, sessions, snapshots,
+  walk tests and conversations that 0.2.0 saved, and the licence stays active.
+- 0.1.5 does not show what it does not know: how old an entry is, a name that is
+  not valid UTF-8, and the links and the network of a multi-link connection in
+  a walk test. The files are not changed by that; 0.2.0 shows it again.
+
 ## [0.1.5] - 2026-12-24
 
 ### Security
@@ -10,6 +284,12 @@
   expect the apostrophe in such cells.
 
 ## [0.1.4] - 2026-12-24
+
+### Security
+
+- This release closes a way for a nearby transmitter to make Glimta show a
+  network that is not there, or show a network as connected. Update from 0.1.3
+  or earlier.
 
 ### Changed
 

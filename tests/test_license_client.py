@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import re
 import socket
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from glimta.core import license_client
+from glimta.core.platform import PLATFORM
 from glimta.core.license_client import (
     DEFAULT_SERVER_URL,
     Accepted,
@@ -150,12 +152,18 @@ def licence_server():
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(
+    # Not daemons, so that server_close() waits for them: a late answer to a
+    # client that has given up ends in a traceback on stderr, and a thread
+    # that writes one while the interpreter shuts down aborts it.
+    server.daemon_threads = False
+    accepting = threading.Thread(
         target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
-    ).start()
+    )
+    accepting.start()
     fake.url = f"http://127.0.0.1:{server.server_address[1]}"
     yield fake
     server.shutdown()
+    accepting.join()
     server.server_close()
 
 
@@ -195,7 +203,7 @@ HEDY_OK = body(
 ENDPOINTS = [
     # (call, method, path, expected JSON body, bearer?)
     (lambda c: c.activate(KEY, DEVICE, "Linux device"), "POST", "/v1/activations",
-     {"license_key": KEY, "device_id": DEVICE, "device_label": "Linux device", "platform": "linux"}, False),
+     {"license_key": KEY, "device_id": DEVICE, "device_label": "Linux device", "platform": PLATFORM}, False),
     (lambda c: c.release(KEY, DEVICE), "POST", "/v1/activations/release",
      {"license_key": KEY, "device_id": DEVICE}, False),
     (lambda c: c.get_license(TOKEN), "GET", "/v1/license", None, True),
@@ -241,7 +249,7 @@ def test_each_endpoint_sends_what_the_contract_says(licence_server, client, call
         assert KEY not in json.dumps(seen["headers"]) + seen["path"] + seen["raw"].decode()
     else:
         assert "authorization" not in seen["headers"]
-    assert re.fullmatch(r"glimta/\S+ \(linux\)", seen["headers"]["user-agent"])
+    assert re.fullmatch(rf"glimta/\S+ \({PLATFORM}\)", seen["headers"]["user-agent"])
     assert seen["headers"]["user-agent"] == license_client.default_user_agent()
 
 
@@ -299,7 +307,7 @@ def test_user_agent_with_an_uninstalled_version_says_unknown(monkeypatch, licenc
     monkeypatch.setattr(license_client, "version", lambda: "unknown")
     licence_server.answer("GET", "/v1/license", 200, body(**LICENSE))
     LicenseClient(base_url=licence_server.url).get_license(TOKEN)
-    assert licence_server.last()["headers"]["user-agent"] == "glimta/unknown (linux)"
+    assert licence_server.last()["headers"]["user-agent"] == f"glimta/unknown ({PLATFORM})"
 
 
 def test_base_url_comes_from_the_environment_else_the_default(monkeypatch):
@@ -419,7 +427,13 @@ def test_a_closed_port_is_the_server():
     client = LicenseClient(base_url=f"http://127.0.0.1:{closed_port()}", timeout=2)
     with pytest.raises(ServerUnreachable) as caught:
         client.get_license(TOKEN)
-    assert caught.value.kind == "server_unreachable" and caught.value.reason == "refused"
+    if sys.platform == "win32":
+        # Windows retries a refused loopback connect for about two seconds
+        # before it reports the refusal, so with this timeout the client
+        # sees "timeout" there. Either way it is the server's side.
+        assert caught.value.kind == "server_unreachable" and caught.value.reason in ("refused", "timeout")
+    else:
+        assert caught.value.kind == "server_unreachable" and caught.value.reason == "refused"
 
 
 def test_a_server_slower_than_the_timeout_is_the_server(licence_server):

@@ -304,7 +304,8 @@ def test_a_port_held_by_another_program_gets_the_port_sentence(desktop, monkeypa
     is asked (port_taken), with the server's own bind()."""
     main, _ = desktop
     holder = socket.socket()
-    holder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    if sys.platform != "win32":  # not how a program holds a port on Windows
+        holder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     holder.bind(("127.0.0.1", 0))
     holder.listen(1)
     port = holder.getsockname()[1]

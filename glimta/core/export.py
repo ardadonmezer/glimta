@@ -22,6 +22,9 @@ What each format carries:
   does not carry the ranges either: it carries the same width and both centre
   frequencies, from which a range can be derived in the same way.
 
+- Both name the card that scanned by its label (glimta.core.card_label): a
+  name built from a hardware address reaches no file.
+
 Provenance travels with the rows: `scanned_at`, `interface` and `source` are
 repeated on every line. It is redundant in a flat format, but it means a CSV
 opened six months later still says it came from a mock fixture.
@@ -33,6 +36,8 @@ import csv
 import io
 import json
 from datetime import datetime
+
+from glimta.core.card_label import without_card_names
 
 # Column order is part of the file format: appending is safe, reordering is not.
 CSV_COLUMNS = (
@@ -68,9 +73,16 @@ CSV_COLUMNS = (
     "vendor_basis",
     "station_count",
     "channel_utilisation",
+    # How many seconds before the scan was read the platform last updated its
+    # entry for the network from a received frame: the record's own number
+    # (_seconds_cell), empty when it has none.
+    "age_s",
 )
 
 _SCAN_KEYS = ("scanned_at", "interface", "source")
+
+#: What GET /api/scan carries beside the record (glimta.web.app.scan_payload).
+_DERIVED_KEYS = ("spectrum", "ages", "elements")
 
 # RFC 4180 line ending. Excel is the main consumer of a CSV nobody wrote code
 # for, and it is the one that cares.
@@ -108,6 +120,12 @@ def _cell(value) -> str:
     return str(value)
 
 
+def _seconds_cell(value) -> str:
+    """age_s as the record holds it: every digit, where _cell keeps six
+    ("1234.567", not "1234.57"). A trailing ".0" goes, as in _cell."""
+    return "" if value is None else repr(value).removesuffix(".0")
+
+
 def scan_to_csv(payload: dict) -> str:
     """A flat table of the networks in a scan payload.
 
@@ -117,6 +135,7 @@ def scan_to_csv(payload: dict) -> str:
     string "hidden" and the two would become indistinguishable. The `hidden`
     column carries the fact without the collision - nothing is lost.
     """
+    payload = without_card_names(payload)
     scan_fields = {key: payload.get(key) for key in _SCAN_KEYS}
 
     buffer = io.StringIO()
@@ -129,6 +148,7 @@ def scan_to_csv(payload: dict) -> str:
             "generation_ie": basis.get("ie"),
             "generation_ignored": basis.get("ignored"),
             **scan_fields,
+            "age_s": _seconds_cell(network.get("age_s")),
         }
         writer.writerow([_cell(row.get(column)) for column in CSV_COLUMNS])
     return buffer.getvalue()
@@ -137,10 +157,12 @@ def scan_to_csv(payload: dict) -> str:
 def scan_to_json(payload: dict) -> str:
     """The scan as JSON, identical to `glimta-scan --json`.
 
-    The derived `spectrum` block is dropped: it is the chart's geometry, not the
-    measurement, and it is fully reproducible from the networks.
+    What the page's answer carries beside the record is dropped: `spectrum`, the
+    chart's geometry, `ages`, what the page writes about age_s, and
+    `elements`, why the page has no value to show. None of them is the
+    measurement.
     """
-    data = {key: value for key, value in payload.items() if key != "spectrum"}
+    data = without_card_names({key: value for key, value in payload.items() if key not in _DERIVED_KEYS})
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 

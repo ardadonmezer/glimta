@@ -9,12 +9,14 @@ import json
 import logging
 import os
 import stat
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
 
+import winacl
 from glimta.core import license_state
 from glimta.core.license import HedyLicense
 from glimta.core.license_client import ContractError, NetworkUnavailable, ServerUnreachable
@@ -69,6 +71,21 @@ def post(client, path, payload=None):
 # --- activation ------------------------------------------------------------------
 
 
+def test_activation_with_an_empty_device_name_sends_the_platform_default(api, licence_server):
+    """The page leaves ``label`` out when the field is empty: the server is
+    sent this platform's default label - "Windows device" on Windows, "Linux
+    device" elsewhere - and the view says which platform that is."""
+    licence_server.answer("POST", "/v1/activations", 200, body(device_token=TOKEN, license=LICENSE))
+    response = post(api, "/api/license/activate", {"key": KEY})
+    assert response.status_code == 200
+    windows = sys.platform == "win32"
+    assert response.json()["platform"] == ("windows" if windows else "linux")
+    assert response.json()["device_label"] == ("Windows device" if windows else "Linux device")
+    sent = licence_server.last()["json"]
+    assert sent["device_label"] == ("Windows device" if windows else "Linux device")
+    assert sent["platform"] == ("windows" if windows else "linux")
+
+
 def test_activation_happy_path(api, licence_server):
     licence_server.answer("POST", "/v1/activations", 200, body(device_token=TOKEN, license=LICENSE))
     before = api.get("/api/interfaces").json()["license"]
@@ -88,7 +105,10 @@ def test_activation_happy_path(api, licence_server):
     # the tier follows without a restart
     assert api.get("/api/interfaces").json()["license"] == {"tier": 2, "ai": True}
     path = state_path()
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    if sys.platform == "win32":  # who may read it is the ACL there, not a mode
+        winacl.assert_private_file(path)
+    else:
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
     assert KEY.encode() not in path.read_bytes()
     sent = licence_server.last()["json"]
     assert sent["license_key"] == KEY and sent["device_label"] == "Desk"

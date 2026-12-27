@@ -1,19 +1,17 @@
-"""Scanner.interfaces(): a managed card whose `iw dev` block has no ssid
-line gets its network name from its own `iw dev <if> link`.
+"""IwTextScanner.interfaces(): a managed card whose `iw dev` block has no
+ssid line gets its network name from its own `iw dev <if> link`.
 
-Measured 2026-12-14 (kernel 7.0, iw 6.17): an associated iwlwifi card printed
+Measured on kernel 7.0 with iw 6.17: an associated iwlwifi card printed
 type and channel in `iw dev` but no ssid line, while `iw dev <if> link` said
 connected - so the card list, the capability object and the autoscan note
 called it not connected. WirelessInterface.connected stays "ssid is not
 None"; the scanner fills the name in from the link reading.
 
 Pinned here command by command with a recording fake iw: which cards are
-asked (managed, no ssid line, a channel line, not known to be down), what is
-written, that a failed reading costs nothing but one DEBUG line, and that the
-two paths give the same name for the same bytes. Then the views above the
-scanner: the card list, the link note, the card read, the walk test and the
-scan choice give one answer to "is it connected". Names are made up;
-addresses are built from parts at run time.
+asked (managed, no ssid line, not known to be down), what is written, that a
+failed reading costs nothing but one DEBUG line, and that the two paths give
+the same name for the same bytes. Names are made up; addresses are built
+from parts at run time.
 """
 
 from __future__ import annotations
@@ -24,23 +22,15 @@ import subprocess
 import pytest
 from fastapi.testclient import TestClient
 
-import glimta.core.scanner.base as scanner_base
+import glimta.core.scanner.iwtext as iwtext
 from glimta.core.scanner.iface import parse_iw_dev
 from glimta.core.scanner.link_parser import parse_link
 from glimta.core.scanner.mock import MockScanner
 from glimta.core.scanner.real import SCAN_VIA_DIRECT, RealScanner
 from glimta.web.app import create_app
 
-#: The completion writes to the scanner layer's logger, the one parsed()
-#: writes its ERROR to; its own records are told apart by their words.
-SCANNER_LOG = "glimta.core.scanner.base"
-COMPLETION_PREFIX = "the link of "
+COMPLETION_LOG = "glimta.core.scanner.iwtext"
 APP_LOG = "glimta.web.app"
-
-
-def _completion_records(caplog) -> list:
-    return [r for r in caplog.records
-            if r.name == SCANNER_LOG and r.getMessage().startswith(COMPLETION_PREFIX)]
 
 
 def _mac(*parts: int) -> str:
@@ -131,7 +121,7 @@ def _flags(sysfs, name: str, value: str) -> None:
     (sysfs / name / "flags").write_text(value + "\n", encoding="ascii")
 
 
-# --- which card is asked, and what is written ---------------------
+# --- 3.1 - 3.5: which card is asked, and what is written ---------------------
 
 
 def test_a_card_without_its_ssid_line_takes_the_name_from_its_link(sysfs):
@@ -212,18 +202,18 @@ def test_the_mock_keeps_its_recorded_cards_as_they_were():
     assert [c.connected for c in cards] == [True, False]
 
 
-# --- a failed reading -----------------------------------------------
+# --- 3.6 / 3.7: a failed reading -----------------------------------------------
 
 
 def _unreadable(monkeypatch):
     def broken(text):
         raise ValueError("planted\nparser failure")
-    monkeypatch.setattr(scanner_base, "parse_link", broken)
+    monkeypatch.setattr(iwtext, "parse_link", broken)
     return NOT_CONNECTED
 
 
 @pytest.mark.parametrize("make, cls", [
-    (lambda mp: (1, "", "command failed: No such device (-19)\nsecond line\n" + "x" * 400), "IwFailed"),
+    (lambda mp: (1, "", "command failed: No such device (-19)\nsecond line\n" + "x" * 400), "ScanInterfaceGone"),
     (lambda mp: subprocess.TimeoutExpired(["/test/iw", "dev", "wlp3s0", "link"], 15.0), "ScanTimedOut"),
     (_unreadable, "IwOutputUnreadable"),
 ], ids=["iw-error", "timeout", "unreadable"])
@@ -237,14 +227,16 @@ def test_a_link_failure_leaves_the_card_not_connected_with_one_debug_line(sysfs,
     (card,) = scanner.interfaces()
     assert card.connected is False
 
-    (record,) = _completion_records(caplog)
+    # parsed() writes under the same module's logger; the completion's own
+    # line is the one about the network name.
+    (record,) = [r for r in caplog.records if r.name == COMPLETION_LOG and r.msg.startswith("the link of ")]
     assert record.levelno == logging.DEBUG
     assert not record.exc_info and not record.stack_info
     message = record.getMessage()
     assert "\n" not in message and "\r" not in message
     assert message.startswith(f"the link of wlp3s0 could not be read for its network name: {cls}(")
     detail = message.split(": ", 1)[1]
-    assert len(detail) <= scanner_base._DETAIL_MAX + len("...")
+    assert len(detail) <= iwtext._DETAIL_MAX + len("...")
 
     # The routes that list the cards write nothing above DEBUG for it and
     # still answer. (/api/link is left out: its own reading is this same
@@ -255,11 +247,12 @@ def test_a_link_failure_leaves_the_card_not_connected_with_one_debug_line(sysfs,
     assert capabilities.status_code == 200
     assert [a["connected"] for a in capabilities.json()["adapters"]] == [False]
     assert [r for r in caplog.records if r.name == APP_LOG and r.levelno >= logging.WARNING] == []
-    assert all(r.levelno == logging.DEBUG for r in _completion_records(caplog))
+    assert all(r.levelno == logging.DEBUG for r in caplog.records
+               if r.name == COMPLETION_LOG and r.msg.startswith("the link of "))
     if cls == "IwOutputUnreadable":
-        # parsed() still writes its own ERROR for text a parser could not
-        # read - the scanner layer's record, left as it is.
-        assert any(r.name == SCANNER_LOG and r.levelno == logging.ERROR
+        # parsed() still writes its own ERROR line for text a parser could
+        # not read - the scanner layer's record.
+        assert any(r.name == "glimta.core.scanner.iwtext" and r.levelno == logging.ERROR
                    for r in caplog.records)
 
 
@@ -277,7 +270,7 @@ def test_an_ordinary_listing_writes_no_record(sysfs, caplog):
     assert [r for r in caplog.records if r.name.startswith("glimta")] == []
 
 
-# --- two cards ----------------------------------------------------------
+# --- 3.8: two cards ----------------------------------------------------------
 
 
 def test_two_cards_one_with_its_line_one_without_are_both_connected(sysfs):
@@ -293,7 +286,7 @@ def test_two_cards_one_with_its_line_one_without_are_both_connected(sysfs):
     assert iw.calls == [["dev"], ["dev", "wlp3s0", "link"], ["phy"]]
 
 
-# --- the same bytes give the same name on both paths ---------------------
+# --- 3.9: the same bytes give the same name on both paths ---------------------
 
 #: As iw's print_ssid_escaped prints them - the one function behind both
 #: `iw dev`'s "ssid" and `iw link`'s "SSID:" (iw 6.17 util.c, interface.c,
@@ -321,7 +314,7 @@ def test_the_dev_and_link_paths_give_the_same_name(sysfs, escaped):
     assert completed.ssid == with_line.ssid == from_dev
 
 
-# --- the layers above, one card -------------------------------------------
+# --- 3.10: the layers above, one card -------------------------------------------
 
 
 def test_a_one_card_machine_reads_as_connected_above_the_scanner(sysfs):
@@ -341,7 +334,7 @@ def test_a_one_card_machine_reads_as_connected_above_the_scanner(sysfs):
     assert adapter["connected"] is True and adapter["in_use"] is True
 
 
-# --- one answer to "is it connected" ---------------------------------------------
+# --- one answer to "is it connected" --------------------------------------------
 #
 # The completion above runs where the answer depends on it: interfaces()
 # (the card list, the note, the capability object), and RealScanner's two
@@ -493,7 +486,7 @@ def test_s2_the_idle_card_is_never_asked(sysfs):
 
 def test_s5_two_idle_cards_cost_no_link_command(sysfs):
     """Both cards idle and without their lines: nothing is asked, nothing
-    is read, the note says none."""
+    is read, the note says none - as before the completion existed."""
     iw = Iw(*S5)
     client = TestClient(create_app(_scanner(iw, sysfs)))
     body = client.get("/api/link").json()
@@ -572,9 +565,10 @@ def test_a_link_failure_in_the_resolver_is_one_debug_line(sysfs, caplog):
     iw = Iw(*S2_IDLE_WITH_CHANNEL)
     iw.links = dict(iw.links, wlx0=(1, "", "command failed: No such device (-19)"))
     assert _scanner(iw, sysfs).resolve_link_interface() == "wlp3s0"
-    (record,) = _completion_records(caplog)
+    (record,) = [r for r in caplog.records if r.name == COMPLETION_LOG]
     assert record.levelno == logging.DEBUG
-    assert record.getMessage().startswith("the link of wlx0 could not be read for its network name: IwFailed(")
+    assert record.getMessage().startswith(
+        "the link of wlx0 could not be read for its network name: ScanInterfaceGone(")
 
 
 def test_the_mock_note_and_reading_agree():

@@ -15,7 +15,7 @@ import struct
 import pytest
 
 from glimta.core import elements
-from glimta.core.models.network import Network
+from glimta.core.models.network import BSS_LOAD_FIELDS, OPTIONAL_SECURITY_FIELDS, ElementList, Network
 from glimta.core.scanner.bss import networks_of
 from glimta.core.scanner.iw_parser import parse_scan
 from glimta.core.scanner.nl80211 import BssEntry
@@ -78,7 +78,7 @@ def test_a_whole_network():
     assert (network.bssid, network.ssid, network.hidden) == (bssid(1), "example", False)
     assert (network.freq_mhz, network.band, network.channel) == (5180, "5", 36)
     assert (network.width_mhz, network.center_freq_mhz) == (80, 5210)
-    assert (network.signal_dbm, network.last_seen_boottime_s) == (-55.0, 1000.25)
+    assert (network.signal_dbm, network.last_seen_boottime_s, network.age_s) == (-55.0, 1000.25, None)
     assert (network.encrypted, network.associated, network.station_count) == (True, True, 3)
     assert network.channel_utilisation == 128
     assert (network.group_cipher, network.pairwise_ciphers, network.akm_suites) == (
@@ -87,7 +87,10 @@ def test_a_whole_network():
 
 def test_every_field_is_the_one_the_text_gives():
     (from_text,) = parse_scan(WHOLE_TEXT)
-    assert dataclasses.asdict(one(WHOLE)) == dataclasses.asdict(from_text)
+    network = one(WHOLE)
+    assert network == from_text
+    # What only the element bytes tell: iw's text has no list to know of.
+    assert (network.elements, from_text.elements) == (ElementList(received=True, whole=True, multi_link=False), None)
 
 
 def test_every_record_keeps_its_place_and_its_own_values():
@@ -121,7 +124,7 @@ NAMES = {
     "a space at the end": (b"abc ", "abc ", False),
     "empty": (b"", None, True),
     "all NUL": (bytes(8), None, True),
-    "no SSID element": (None, None, True),
+    "no SSID element": (None, None, False),
     "longer than a name may be": (b"a" * 33, None, False),
 }
 
@@ -135,7 +138,7 @@ def _printed(name: bytes | None) -> str:
     return f"\tSSID: {as_printed(name)}\n"
 
 
-@pytest.mark.parametrize("case", list(NAMES))
+@pytest.mark.parametrize("case", [case for case in NAMES if case != "no SSID element"])
 def test_a_name_is_the_string_the_text_path_gives(case):
     octets, _expected, hidden = NAMES[case]
     network = one(entry(1, octets))
@@ -148,6 +151,14 @@ def test_a_name_is_the_string_the_text_path_gives(case):
 def test_a_name_as_a_record_holds_it(case):
     octets, expected, hidden = NAMES[case]
     assert ssid_of(octets) == (expected, hidden)
+
+
+def test_without_an_ssid_element_the_name_is_unknown_and_only_the_text_says_hidden():
+    """iw prints no line then, and the text parser cannot tell why."""
+    network = one(entry(1, None))
+    (from_text,) = parse_scan(f"BSS {bssid(1)}(on wlp2s0)\n\tfreq: 2412.0\n")
+    assert (network.ssid, network.hidden) == (None, False)
+    assert (from_text.ssid, from_text.hidden) == (None, True)
 
 
 def test_the_first_of_two_names_counts():
@@ -206,7 +217,14 @@ def test_a_frequency_that_is_none_leaves_the_place_unknown(freq):
 def test_an_entry_with_nothing_but_its_address():
     (network,) = networks_of([BssEntry(bytes([2, 0, 0, 0, 0, 1]))])
     (from_text,) = parse_scan(f"BSS {bssid(1)}(on wlp2s0)\n")
-    assert dataclasses.asdict(network) == dataclasses.asdict(from_text)
+    # The text parser knows no element list: it says open, no RSN, no WPS.
+    assert (from_text.encrypted, from_text.mfp, from_text.wps) == (False, "no_rsn", False)
+    unknown = dict.fromkeys(("encrypted", "security", *OPTIONAL_SECURITY_FIELDS))
+    assert dataclasses.asdict(network) == {
+        **dataclasses.asdict(from_text), **unknown, "hidden": False, "unsaid": BSS_LOAD_FIELDS,
+        "generation_basis": {"ie": None, "ignored": None},
+        "elements": {"received": False, "whole": False, "multi_link": False,
+                     "no_name": False}}
 
 
 def test_elements_that_are_cut_keep_what_came_before():

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import os
+import sys
+from contextlib import contextmanager
 
 import pytest
 from fastapi.testclient import TestClient
@@ -63,8 +65,10 @@ def _record_session(name="2026-08-31_14-00-00_5min", scans=1, scan_count=None):
 def _empty_listing() -> dict:
     """What /api/history says with nothing recorded: three empty lists and
     the scans folder, spelled as the page shows it (absolute here - the
-    test's XDG_DATA_HOME is outside $HOME, so no `~`)."""
-    return {"sessions": [], "manual": [], "imported": [], "saved_to": f"{scans_root()}/"}
+    test's XDG_DATA_HOME is outside $HOME, so no `~`; on Windows the full
+    native path with a trailing backslash, glimta/core/dirs.py)."""
+    shown = f"{scans_root()}/" if sys.platform != "win32" else f"{scans_root()}\\"
+    return {"sessions": [], "manual": [], "imported": [], "saved_to": shown}
 
 
 def test_history_is_empty_with_no_recordings(client):
@@ -73,8 +77,12 @@ def test_history_is_empty_with_no_recordings(client):
 
 def test_history_names_the_scans_folder_for_the_page(client):
     body = client.get("/api/history").json()
-    assert body["saved_to"].endswith("/glimta/scans/")
-    assert body["saved_to"] == f"{scans_root()}/"
+    if sys.platform != "win32":
+        assert body["saved_to"].endswith("/glimta/scans/")
+        assert body["saved_to"] == f"{scans_root()}/"
+    else:   # the full native path, one kind of separator (glimta/core/dirs.py display_dir)
+        assert body["saved_to"].endswith("\\scans\\") and "/" not in body["saved_to"]
+        assert body["saved_to"] == f"{scans_root()}\\"
 
 
 def test_a_session_still_running_on_disk_with_no_live_one_is_interrupted(client):
@@ -342,7 +350,38 @@ def test_list_flat_codes_every_kind_of_broken_file():
                      "c-utf8.json": "record_not_json"}
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root reads everything")
+@contextmanager
+def _unreadable(path):
+    """`path` cannot be opened for reading while inside. Linux: mode 0.
+    Windows has no such mode bit (chmod only sets read-only), so there the
+    file is held open with no sharing allowed, and every other open of it
+    fails with PermissionError - an OSError, as mode 0 gives on Linux."""
+    if sys.platform != "win32":
+        path.chmod(0)
+        try:
+            yield
+        finally:
+            path.chmod(0o644)
+        return
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                     wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    generic_read, no_sharing, open_existing = 0x80000000, 0, 3
+    handle = kernel32.CreateFileW(str(path), generic_read, no_sharing, None, open_existing, 0, None)
+    assert handle != wintypes.HANDLE(-1).value, ctypes.get_last_error()
+    try:
+        yield
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+# Root reads everything. Windows has no geteuid; there the file is made
+# unreadable another way (_unreadable).
+@pytest.mark.skipif(getattr(os, "geteuid", lambda: None)() == 0, reason="root reads everything")
 def test_an_unreadable_flat_file_is_listed_as_broken_not_a_500(client):
     """Measured 2026-09-25: a manual/*.json without read permission escaped
     list_flat as an OSError and took the whole /api/history down with a
@@ -352,11 +391,8 @@ def test_an_unreadable_flat_file_is_listed_as_broken_not_a_500(client):
     manual.mkdir(parents=True)
     locked = manual / "2026-08-31_15-00-00.json"
     locked.write_text("{}", encoding="utf-8")
-    locked.chmod(0)
-    try:
+    with _unreadable(locked):
         response = client.get("/api/history")
-    finally:
-        locked.chmod(0o644)
     assert response.status_code == 200
     [record] = response.json()["manual"]
     assert record == {"ref": "manual:2026-08-31_15-00-00.json", "filename": "2026-08-31_15-00-00.json",

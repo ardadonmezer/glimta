@@ -14,6 +14,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 from glimta import i18n
 
 PACKAGE = Path(i18n.__file__).resolve().parent
@@ -325,7 +327,7 @@ def test_the_page_treats_a_missing_boot_payload_as_nothing_special():
 # many times - SVGAnimationElement.prototype.beginElement is wrapped to
 # count by id before the page's functions run.
 
-from test_web_api import _eval_index_js  # noqa: E402
+from test_web_api import _NEEDS_MOTION, _REDUCED, _eval_index_js  # noqa: E402
 
 _LOGO_FUNCS = ("_playLogo", "playLogoSpin", "playLogoBeam", "playLogoOnOpen", "noteLiveScanShown",
                "load", "selectedInterface", "scanPickNeeded", "showPickNeededState")
@@ -382,17 +384,19 @@ def test_the_first_page_spins_once_then_beams_at_each_new_result_but_the_first()
     a 202 add nothing (c)."""
     scenario = (
         "(async () => {"
+        "  const reduced = " + _REDUCED + ";"
         "  playLogoOnOpen(); const beforeTimer = snap(); await wait(400); const opened = snap();"
         "  nextResponse = OK; await load({ onOpen: true }); const first = snap();"
         "  nextResponse = OK; await load({ onOpen: true }); const second = snap();"
         "  nextResponse = FAILED; await load(); const failed = snap();"
         "  nextResponse = PENDING; await load(); const pending = snap();"
         "  nextResponse = OK; await load(); const third = snap();"
-        "  document.getElementById('o').textContent = JSON.stringify([beforeTimer, opened, first, second, failed, pending, third, liveScansShown]);"
+        "  document.getElementById('o').textContent = JSON.stringify([reduced, beforeTimer, opened, first, second, failed, pending, third, liveScansShown]);"
         "})()"
     )
-    before, opened, first, second, failed, pending, third, shown = _eval_index_js(
+    reduced, before, opened, first, second, failed, pending, third, shown = _eval_index_js(
         _LOGO_FUNCS, [scenario], prelude=_logo_prelude(True))
+    assert reduced is False, _NEEDS_MOTION
     assert before == {}  # a moment later, not in the same tick
     assert opened == _SPIN_ONCE
     assert first == _SPIN_ONCE  # the first result is the page opening
@@ -494,15 +498,82 @@ def _eval_splash(scenario: str, *, splash: bool = True, budget: int = 3000, args
     return json.loads(text)
 
 
+#: Put first in a splash scenario that needs motion: under reduce it
+#: writes [true] and stops there (the rest would only throw on the cover
+#: that reduce never builds); otherwise the scenario's list begins with
+#: `reduced`, false.
+_MOTION_FIRST = ("const reduced = " + _REDUCED + ";"
+                 "if (reduced) { document.getElementById('o').textContent = JSON.stringify([reduced]); return; }")
+
+
+# Two scenarios below need an animation frame to have run. The frames come on
+# the browser's own real-time clock, while --virtual-time-budget runs the
+# page's timers as fast as it can: a launch almost always gets its first
+# frame within the first 30 virtual ms, or none in the whole run. Measured
+# with headless Edge on Windows: no frame at all in 9 and 15 of
+# 100 launches of the two pages (the two tests failed in 6 and 7 of 60 runs
+# of this module), an hour later in 0 of 100. The budget is not what is
+# short: every launch finished its scenario before the dump, and twice or
+# five times the budget left 13 and 9, 10 and 13 of 100 without a frame. A
+# launch without a frame did not run the scenario - its cover was never
+# driven by the loop - so it is launched again; a launch with a frame is
+# judged at once.
+_FRAME_LAUNCHES = 8
+
+#: Put first in such a scenario: counts the frame callbacks the page gets.
+_COUNT_FRAMES = ("let frames = 0; const _raf = window.requestAnimationFrame;"
+                 "window.requestAnimationFrame = (cb) => _raf((ts) => { frames += 1; cb(ts); });")
+
+
+def _launches_until_a_frame(scenario: str, *, budget: int, node):
+    """_eval_splash of _COUNT_FRAMES + `scenario`, whose JSON list ends with
+    `frames`: yields (the rest of the list, frames) for each launch and stops
+    after the first launch in which a frame ran. Fails when none of
+    _FRAME_LAUNCHES launches got a frame: then the scenario never ran, and
+    that is not a pass.
+
+    The relaunch is not silent. Before the last launch is judged, the test
+    (`node`) is told how many launches were made and how many of them had
+    no frame (_say_launches), so a rising frameless rate shows instead of
+    being absorbed by the relaunch."""
+    frameless = 0
+    for launch in range(1, _FRAME_LAUNCHES + 1):
+        *result, frames = _eval_splash(_COUNT_FRAMES + scenario, budget=budget)
+        if frames < 1:
+            frameless += 1
+        if frames >= 1 or launch == _FRAME_LAUNCHES:
+            _say_launches(node, launch, frameless)
+        yield result, frames
+        if frames >= 1:
+            return
+    pytest.fail(f"no animation frame in {_FRAME_LAUNCHES} launches: the scenario never ran")
+
+
+def _say_launches(node, launches: int, frameless: int) -> None:
+    """The test's properties "launches" and "frameless_launches" (written
+    into a junit file), and, only when a launch had no frame, one line in
+    the test's output (shown by pytest -rA):
+    "header-logo: frameless launches <k> of <n>".
+
+    Appended to node.user_properties directly, as the record_property
+    fixture does: the fixture also warns whenever a junit file is written
+    with the default junit_family, and that would change the run's
+    warning count."""
+    node.user_properties.append(("launches", launches))
+    node.user_properties.append(("frameless_launches", frameless))
+    if frameless:
+        print(f"header-logo: frameless launches {frameless} of {launches}")
+
+
 def test_the_opening_is_built_from_the_header_as_specified():
     """a) the cover exists with the brand as its accessible name, is built
     from a clone that carries no id at all (the header keeps every one of
     its own), shows five marks labelled the walk-test's way, and the
     header itself is untouched."""
     scenario = (
-        "playSplash(); await wait(50);"
+        _MOTION_FIRST + "playSplash(); await wait(50);"
         "const c = cover(); const svg = c.querySelector('svg');"
-        "document.getElementById('o').textContent = JSON.stringify(["
+        "document.getElementById('o').textContent = JSON.stringify([reduced,"
         "  c.getAttribute('role'), c.getAttribute('aria-label'),"
         "  svg.getAttribute('viewBox'), svg.getAttribute('preserveAspectRatio'), svg.getAttribute('aria-hidden'),"
         "  svg.hasAttribute('width'), svg.hasAttribute('role'),"
@@ -513,8 +584,10 @@ def test_the_opening_is_built_from_the_header_as_specified():
         "  document.querySelectorAll('.splash').length, c.textContent.replace(/-\\d+ dBm/g, '').trim()"
         "]);"
     )
+    reduced, *built = _eval_splash(scenario)
+    assert reduced is False, _NEEDS_MOTION
     (role, label, viewbox, aspect, hidden, has_width, has_role, ids, anims, texts, circles, header_ids,
-     covers, other_text) = _eval_splash(scenario)
+     covers, other_text) = built
     assert (role, label) == ("img", "Glimta")
     assert viewbox == "1429.5 1214.3 1187.7 1211.1" and aspect == "xMidYMid meet" and hidden == "true"
     assert has_width is False and has_role is False
@@ -528,15 +601,17 @@ def test_the_opening_is_built_from_the_header_as_specified():
 
 def test_escape_and_a_click_each_take_the_cover_down():
     scenario = (
-        "playSplash(); await wait(50); const built = !!cover();"
+        _MOTION_FIRST + "playSplash(); await wait(50); const built = !!cover();"
         "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));"
         "const fading = cover() && cover().classList.contains('splash-out');"
         "const afterEscape = await gone(2000);"
         "playSplash(); await wait(50); const rebuilt = !!cover();"
         "cover().click(); const afterClick = await gone(2000);"
-        "document.getElementById('o').textContent = JSON.stringify([built, fading, afterEscape, rebuilt, afterClick]);"
+        "document.getElementById('o').textContent = JSON.stringify([reduced, built, fading, afterEscape, rebuilt, afterClick]);"
     )
-    assert _eval_splash(scenario) == [True, True, None, True, None]
+    reduced, *result = _eval_splash(scenario)
+    assert reduced is False, _NEEDS_MOTION
+    assert result == [True, True, None, True, None]
 
 
 def test_reduced_motion_builds_no_cover_at_all():
@@ -548,56 +623,65 @@ def test_reduced_motion_builds_no_cover_at_all():
     assert _eval_splash(scenario, args=["--force-prefers-reduced-motion"]) == [True, None]
 
 
-def test_an_error_inside_a_frame_removes_the_cover():
+def test_an_error_inside_a_frame_removes_the_cover(request):
     """The frame's first call reads the clock; a clock that throws is the
     error. Removed at once, not faded: nothing is left to fade.
 
     Waited for, not timed: under virtual time the first frame lands when
-    the scheduler picks (see the safety-window test below), and a fixed
-    300 ms found the cover still up in one run of 2026-10-08. The poll
-    stops at 10 s, short of the 12 s safety timer, so the error path is
-    the only way the cover can be gone when it returns."""
+    the browser's clock lets it (see _FRAME_LAUNCHES), and a fixed 300 ms
+    found the cover still up in one run of 2026-10-08. The poll stops at
+    10 s, short of the 12 s safety timer, so the error path is the only way
+    the cover can be gone when it returns. A launch in which no frame ran
+    never reached the error and is launched again; in the launch where a
+    frame ran, the cover must be gone."""
     scenario = (
-        "playSplash(); const built = !!cover();"  # the clock breaks before the first frame
+        "const reduced = " + _REDUCED + "; playSplash(); const built = !!cover();"  # the clock breaks before the first frame
         "performance.now = () => { throw new Error('boom'); };"
         "const after = await gone(10000);"
-        "document.getElementById('o').textContent = JSON.stringify([built, after]);"
+        "document.getElementById('o').textContent = JSON.stringify([reduced, built, after, frames]);"
     )
-    assert _eval_splash(scenario, budget=11000) == [True, None]
+    for result, frames in _launches_until_a_frame(scenario, budget=11000, node=request.node):
+        assert result[0] is False, _NEEDS_MOTION
+        assert result[1] is True  # built, in every launch
+    assert result == [False, True, None]  # the launch with a frame: the error took the cover down
 
 
-def test_the_cover_is_down_within_the_safety_window_whatever_drove_it():
-    """e) Virtual time does not drive requestAnimationFrame reliably here
-    (one or two frames per run, at timestamps the scheduler picks), so which
-    way out is taken varies: a frame that lands past 7.8 s ends the opening
-    naturally, otherwise the 12 s safety timer does. Polled every half
-    second: up at the start, fading then gone, and gone by 13.1 s in every
-    case. The trace of 2026-10-06 took the safety way: one frame, fading at
-    12.5 s, gone at 13.0 s."""
+def test_the_cover_is_down_within_the_safety_window_whatever_drove_it(request):
+    """e) Virtual time does not drive requestAnimationFrame here (frames
+    come on the browser's real-time clock: one or two near the start of a
+    launch, or none - see _FRAME_LAUNCHES), so which way out is taken
+    varies: a frame that lands past 7.8 s ends the opening naturally,
+    otherwise the 12 s safety timer does. Polled every half second: up at
+    the start, fading then gone, and gone by 13.1 s in every case. The
+    trace of 2026-10-06 took the safety way: one frame, fading at 12.5 s,
+    gone at 13.0 s. The bounds are checked in every launch, also one in
+    which no frame ran (the timer alone); such a launch is launched again,
+    since the loop must have run."""
     scenario = (
-        "let frames = 0; const _raf = window.requestAnimationFrame;"
-        "window.requestAnimationFrame = (cb) => _raf((ts) => { frames += 1; cb(ts); });"
-        "const t0 = performance.now(); playSplash(); const log = [];"
+        "const reduced = " + _REDUCED + "; const t0 = performance.now(); playSplash(); const log = [];"
         "for (let i = 0; i < 28; i++) { await wait(500); const c = cover();"
         "  log.push([Math.round(performance.now() - t0), !!c, !!(c && c.classList.contains('splash-out'))]); }"
-        "document.getElementById('o').textContent = JSON.stringify([log, frames]);"
+        "document.getElementById('o').textContent = JSON.stringify([reduced, log, frames]);"
     )
-    log, frames = _eval_splash(scenario, budget=16000)
-    assert log[0][1] is True, log[0]  # up half a second in
-    gone = next(t for t, present, _ in log if not present)
-    assert gone <= 13100, log
-    assert all(not present for t, present, _ in log if t >= gone), log  # and it stays gone
-    assert frames >= 1  # the loop did run; its end is what the asserts above bound
+    for (reduced, log), frames in _launches_until_a_frame(scenario, budget=16000, node=request.node):
+        assert reduced is False, _NEEDS_MOTION
+        assert log[0][1] is True, log[0]  # up half a second in
+        gone = next(t for t, present, _ in log if not present)
+        assert gone <= 13100, log
+        assert all(not present for t, present, _ in log if t >= gone), log  # and it stays gone
+    assert frames >= 1  # false only if the helper were changed to stop on a frameless launch instead of failing
 
 
 def test_on_an_opening_page_the_header_begins_nothing():
     """f) splash true means header_intro false: the header's own turn stays
     quiet while the cover plays (the cover has the turn)."""
     scenario = (
-        "playLogoOnOpen(); if (BOOT.splash === true) playSplash(); await wait(400);"
-        "document.getElementById('o').textContent = JSON.stringify([calls, !!cover()]);"
+        _MOTION_FIRST + "playLogoOnOpen(); if (BOOT.splash === true) playSplash(); await wait(400);"
+        "document.getElementById('o').textContent = JSON.stringify([reduced, calls, !!cover()]);"
     )
-    assert _eval_splash(scenario) == [{}, True]
+    reduced, *result = _eval_splash(scenario)
+    assert reduced is False, _NEEDS_MOTION
+    assert result == [{}, True]
 
 
 def test_the_boot_tail_plays_the_opening_only_when_the_server_asked():

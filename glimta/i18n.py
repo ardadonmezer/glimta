@@ -14,7 +14,8 @@ older than the other two. Reading is a few hundred microseconds for a file
 this size.
 
 Language selection may come from the environment (LANGUAGE, LC_ALL,
-LC_MESSAGES, LANG - see resolve()), which the mock
+LC_MESSAGES, LANG - see resolve()) - on Windows from the user's display
+languages instead - which the mock
 fixture rule forbids for `--mock`. The distinction is deliberate: mock mode
 changes WHICH DATA is on screen and so has to be visible on the command line;
 a language changes how it is worded and cannot mislead anyone about the
@@ -119,8 +120,62 @@ def _supported(value: str | None, known: set[str]) -> str | None:
 _C_LOCALE = {"c", "posix"}
 
 
-def resolve(requested: str | None = None) -> str:
+#: GetUserPreferredUILanguages' flag for names like "sv-SE".
+_MUI_LANGUAGE_NAME = 0x8
+
+
+def windows_ui_languages() -> list[str]:
+    """The user's preferred display languages as Windows lists them,
+    first choice first, in MUI_LANGUAGE_NAME form (``["sv-SE", "en-US"]``).
+    Empty when the list cannot be read - a failing call, no such function,
+    not Windows - never an exception: the language then falls back to
+    English like any other unreadable source."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        function = ctypes.WinDLL("kernel32", use_last_error=True).GetUserPreferredUILanguages
+        function.argtypes = [wintypes.DWORD, ctypes.POINTER(wintypes.ULONG),
+                             wintypes.LPWSTR, ctypes.POINTER(wintypes.ULONG)]
+        function.restype = wintypes.BOOL
+        count, size = wintypes.ULONG(0), wintypes.ULONG(0)
+        # Twice: the first call says how long the list is, the second fills it.
+        if not function(_MUI_LANGUAGE_NAME, ctypes.byref(count), None, ctypes.byref(size)):
+            return []
+        buffer = ctypes.create_unicode_buffer(size.value)
+        if not function(_MUI_LANGUAGE_NAME, ctypes.byref(count), buffer, ctypes.byref(size)):
+            return []
+        # A run of names, each ending in NUL, the whole ending in another.
+        return [name for name in buffer[: size.value].split("\0") if name]
+    except Exception:  # noqa: BLE001 - see the docstring
+        log.debug("the Windows display languages could not be read", exc_info=True)
+        return []
+
+
+def _resolve_windows(known: set[str], ui_languages) -> str:
+    """Windows: the first preferred display language that has a file,
+    exactly or by its base language, else English. No environment
+    variable is read, and the region and number formats are not asked:
+    the language is the one the user reads Windows in."""
+    try:
+        languages = list(ui_languages())
+    except Exception:  # noqa: BLE001 - a source that fails is no source
+        log.debug("the display languages could not be read", exc_info=True)
+        languages = []
+    for entry in languages:
+        found = _supported(entry, known) if isinstance(entry, str) else None
+        if found:
+            return found
+    return DEFAULT_LANG
+
+
+def resolve(requested: str | None = None, *, windows: bool | None = None, ui_languages=None) -> str:
     """Which language to use: the flag, then the environment, then English.
+
+    On Windows (``windows`` None means "is this Windows?"), the flag, then
+    the user's preferred display languages (``ui_languages``, a function
+    returning them; default windows_ui_languages), then English - see
+    _resolve_windows. Everywhere else, as follows.
 
     The environment is read the way gettext reads it: LANGUAGE (a colon
     list, the first entry with a file wins), then the first of LC_ALL,
@@ -137,6 +192,8 @@ def resolve(requested: str | None = None) -> str:
     known = set(available())
     if requested:
         return _supported(requested, known) or DEFAULT_LANG
+    if (sys.platform == "win32") if windows is None else windows:
+        return _resolve_windows(known, ui_languages or windows_ui_languages)
 
     locale = next((os.environ[name] for name in ("LC_ALL", "LC_MESSAGES", "LANG") if os.environ.get(name)), None)
     is_c = locale is None or _normalize(locale) in _C_LOCALE

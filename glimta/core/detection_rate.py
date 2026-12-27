@@ -1,4 +1,4 @@
-"""Detection rate: how many of a snapshot's scans each AP was actually heard in.
+"""Detection rate: how many of a snapshot's scans each AP counts as heard in.
 
 Derived at REPORT time, never at record time. What gets stored is the raw
 ``last_seen_boottime_s`` per BSS; X/N is worked out here by comparing that value
@@ -14,13 +14,18 @@ exists) collapses. The thresholdless discriminator:
     an AP was heard in scan i  <=>  its ``last_seen_boottime_s`` is greater than
     in scan i-1, or the AP was absent from scan i-1.
 
+"Heard" is this metric's word for exactly that. The value is the platform's
+last update of the entry, and a driver may stamp an entry when it reports it:
+a risen value is the best sign there is of a frame heard since the scan
+before, not a proof of one.
+
 The first scan is the reference: it has no predecessor to compare against, and a
 cold first sweep is a measured outlier anyway. 11 scans -> N = 10.
 
 Signal statistics per AP are taken over ONLY the scans that AP was heard in - a
 2/10 AP's mean is the mean of two samples - so the three numbers (mean signal,
 min/max, X/N) have to be read together. An AP that was in the table but never
-freshly heard stays in the result at 0/N with undefined signal stats: "present
+updated stays in the result at 0/N with undefined signal stats: "present
 but not heard once in the measurement window" is precisely what a site survey
 is looking for, most often on 6 GHz, and dropping it would hide the AP's
 existence from the user.
@@ -79,7 +84,8 @@ class DetectionRate:
 #: The closed set of Uncomputable.reason codes.
 UNCOMPUTABLE_ALL_SCANS_EMPTY = "all_scans_empty"
 UNCOMPUTABLE_EMPTY_SCAN = "empty_scan_in_snapshot"
-UNCOMPUTABLE_REASONS = (UNCOMPUTABLE_ALL_SCANS_EMPTY, UNCOMPUTABLE_EMPTY_SCAN)
+UNCOMPUTABLE_MISSING_BOOTTIME = "missing_last_seen_boottime_s"
+UNCOMPUTABLE_REASONS = (UNCOMPUTABLE_ALL_SCANS_EMPTY, UNCOMPUTABLE_EMPTY_SCAN, UNCOMPUTABLE_MISSING_BOOTTIME)
 
 
 @dataclass(frozen=True)
@@ -138,7 +144,7 @@ def detection_rate(scans: Sequence[Sequence[Network]]) -> DetectionResult:
         indexed: dict[str, Network] = {}
         for network in scan:
             if network.last_seen_boottime_s is None:
-                return Uncomputable(reason="missing_last_seen_boottime_s")
+                return Uncomputable(reason=UNCOMPUTABLE_MISSING_BOOTTIME)
             indexed[network.bssid] = network
         by_scan.append(indexed)
 

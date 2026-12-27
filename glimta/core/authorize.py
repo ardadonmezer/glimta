@@ -52,7 +52,16 @@ from __future__ import annotations
 import functools
 import json
 import os
-import pwd
+
+try:
+    import pwd
+except ImportError:
+    # No pwd module on Windows. glimta-scan-authorize, the Linux scanner and
+    # its permission flow (glimta/core/polkit_flow.py) import this module, so
+    # a bare import would stop them from loading there; the polkit grant
+    # itself is Linux-only and never reached on Windows. The name stays a
+    # module attribute either way (tests/test_authorize.py patches it).
+    pwd = None
 import re
 import subprocess
 import sys
@@ -239,6 +248,26 @@ class AuthorizeCommandFailed(Exception):
         self.detail = detail
         self.timed_out = timed_out
         super().__init__()
+
+
+def failure_reason(error: AuthorizeCommandFailed) -> tuple[str, dict[str, str]]:
+    """The id of a failed `grant` or `revoke` and the plain values its
+    sentence needs, for the unprivileged side that words it - this module
+    holds no sentence. Reads the failure's fields and this module's
+    constants, nothing else."""
+    # A prompt left open past PKEXEC_TIMEOUT_S was not completed: "refused
+    # or cancelled", the nearest there is.
+    if error.timed_out:
+        return "refused", {}
+    if error.exit_code is None:
+        return "helper_missing", {"path": HELPER_PATH}
+    if error.exit_code in (126, 127):
+        return "refused", {}
+    if error.exit_code == EXIT_NO_PKEXEC_UID:
+        return "no_pkexec_uid", {}
+    if error.exit_code == EXIT_UNKNOWN_UID:
+        return "unknown_uid", {}
+    return "other", {"detail": error.detail or str(error.exit_code)}
 
 
 def request_via_pkexec(

@@ -58,7 +58,7 @@ from pathlib import Path
 from typing import Callable
 
 from glimta.core.models import ScanResult
-from glimta.core.scanner.errors import IwFailed, NoWirelessHardware, UnknownInterface
+from glimta.core.scanner.errors import InterfaceGone, NoWirelessHardware, UnknownInterface
 from glimta.core.models.frequency import channel_for_freq
 from glimta.core.snapshot_capture import run_snapshot_capture
 from glimta.core.snapshots import (
@@ -131,13 +131,11 @@ ABORT_REASON_INTERNAL_ERROR = "internal_error"
 
 def _card_gone(exc: BaseException) -> bool:
     """Whether a sampling failure says the card itself is gone. The sampler
-    reads the card it resolved at start (`iw dev <card> link`), so an
-    unplugged card answers as iw does for a missing device, ENODEV: "command
-    failed: No such device (-19)" - not as an unknown name, which only a
-    fresh listing would raise."""
-    if isinstance(exc, (UnknownInterface, NoWirelessHardware)):
-        return True
-    return isinstance(exc, IwFailed) and "no such device" in (exc.detail or "").casefold()
+    reads the card it resolved at start, so an unplugged card is the
+    scanner's InterfaceGone - not an unknown name, which only a fresh
+    listing would raise. The scanner decides it; nothing here reads the
+    words of a failure."""
+    return isinstance(exc, (InterfaceGone, UnknownInterface, NoWirelessHardware))
 
 #: What the live session is doing right now - WalkTestController.status()'s
 #: "phase". Stated by the backend rather than derived on the
@@ -244,7 +242,11 @@ class WalkTestSession:
         transient_errors: tuple[type[Exception], ...] = TRANSIENT_SCAN_ERRORS,
         retry_delay_s: float = RETRY_DELAY_SECONDS,
         connection_reader=None,
+        source_platform: str,
     ) -> None:
+        #: The scanner's platform word, asked by the controller when the
+        #: walk-test started: what a closing snapshot's meta says.
+        self._source_platform = source_platform
         self._sample = sample
         #: The closing snapshot's connection readings (capture_mode="snapshot"):
         #: THE reader the direct snapshot path uses, handed down from the
@@ -416,7 +418,10 @@ class WalkTestSession:
         recording screen shows so 20 minutes of sampling is not only a
         counter ticking. None until the first sample of the walk-test;
         every field but ``connected`` is None on a disconnected sample, and
-        a rate iw did not print stays None rather than reading as zero. Updated AFTER the sample's line is appended to
+        a rate iw did not print stays None rather than reading as zero. A
+        multi-link connection with several links has no bssid, freq_mhz or
+        channel; its sample has ``link_bands`` instead, a key no other has.
+        Updated AFTER the sample's line is appended to
         samples.jsonl, so status() never shows a sample that is not yet on
         disk (disk can be ahead of status by one sample for an instant,
         never behind). Not cleared on PHASE_AWAITING_NEXT - same rule as
@@ -604,6 +609,8 @@ class WalkTestSession:
             self._latest_sample = {
                 "connected": sample.connected,
                 "ssid": sample.ssid if sample.connected else None,
+                # Without a name: whether it was hidden (WalkSample.hidden).
+                "hidden": sample.hidden if sample.connected else None,
                 "bssid": sample.bssid if sample.connected else None,
                 "signal_dbm": sample.signal_dbm if sample.connected else None,
                 "freq_mhz": sample.freq_mhz if sample.connected else None,
@@ -612,6 +619,9 @@ class WalkTestSession:
                 "channel": channel_for_freq(sample.freq_mhz) if sample.connected else None,
                 "rx_mbit": sample.rx_bitrate_mbps if sample.connected else None,
                 "tx_mbit": sample.tx_bitrate_mbps if sample.connected else None,
+                # A multi-link connection with several links has no band and
+                # channel to show: the bands of its links instead.
+                **({"link_bands": list(sample.link_bands)} if sample.connected and sample.link_unknown else {}),
             }
 
             # Tick-aligned, not a naive sleep(interval): drift from sampling
@@ -704,7 +714,9 @@ class WalkTestSession:
         # sample: an auto-scan tick's `iw scan` drops the association for a
         # moment, and that drop would be recorded into samples.jsonl as a
         # real disconnection that never happened in the room. A walk-test
-        # that scans nothing still needs the card left alone.
+        # that scans nothing still needs the card left alone. A Rescan the
+        # user presses meanwhile is not refused; the samples read while it
+        # runs carry during_scan, and make no drop.
         if not self._meta.environment_scan:
             self._record_closed_area(area_meta)
             return True
@@ -763,7 +775,7 @@ class WalkTestSession:
             scan_count=0,
             formats=["json"],
             interface=self._meta.interface,
-            source_platform="linux",
+            source_platform=self._source_platform,
             device_label=None,
             # Same two readings as a direct snapshot (SnapshotController.start
             # / SnapshotSession._finish), same guard: a failed read is None
@@ -884,7 +896,12 @@ class WalkTestController:
         transient_errors: tuple[type[Exception], ...] = TRANSIENT_SCAN_ERRORS,
         retry_delay_s: float = RETRY_DELAY_SECONDS,
         connection_reader=None,
+        platform: Callable[[], str],
     ) -> None:
+        #: The scanner's platform word (Scanner.platform), asked when a
+        #: walk-test starts - before its first scan, so it cannot come from
+        #: a result - and handed to the session for a closing snapshot.
+        self._platform = platform
         self._link_factory = link_factory
         self._scan_factory = scan_factory
         self._activity = activity
@@ -993,6 +1010,7 @@ class WalkTestController:
                     transient_errors=self._transient_errors,
                     retry_delay_s=self._retry_delay_s,
                     connection_reader=self._connection_reader,
+                    source_platform=self._platform(),
                 )
                 self._session.start()
             except OSError as exc:

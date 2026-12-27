@@ -548,12 +548,10 @@ def test_the_identifier_scan_reads_english_the_way_the_glossary_describes():
         "cli.help.fixture",
         "cli.help.link_fixture",
         "cli.help.link_interface",
-        "cli.help.mock",
         "cli.warn.interface_not_link",
         "error.ambiguous_interface",
         "error.ambiguous_link_interface",
         "error.fixture_interface_mismatch",
-        "error.fixture_unreadable",
         "error.helper_not_found",
         "error.iw_failed",
         "error.iw_not_found",
@@ -673,13 +671,17 @@ def test_a_file_that_is_not_a_json_object_is_not_a_language(tmp_path, monkeypatc
     assert i18n.resolve("broken") == "en"
     assert i18n.resolve("list") == "en"
     monkeypatch.setenv("LANG", "broken")
-    assert i18n.resolve(None) == "en"
+    assert i18n.resolve(None, windows=False) == "en"
     assert i18n.load("broken") == {} and i18n.load("list") == {}
     # and a translator asked for it outright still speaks English
     assert i18n.Translator("broken")("link.not_connected") == "Not connected."
 
 
 # --- choosing the language --------------------------------------------------
+#
+# The environment rule below is the one every platform but Windows uses;
+# the tests ask for it with windows=False, so it is tested on Windows too.
+# Windows' own rule - the display languages - follows these.
 
 
 def test_an_explicit_choice_wins(monkeypatch):
@@ -694,12 +696,12 @@ def test_the_environment_is_used_when_nothing_is_asked_for(monkeypatch):
     monkeypatch.delenv("LC_ALL", raising=False)
     monkeypatch.delenv("LC_MESSAGES", raising=False)
     monkeypatch.setenv("LANG", "en_GB.UTF-8")
-    assert i18n.resolve(None) == "en"
+    assert i18n.resolve(None, windows=False) == "en"
 
 
 def test_an_unknown_language_falls_back_to_english(monkeypatch):
     monkeypatch.setenv("LC_ALL", "xx_YY.UTF-8")
-    assert i18n.resolve(None) == "en"
+    assert i18n.resolve(None, windows=False) == "en"
 
 
 def test_a_regional_tag_falls_back_to_its_base_language(monkeypatch, tmp_path):
@@ -716,12 +718,12 @@ def test_a_regional_tag_falls_back_to_its_base_language(monkeypatch, tmp_path):
     monkeypatch.delenv("LC_MESSAGES", raising=False)
 
     monkeypatch.setenv("LANG", "de_DE.UTF-8")
-    assert i18n.resolve(None) == "de"
+    assert i18n.resolve(None, windows=False) == "de"
     # An exact match still wins over the base.
     assert i18n.resolve("de") == "de"
     # And a language with no file of its own is still English.
     monkeypatch.setenv("LANG", "fr_FR.UTF-8")
-    assert i18n.resolve(None) == "en"
+    assert i18n.resolve(None, windows=False) == "en"
 
 
 _LOCALE_VARS = ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG")
@@ -753,7 +755,7 @@ def test_a_locale_style_value_is_read_as_its_language(monkeypatch, value, expect
     _environment(monkeypatch)
     assert i18n.resolve(value) == expected
     _environment(monkeypatch, LANG=value)
-    assert i18n.resolve(None) == expected
+    assert i18n.resolve(None, windows=False) == expected
 
 
 def test_a_flag_without_a_file_is_english_not_the_environment(monkeypatch):
@@ -766,28 +768,28 @@ def test_the_order_is_flag_language_lc_all_lc_messages_lang(monkeypatch):
     winner taken away one by one."""
     _environment(monkeypatch, LANGUAGE="sv", LC_ALL="de_DE.UTF-8", LC_MESSAGES="tr_TR.UTF-8", LANG="en_US.UTF-8")
     assert i18n.resolve("tr") == "tr"
-    assert i18n.resolve(None) == "sv"
+    assert i18n.resolve(None, windows=False) == "sv"
     monkeypatch.delenv("LANGUAGE")
-    assert i18n.resolve(None) == "de"
+    assert i18n.resolve(None, windows=False) == "de"
     monkeypatch.delenv("LC_ALL")
-    assert i18n.resolve(None) == "tr"
+    assert i18n.resolve(None, windows=False) == "tr"
     monkeypatch.delenv("LC_MESSAGES")
     _environment(monkeypatch, LANG="sv_SE.UTF-8")
-    assert i18n.resolve(None) == "sv"
+    assert i18n.resolve(None, windows=False) == "sv"
 
 
 def test_language_is_a_list_and_its_first_supported_entry_wins(monkeypatch):
     _environment(monkeypatch, LANGUAGE="fr:de_DE:sv", LANG="tr_TR.UTF-8")
-    assert i18n.resolve(None) == "de"
+    assert i18n.resolve(None, windows=False) == "de"
     _environment(monkeypatch, LANGUAGE="sv:de", LANG="tr_TR.UTF-8")
-    assert i18n.resolve(None) == "sv"
+    assert i18n.resolve(None, windows=False) == "sv"
     _environment(monkeypatch, LANGUAGE="::TR", LANG="de_DE.UTF-8")    # empty entries are skipped
-    assert i18n.resolve(None) == "tr"
+    assert i18n.resolve(None, windows=False) == "tr"
     # No entry with a file: the locale decides, not English outright.
     _environment(monkeypatch, LANGUAGE="fr:es", LANG="tr_TR.UTF-8")
-    assert i18n.resolve(None) == "tr"
+    assert i18n.resolve(None, windows=False) == "tr"
     _environment(monkeypatch, LANGUAGE="", LANG="tr_TR.UTF-8")
-    assert i18n.resolve(None) == "tr"
+    assert i18n.resolve(None, windows=False) == "tr"
 
 
 @pytest.mark.parametrize("locale", [{"LANG": "C"}, {"LANG": "POSIX"}, {"LANG": "C.UTF-8"},
@@ -796,9 +798,97 @@ def test_language_is_ignored_under_the_c_locale(monkeypatch, locale):
     """gettext's rule: under C or POSIX - and with no locale set at all, which
     is C - LANGUAGE is not read. The C locale has no language: English."""
     _environment(monkeypatch, LANGUAGE="de", **locale)
-    assert i18n.resolve(None) == "en"
+    assert i18n.resolve(None, windows=False) == "en"
 
 
+@pytest.mark.parametrize("ui_languages, expected", [
+    (["tr-TR"], "tr"),
+    (["sv-SE"], "sv"),
+    (["de-AT"], "de"),
+    (["fr-FR", "sv-SE"], "sv"),
+    ([], "en"),
+    (["en-GB", "en-US"], "en"),
+    (["fr-FR"], "en"),
+    (["zh-Hans-CN", "tr-TR"], "tr"),
+    (["", "sv"], "sv"),
+])
+def test_on_windows_the_first_display_language_with_a_file_wins(monkeypatch, ui_languages, expected):
+    """The user's preferred display languages, first choice first, matched
+    by the full tag or its base language; English when none has a file.
+    Injected, so the rule is tested on every platform."""
+    _environment(monkeypatch)
+    assert i18n.resolve(None, windows=True, ui_languages=lambda: ui_languages) == expected
+
+
+def test_on_windows_the_flag_still_comes_first():
+    assert i18n.resolve("sv", windows=True, ui_languages=lambda: ["tr-TR"]) == "sv"
+    assert i18n.resolve("fr", windows=True, ui_languages=lambda: ["tr-TR"]) == "en"
+
+
+def test_on_windows_no_environment_variable_is_read(monkeypatch):
+    _environment(monkeypatch, LANGUAGE="sv", LC_ALL="de_DE.UTF-8", LC_MESSAGES="tr_TR.UTF-8", LANG="sv_SE.UTF-8")
+    assert i18n.resolve(None, windows=True, ui_languages=lambda: []) == "en"
+    assert i18n.resolve(None, windows=True, ui_languages=lambda: ["de-DE"]) == "de"
+
+
+def test_on_windows_a_failing_source_is_english_not_an_exception():
+    def failing():
+        raise OSError("the call failed")
+
+    assert i18n.resolve(None, windows=True, ui_languages=failing) == "en"
+    assert i18n.resolve(None, windows=True, ui_languages=lambda: None) == "en"
+
+
+def test_reading_the_display_languages_never_raises(monkeypatch):
+    """windows_ui_languages answers [] when the call cannot be made or
+    fails - on every platform, Windows included."""
+    import ctypes
+
+    def no_library(*args, **kwargs):
+        raise OSError("no kernel32 here")
+
+    monkeypatch.setattr(ctypes, "WinDLL", no_library, raising=False)
+    assert i18n.windows_ui_languages() == []
+
+    class Refusing:
+        """GetUserPreferredUILanguages answering FALSE."""
+
+        def __call__(self, *args):
+            return 0
+
+    class Kernel32:
+        GetUserPreferredUILanguages = Refusing()
+
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *args, **kwargs: Kernel32(), raising=False)
+    assert i18n.windows_ui_languages() == []
+
+
+@pytest.mark.windows_only(reason="GetUserPreferredUILanguages: the Windows display-language list")
+def test_the_real_display_language_list_has_the_shape_the_rule_reads():
+    languages = i18n.windows_ui_languages()
+    assert isinstance(languages, list) and languages
+    for name in languages:
+        assert isinstance(name, str) and re.fullmatch(r"[A-Za-z]{2,3}(-[A-Za-z0-9]+)*", name), name
+
+
+def test_the_display_language_reaches_the_help_of_every_entry_point(help_locale, capsys, monkeypatch):
+    """The entry points resolve through i18n.use() on Windows too; here with
+    Windows' rule forced and the display languages injected."""
+    import functools
+
+    from glimta import cli, cli_authorize
+    from glimta.web import serve
+
+    resolve = i18n.resolve
+    monkeypatch.setattr(i18n, "resolve", functools.partial(
+        resolve, windows=True, ui_languages=lambda: ["fr-FR", help_locale]))
+    for main in (cli.main, serve.main, cli_authorize.main):
+        assert "XX-HELP-LANG" in _help_output(main, ["--help"], capsys), main
+    monkeypatch.setattr(i18n, "resolve", functools.partial(resolve, windows=True, ui_languages=lambda: ["en-US"]))
+    assert "XX-HELP-LANG" not in _help_output(cli.main, ["--help"], capsys)
+
+
+@pytest.mark.linux_only(reason="the language from the environment (LANGUAGE, LANG): Windows reads its display languages instead (glimta/i18n.py)")
 def test_language_reaches_the_help_of_every_entry_point(help_locale, capsys, monkeypatch):
     """glimta-scan, glimta and the authorize command resolve through the same
     i18n.use(); the desktop window's own words too (glimta.desktop.main)."""
@@ -886,6 +976,7 @@ def test_glimta_scan_authorize_help_is_in_the_language_asked_for(help_locale, ca
     assert "XX-HELP-LANG" in out and "XX-AUTHORIZE-DESCRIPTION" in out
 
 
+@pytest.mark.linux_only(reason="the language from the environment (LANG): Windows reads its display languages instead (glimta/i18n.py)")
 def test_the_environment_language_reaches_the_help_too(help_locale, capsys, monkeypatch):
     """No flag: the environment decides, before the parser is built."""
     from glimta import cli
@@ -944,7 +1035,7 @@ def computed_keys() -> set[str]:
     # and a translated label for each.
     keys |= {
         f"web.basis_ie.{ie}"
-        for ie in ("eht", "he", "vht", "ht", "legacy-rates", "no-generation-ie")
+        for ie in ("eht", "he", "vht", "ht", "legacy-rates", "no-generation-ie", "android-framework")
     }
     keys |= {
         f"web.basis_ignored_{kind}.{code}"
@@ -964,7 +1055,7 @@ def computed_keys() -> set[str]:
     keys |= {
         f"web.center_source.{code}"
         for code in ("vht", "ht", "primary", "he-6ghz", "he-6ghz-inferred",
-                     "eht-6ghz")
+                     "eht-6ghz", "android-framework")
     }
     # The licence messages: the web layer names the key for each failure or
     # status (glimta.web.license_api), the page looks it up.
@@ -1009,7 +1100,7 @@ def computed_keys() -> set[str]:
     keys |= {
         f"link.label.{f}"
         for f in (
-            "ssid", "bssid", "interface", "band", "channel", "freq", "signal",
+            "ssid", "bssid", "links", "mld_address", "interface", "band", "channel", "freq", "signal",
             "signal_avg", "rx_bitrate", "tx_bitrate", "rx_counters", "tx_counters",
             "bss_flags", "dtim", "beacon", "source",
         )
@@ -1018,7 +1109,7 @@ def computed_keys() -> set[str]:
 
 
 def test_every_import_rejection_key_is_raised_and_in_the_file():
-    """IMPORT_REJECTION_KEYS is how the key-usage tests see these five, so
+    """IMPORT_REJECTION_KEYS is how the key-usage tests see them, so
     the list has to match the raise sites: every listed key is raised, every
     raised key is listed, and each is in en.json."""
     from glimta.web.app import IMPORT_REJECTION_KEYS
@@ -1053,10 +1144,10 @@ def test_every_centre_source_the_parser_produces_has_a_name():
     So the codes come from parsing every fixture rather than from the tuple,
     and each has to resolve to something that is not its own key.
     """
+    from fixture_files import every_recording
     from glimta.core.scanner.iw_parser import parse_scan
 
-    fixtures = PACKAGE.parent / "fixtures"
-    sources = {n.center_source for path in sorted(fixtures.glob("*.txt"))
+    sources = {n.center_source for path in every_recording()
                for n in parse_scan(path.read_text(encoding="utf-8"))}
     sources.discard(None)
     assert "eht-6ghz" in sources, "the 320 MHz recording should be in the corpus"
@@ -1064,6 +1155,17 @@ def test_every_centre_source_the_parser_produces_has_a_name():
         key = f"web.center_source.{code}"
         assert key in EN, f"the parser produces {code!r} and nothing names it"
         assert i18n.t(key) != key
+
+
+def test_every_word_a_scan_file_may_say_has_a_name():
+    """A file of another platform's app may say more than a parser here does:
+    the read path keeps these words, so the tooltips look them up."""
+    from glimta.core.models.vocabulary import READ_CENTER_SOURCES, READ_GENERATION_IES
+
+    keys = {f"web.center_source.{word}" for word in READ_CENTER_SOURCES}
+    keys |= {f"web.basis_ie.{word}" for word in READ_GENERATION_IES}
+    assert "web.center_source.android-framework" in keys
+    assert keys <= set(EN) and keys <= computed_keys()
 
 
 def test_the_page_and_python_share_the_words_they_have_in_common():

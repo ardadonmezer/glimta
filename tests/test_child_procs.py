@@ -11,20 +11,31 @@ import time
 from child_procs import alive, end
 
 #: A child that ignores SIGTERM and SIGINT and starts a grandchild that does
-#: the same; it prints the grandchild's PID.
+#: the same; it prints the grandchild's PID. Where there is a SIGBREAK
+#: (Windows: what CTRL_BREAK_EVENT arrives as) both ignore that too.
 _STUBBORN = (
     "import signal, subprocess, sys, time\n"
     "for s in (signal.SIGTERM, signal.SIGINT): signal.signal(s, signal.SIG_IGN)\n"
+    "if hasattr(signal, 'SIGBREAK'): signal.signal(signal.SIGBREAK, signal.SIG_IGN)\n"
     "child = subprocess.Popen([sys.executable, '-c', 'import signal, time\\n"
-    "signal.signal(signal.SIGTERM, signal.SIG_IGN)\\nsignal.signal(signal.SIGINT, signal.SIG_IGN)\\ntime.sleep(600)'])\n"
+    "signal.signal(signal.SIGTERM, signal.SIG_IGN)\\nsignal.signal(signal.SIGINT, signal.SIG_IGN)\\n"
+    "if hasattr(signal, \"SIGBREAK\"): signal.signal(signal.SIGBREAK, signal.SIG_IGN)\\ntime.sleep(600)'])\n"
     "print(child.pid, flush=True)\n"
     "time.sleep(600)\n"
 )
 
+WINDOWS = sys.platform == "win32"
+#: The polite signal end() is asked to send: on Windows the one a process
+#: group can receive (tests/child_procs.py).
+POLITE = signal.CTRL_BREAK_EVENT if WINDOWS else signal.SIGTERM
+
 
 def _stubborn():
-    proc = subprocess.Popen([sys.executable, "-c", _STUBBORN], stdout=subprocess.PIPE, text=True,
-                            start_new_session=True)
+    # Its own process group: start_new_session on Linux; on Windows, where
+    # that argument is ignored, CREATE_NEW_PROCESS_GROUP.
+    group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS
+             else {"start_new_session": True})
+    proc = subprocess.Popen([sys.executable, "-c", _STUBBORN], stdout=subprocess.PIPE, text=True, **group)
     grandchild = int(proc.stdout.readline())
     return proc, grandchild
 
@@ -46,7 +57,7 @@ def _gone(pid: int, within: float = 5.0) -> bool:
 def test_end_kills_a_group_that_ignores_the_polite_signal():
     proc, grandchild = _stubborn()
     assert alive(proc.pid) and alive(grandchild)
-    end(proc, signal.SIGTERM, grace=0.5)
+    end(proc, POLITE, grace=0.5)
     assert not alive(proc.pid)
     assert _gone(grandchild), f"grandchild {grandchild} still alive 5 s after end()"
 

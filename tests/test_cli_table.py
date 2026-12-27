@@ -66,7 +66,8 @@ def test_plain_ascii_is_laid_out_exactly_as_str_ljust_does():
                 _net("02:00:00:00:00:03", None, hidden=True)]
     headers = [i18n.t(f"table.header.{c}") for c in cli.TABLE_COLUMNS]
     rows = [[cli._ssid_cell(n), n.bssid, cli._cell(cli.band_label(n.band)), cli._cell(n.channel),
-             cli._width_cell(n), cli._signal_cell(n), cli._security_cell(n), cli._generation_cell(n)]
+             cli._width_cell(n), cli._signal_cell(n), cli._security_cell(n), cli._generation_cell(n),
+             cli._age_text(n.age_s)]
             for n in networks]
     widths = [max(len(c) for c in column) for column in zip(headers, *rows)]
 

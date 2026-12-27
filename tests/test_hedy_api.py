@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import stat
+import sys
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -17,12 +18,14 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from fastapi.testclient import TestClient
 
+import winacl
 from glimta.core import hedy_store
 from glimta.core.anonymise import Mapping
 from glimta.core.hedy_payload import build_scan_payload
 from glimta.core.hedy_request import PayloadTooLarge
 from glimta.core.license import HedyLicense
 from glimta.core.license_state import LicenseState, load as load_state, save as save_state
+from glimta.core.platform import PLATFORM
 from glimta.core.recording import write_manual_scan
 from glimta.core.scanner.mock import MockScanner
 from glimta.web import hedy_service
@@ -135,7 +138,7 @@ def test_the_full_flow(api, server):
     assert sent["headers"]["authorization"] == f"Bearer {TOKEN}"
     request = sent["json"]
     assert request["payload_version"] == 4 and request["kind"] == "scan"
-    assert request["client"]["platform"] == "linux" and request["client"]["locale"] == "en"
+    assert request["client"]["platform"] == PLATFORM and request["client"]["locale"] == "en"
     assert request["capabilities"]["capability_version"] == 1
     assert request["conversation"][0]["text"] == "Why is {own} slow?".format(**TOK)
     assert first["title"] == f"Why is {SSID} slow?"
@@ -252,8 +255,12 @@ def test_the_body_carries_no_name_address_interface_or_area(api, server):
 def test_the_store_file_is_private_and_holds_the_map(api, server):
     cid = first_turn(api, server)["id"]
     path = store_file(cid)
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
-    assert stat.S_IMODE(os.stat(path.parent).st_mode) == 0o700
+    if sys.platform == "win32":  # who may open them is the ACL there, not a mode
+        winacl.assert_private_file(path)
+        winacl.assert_private_dir(path.parent)
+    else:
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+        assert stat.S_IMODE(os.stat(path.parent).st_mode) == 0o700
     data = json.loads(path.read_text())
     mapping = Mapping.from_dict(data["mapping"])
     assert mapping.ssids[TOK["own"]] == SSID

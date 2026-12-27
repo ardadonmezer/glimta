@@ -19,16 +19,23 @@ def _client():
     return TestClient(create_app(MockScanner()))
 
 
+def _mock(active):
+    """The whole answer for the mock, which scans through no door: nothing
+    asked, nothing to grant - and a grant that exists can be withdrawn."""
+    return {"active": active, "authorisation": "none", "can_grant": False,
+            "can_revoke": active is True, "reason": None}
+
+
 def test_status_reports_a_grant(monkeypatch):
     monkeypatch.setattr(authorize, "is_authorised", lambda: True)
     with _client() as client:
-        assert client.get("/api/authorize").json() == {"active": True}
+        assert client.get("/api/authorize").json() == _mock(True)
 
 
 def test_status_reports_no_grant(monkeypatch):
     monkeypatch.setattr(authorize, "is_authorised", lambda: False)
     with _client() as client:
-        assert client.get("/api/authorize").json() == {"active": False}
+        assert client.get("/api/authorize").json() == _mock(False)
 
 
 def test_status_reports_null_when_polkit_could_not_be_asked(monkeypatch):
@@ -37,7 +44,7 @@ def test_status_reports_null_when_polkit_could_not_be_asked(monkeypatch):
     know" - JSON null - never silently coerced into false."""
     monkeypatch.setattr(authorize, "is_authorised", lambda: None)
     with _client() as client:
-        assert client.get("/api/authorize").json() == {"active": None}
+        assert client.get("/api/authorize").json() == _mock(None)
 
 
 def test_grant_success_reports_the_new_status(monkeypatch):
@@ -47,7 +54,7 @@ def test_grant_success_reports_the_new_status(monkeypatch):
     with _client() as client:
         response = client.post("/api/authorize", json={"action": "grant"})
     assert response.status_code == 200
-    assert response.json() == {"active": True}
+    assert response.json() == _mock(True)
     assert calls == ["grant"]
 
 
@@ -58,7 +65,7 @@ def test_revoke_success_reports_the_new_status(monkeypatch):
     with _client() as client:
         response = client.post("/api/authorize", json={"action": "revoke"})
     assert response.status_code == 200
-    assert response.json() == {"active": False}
+    assert response.json() == _mock(False)
     assert calls == ["revoke"]
 
 

@@ -1,10 +1,12 @@
-# The fixtures recorded with iw, one file name per line; every other file in
-# fixtures/ was written by hand.
+# The fixtures recorded with iw, one per line: a file name in fixtures/, or a
+# path from the repository root for a recording kept in
+# glimta/core/scanner/mock_fixtures/ (the defaults --mock reads). Every other
+# file in either directory was written by hand.
 wifi7-ap-scan-6ghz-with-neighbours.txt
 wifi7-ap-scan-6ghz-single-bss.txt
 wifi7-ap-scan-all-radios.txt
 ax210-scan-2.4-5ghz.txt
-ax56-link-ht-2.4ghz.txt
+glimta/core/scanner/mock_fixtures/ax56-link-ht-2.4ghz.txt
 wifi7-router-scan-6ghz-160mhz.txt
 wifi7-router-scan-6ghz-20mhz.txt
 wifi7-router-scan-6ghz-320mhz.txt
@@ -20,7 +22,7 @@ ax210-station-dump-paired.txt
 ax56-station-dump-paired.txt
 ax210-ax56-iw-dev-dongle-idle.txt
 ax210-ax56-sysfs-net-dongle-idle.txt
-intel-ax56-iw-phy.txt
+glimta/core/scanner/mock_fixtures/intel-ax56-iw-phy.txt
 intel-scan-2.4ghz.txt
 intel-link-mcs-both.txt
 intel-link-mcs-no-gi.txt

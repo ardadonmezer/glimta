@@ -6,12 +6,14 @@ radio anywhere in this file.
 from __future__ import annotations
 
 import threading
+from pathlib import PureWindowsPath
 
 import pytest
 from fastapi.testclient import TestClient
 
 from glimta.core.models import Network, ScanResult
-from glimta.core.scanner.mock import MockScanner, fixtures_dir
+from fixture_files import fixture
+from glimta.core.scanner.mock import MockScanner
 from glimta.core.snapshots import (
     AREAS_DIRNAME,
     DEFAULT_SITE_ID,
@@ -45,6 +47,8 @@ class _BoottimeScanner:
     """
 
     scan_via = "pkexec"
+    #: The word a snapshot's meta asks the scanner for (Scanner.platform).
+    platform = "linux"
 
     def __init__(self) -> None:
         self._boottime = 1000.0
@@ -91,17 +95,31 @@ def test_get_snapshots_on_an_empty_system():
     assert body["warmup_scans"] == 1
 
 
-def test_saved_to_names_the_selected_sites_own_folder(monkeypatch, tmp_path):
+@pytest.mark.linux_only(reason="the XDG data home and its ~ spelling: Windows reads no XDG variable "
+                                "and shows the full path (glimta/core/dirs.py)")
+def test_saved_to_names_the_selected_sites_own_folder(monkeypatch, fake_home):
     """The "Saved to" line follows the site picker: each /api/snapshots
     answer names the folder of the site it was asked about, home as ~."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(fake_home / "data"))
     with TestClient(_app()) as client:
         created = client.post("/api/sites", json={"action": "create_site", "name": "Kafe"}).json()
         default = client.get("/api/snapshots").json()["saved_to"]
         kafe = client.get("/api/snapshots", params={"site_id": created["site_id"]}).json()["saved_to"]
     assert default == f"~/data/glimta/sites/{DEFAULT_SITE_ID}/"
     assert kafe == "~/data/glimta/sites/kafe/"
+    assert (sites_root() / created["site_id"]).is_dir()
+
+
+def test_on_windows_saved_to_names_the_selected_sites_own_folder_in_full(windows_dirs, fake_home):
+    """The Windows counterpart: the same per-site folder, under Documents\\Glimta,
+    as the full native path with a trailing backslash - no ~."""
+    with TestClient(_app()) as client:
+        created = client.post("/api/sites", json={"action": "create_site", "name": "Kafe"}).json()
+        default = client.get("/api/snapshots").json()["saved_to"]
+        kafe = client.get("/api/snapshots", params={"site_id": created["site_id"]}).json()["saved_to"]
+    sites = PureWindowsPath(fake_home / "Documents" / "Glimta" / "sites")
+    assert default == f"{sites / DEFAULT_SITE_ID}\\"
+    assert kafe == f"{sites / 'kafe'}\\"
     assert (sites_root() / created["site_id"]).is_dir()
 
 
@@ -268,7 +286,7 @@ def test_snapshot_run_captures_connection_state_via_the_real_app_wiring():
     card; named here so the test does not depend on that default), so this
     test can exercise a real, successful connection read end to end.
     """
-    app = _app(MockScanner(link_fixture=fixtures_dir() / "ax56-link-ht-2.4ghz.txt"))
+    app = _app(MockScanner(link_fixture=fixture("ax56-link-ht-2.4ghz.txt")))
     with TestClient(app) as client:
         client.post("/api/snapshots", json={"action": "create_area", "name": "Salon"})
         client.post(
@@ -515,6 +533,8 @@ class _BlockingScanner:
     down."""
 
     scan_via = "pkexec"
+    #: The word a snapshot's meta asks the scanner for (Scanner.platform).
+    platform = "linux"
 
     def __init__(self) -> None:
         self.started = threading.Event()

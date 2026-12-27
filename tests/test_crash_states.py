@@ -399,6 +399,29 @@ def test_a_scan_file_write_that_dies_leaves_no_half_file_and_the_listing_ignores
 
 # --- one real kill -9 --------------------------------------------------------
 
+#: Windows has no SIGKILL, SIGSTOP or process sessions. The counterparts:
+#: TerminateProcess for kill -9 (the process gets no say and no cleanup,
+#: which is what this module is about), every thread suspended for SIGSTOP,
+#: a new process group for the session, and CTRL_BREAK_EVENT - the console
+#: interrupt one process group can be sent - for the polite stop.
+_WINDOWS = sys.platform == "win32"
+
+
+def _freeze(pid: int) -> None:
+    """Leave the process unable to act on anything, its stop included."""
+    if not _WINDOWS:
+        os.kill(pid, signal.SIGSTOP)
+        return
+    import ctypes
+    kernel32, ntdll = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("ntdll")
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    handle = kernel32.OpenProcess(0x0800, False, pid)   # PROCESS_SUSPEND_RESUME
+    assert handle, ctypes.get_last_error()
+    try:
+        assert ntdll.NtSuspendProcess(ctypes.c_void_p(handle)) == 0
+    finally:
+        kernel32.CloseHandle(ctypes.c_void_p(handle))
+
 
 class _ChildServer:
     def __init__(self):
@@ -408,13 +431,18 @@ class _ChildServer:
     def start(self):
         s = socket.socket(); s.bind(("127.0.0.1", 0)); self.port = s.getsockname()[1]; s.close()
         root = Path(__file__).resolve().parents[1]
+        if _WINDOWS:
+            group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+        else:
+            group = {
+                "preexec_fn": lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
+                # Its own process group: stop() ends the server and anything it
+                # started, whatever state it is in.
+                "start_new_session": True,
+            }
         self.proc = subprocess.Popen(
             [sys.executable, "-m", "glimta.web.serve", "--mock", "--no-browser", "--host", "127.0.0.1", "--port", str(self.port)],
-            cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
-            # Its own process group: stop() ends the server and anything it
-            # started, whatever state it is in.
-            start_new_session=True,
+            cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **group,
         )
         try:
             _wait(lambda: self.get("/api/interfaces")[0] == 200, 20)
@@ -439,6 +467,9 @@ class _ChildServer:
         return self.req("GET", path)
 
     def kill9(self):
+        if _WINDOWS:
+            self.proc.kill(); self.proc.wait(timeout=10)
+            return
         os.kill(self.proc.pid, signal.SIGKILL); self.proc.wait(timeout=10)
 
     def stop(self, grace: float = 15.0):
@@ -446,7 +477,7 @@ class _ChildServer:
         group. A SIGINT that went unanswered used to raise out of the
         wait and leave the server running - for days (2026-10-02)."""
         if self.proc:
-            end(self.proc, signal.SIGINT, grace)
+            end(self.proc, signal.CTRL_BREAK_EVENT if _WINDOWS else signal.SIGINT, grace)
 
 
 def test_a_child_server_that_does_not_answer_its_stop_is_still_ended():
@@ -455,12 +486,15 @@ def test_a_child_server_that_does_not_answer_its_stop_is_still_ended():
     server = _ChildServer().start()
     pid = server.proc.pid
     try:
-        os.kill(pid, signal.SIGSTOP)
+        _freeze(pid)
         server.stop(grace=1.0)
         assert not alive(pid)
     finally:
         if alive(pid):
-            os.kill(pid, signal.SIGKILL)
+            if _WINDOWS:
+                server.proc.kill()
+            else:
+                os.kill(pid, signal.SIGKILL)
 
 
 def test_a_real_kill_9_mid_walktest_leaves_an_interrupted_run_and_a_working_server():

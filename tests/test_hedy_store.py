@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import stat
-from pathlib import Path
+import sys
+from pathlib import Path, PureWindowsPath
 
 import pytest
 
-from glimta.core import hedy_store
+import winacl
+from glimta.core import dirs, hedy_store, license_state
 from glimta.core.anonymise import Mapping
 from glimta.core.hedy_payload import build_scan_payload
 from glimta.core.hedy_store import (
@@ -27,6 +29,8 @@ from glimta.core.hedy_store import (
 from glimta.core.recording import scans_root, write_scan
 from glimta.core.scanner.mock import MockScanner
 from glimta.core.xdg import data_home
+
+WINDOWS = sys.platform == "win32"
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
@@ -69,17 +73,54 @@ def _filled() -> Conversation:
 # --- the place and the modes ---------------------------------------------------
 
 
+@pytest.mark.linux_only(reason="the XDG data home: Windows reads no XDG variable (glimta/core/dirs.py)")
 def test_the_store_is_a_sibling_of_scans_and_sites():
     assert hedy_root() == data_home() / "glimta" / "hedy"
     assert hedy_root().parent == scans_root().parent
 
 
+def test_on_windows_the_store_is_private_beside_the_licence(windows_dirs, monkeypatch):
+    """The Windows counterpart: the conversations are private state, beside
+    license.json in LocalAppData\\Glimta, not among the records - and move
+    with GLIMTA_PRIVATE_DIR, not with GLIMTA_RECORDS_DIR."""
+    assert PureWindowsPath(hedy_root()) == PureWindowsPath(windows_dirs.local_app_data / "Glimta" / "hedy")
+    assert hedy_root().parent == license_state.state_path().parent
+    assert hedy_root().parent != scans_root().parent
+    monkeypatch.setenv("GLIMTA_RECORDS_DIR", r"D:\records")
+    monkeypatch.setenv("GLIMTA_PRIVATE_DIR", r"E:\private")
+    assert PureWindowsPath(hedy_root()) == PureWindowsPath(r"E:\private\hedy")
+
+
+@pytest.mark.linux_only(reason="POSIX permission bits: Windows decides who may open a file by its ACL "
+                               "(the ACL counterpart is named in the test's docstring)")
 def test_a_saved_conversation_is_0600_in_a_0700_directory():
+    """Counterpart: test_a_saved_conversation_is_private_in_its_own_folder."""
     conversation = _filled()
     path = save(conversation)
     assert path == hedy_root() / f"{conversation.id}.json"
     assert _mode(path) == 0o600
     assert _mode(hedy_root()) == 0o700
+
+
+def test_a_saved_conversation_is_private_in_its_own_folder(tmp_path, acl_grant):
+    """A saved conversation holds the map back to real network names: only
+    its owner may read it, in a folder only its owner may open - also when
+    the folder above lets others in. Windows, under the per-test private
+    root: the test's folder gives Users read on everything below it, the
+    hedy folder save() creates does not inherit it, and neither that folder
+    nor the file names anyone else. Linux: 0600 in 0700."""
+    if WINDOWS:
+        acl_grant(tmp_path, winacl.USERS, "(OI)(CI)(RX)")
+    conversation = _filled()
+    path = save(conversation)
+    assert path == hedy_root() / f"{conversation.id}.json"
+    if WINDOWS:
+        assert winacl.USERS in winacl.read_dacl(hedy_root().parent).sids()  # the folder above IS wider
+        winacl.assert_private_dir(hedy_root())
+        winacl.assert_private_file(path)
+    else:
+        assert _mode(path) == 0o600
+        assert _mode(hedy_root()) == 0o700
 
 
 def test_new_is_in_memory_until_saved():
@@ -243,7 +284,10 @@ def test_the_map_appears_only_in_the_store_file(tmp_path):
     for network in scan.networks:
         if network.ssid:
             assert json.dumps(network.ssid) not in anon_text
-    holders = sorted(p for p in data_home().rglob("*") if p.is_file()
+    # Linux: one data home holds scans and store. Windows: the records and
+    # the private folder (glimta/core/dirs.py), each searched.
+    homes = [data_home()] if not WINDOWS else [dirs.records_root(), dirs.private_root()]
+    holders = sorted(p for home in homes for p in home.rglob("*") if p.is_file()
                      and '"area_counter"' in p.read_text(encoding="utf-8", errors="replace"))
     assert holders == [path]
     stored = path.read_text()
@@ -278,7 +322,10 @@ def test_card_maps_round_trip_and_an_older_file_has_none():
     loaded = hedy_store.load(conversation.id)
     assert loaded.card_maps == {1: {"card_1": {"interface": "wlp2s0", "bands": ["2.4", "5", "6"]}}}
     path = hedy_store.hedy_root() / f"{conversation.id}.json"
-    assert oct(path.stat().st_mode & 0o777) == "0o600"
+    if WINDOWS:  # who may read it is the ACL there, not a mode
+        winacl.assert_private_file(path)
+    else:
+        assert oct(path.stat().st_mode & 0o777) == "0o600"
     data = json.loads(path.read_text(encoding="utf-8"))
     del data["card_maps"]                       # as an older Glimta wrote it
     path.write_text(json.dumps(data), encoding="utf-8")

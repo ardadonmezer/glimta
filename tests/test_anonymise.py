@@ -224,11 +224,12 @@ def test_the_rssi_history_is_reduced_to_a_summary():
         "segments": [[{"age_s": 4, "signal_dbm": -60.0}, {"age_s": 2, "signal_dbm": -70.0}],
                      [{"age_s": 0, "signal_dbm": -65.0}]],
         "outages": [{"age_s": 3}],
+        "no_signal": [{"age_s": 5}, {"age_s": 6}],
     }
     summary = rssi_summary(snapshot)
     assert summary == {
         "samples": 3, "min_dbm": -70.0, "max_dbm": -60.0, "mean_dbm": -65.0,
-        "gaps": 1, "outages": 1, "window_seconds": 60.0,
+        "gaps": 1, "outages": 1, "no_signal": 2, "window_seconds": 60.0,
     }
     # No timestamps anywhere in it.
     assert "age_s" not in json.dumps(summary)
@@ -237,6 +238,7 @@ def test_the_rssi_history_is_reduced_to_a_summary():
 def test_an_empty_history_is_still_described():
     summary = rssi_summary({"window_seconds": 60.0, "segments": [], "outages": []})
     assert summary["samples"] == 0 and summary["mean_dbm"] is None
+    assert (summary["outages"], summary["no_signal"]) == (0, 0)
 
 
 def test_no_history_means_no_field():
@@ -540,6 +542,9 @@ def test_deanonymise_hidden_label():
     m = _map(None, "bvj")
     assert deanonymise("network_1 network_2", m) == "network_1 bvj"
     assert deanonymise("network_1 network_2", m, hidden_label="hidden") == "hidden bvj"
+    # A token's own label goes before the common one, and never before a name.
+    assert deanonymise("network_1 network_2", m, "hidden", {"network_1": "no name", "network_2": "x"}) == "no name bvj"
+    assert deanonymise("network_1", m, nameless={"network_1": "no name"}) == "no name"
 
 
 def test_tokenise_then_deanonymise_is_the_identity_for_known_names():

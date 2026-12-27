@@ -5,7 +5,8 @@ Three summaries, one per kind of recording:
 - Auto-scan session: its OWN structure, built here. "Seen" means LISTED
   in a scan (seen_basis "listed"), with time fields.
 - Snapshot: the existing ApSummary rows, unchanged. There "heard" means
-  FRESH - the BSS's last_seen changed between scans (seen_basis "fresh").
+  FRESH - the platform updated the BSS's entry between two scans, so its
+  last_seen rose (seen_basis "fresh").
 - Walk-test: a digest of walktest_report.area_report per area.
 
 The two "seen" meanings never share a field: the auto-scan rows say `seen`,
@@ -22,6 +23,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
 from pathlib import Path
 
+from glimta.core.connections import connections_of
 from glimta.core.detection_rate import Uncomputable
 from glimta.core.history_source import (
     HistoryError,
@@ -45,10 +47,12 @@ from glimta.core.snapshot_report import ApSummary, snapshot_aps
 #: AP the card is connected to stays listed for as long as it is connected -
 #: so the connected AP's presence is no evidence of anything.
 SEEN_BASIS_LISTED = "listed"
-#: Snapshot: heard FRESH - last_seen changed between two scans (detection_rate).
+#: Snapshot: FRESH - the platform updated the BSS's entry between two scans
+#: (detection_rate).
 SEEN_BASIS_FRESH = "fresh"
-#: Which BSS a scan was connected to: the scan's own "associated" mark. A scan
-#: with no mark (or, never seen, more than one) has connected_bssid null.
+#: Which BSS a scan was connected to: the scan's own "associated" marks, read
+#: by glimta.core.connections. A scan is connected, not connected or unknown;
+#: connected_bssid is null unless there is exactly one connection.
 CONNECTION_BASIS = "associated_flag"
 #: The closed sets a session block carries: seen_basis values, the kinds of a
 #: missing entry and the record codes of an unreadable one.
@@ -80,8 +84,22 @@ class ScanEntry:
     index: int
     t_s: float
     local_hhmm: str
+    #: The representative BSSID of the one connection; None when there is none
+    #: or more than one.
     connected_bssid: str | None
     count: int
+    #: One of connections.CONNECTION_STATES.
+    connection: str
+    #: Every BSSID marked as connected: the links of one multi-link
+    #: connection, or two connections.
+    connected_bssids: tuple[str, ...] = ()
+    #: What the one connection is recognised by from scan to scan. Not in
+    #: to_dict: it can be an MLD address.
+    connection_key: str | None = None
+    #: The connected BSSIDs that say which network is the user's own.
+    own_bssids: tuple[str, ...] = ()
+    #: The listed BSSIDs whose own mark is unknown.
+    unknown_bssids: tuple[str, ...] = ()
 
     def to_dict(self) -> dict:
         return {
@@ -90,6 +108,8 @@ class ScanEntry:
             "local_hhmm": self.local_hhmm,
             "connected_bssid": self.connected_bssid,
             "count": self.count,
+            "connection": self.connection,
+            "connected_bssids": list(self.connected_bssids),
         }
 
 
@@ -132,7 +152,10 @@ class SessionAp:
     signal_min_dbm: float | None
     signal_max_dbm: float | None
     signal_mean_dbm: float | None
+    #: In how many scans this BSS was marked as connected, and in how many its
+    #: mark was unknown.
     connected_in: int
+    connection_unknown_in: int = 0
 
     def to_dict(self) -> dict:
         return {
@@ -151,6 +174,7 @@ class SessionAp:
             "signal_max_dbm": self.signal_max_dbm,
             "signal_mean_dbm": self.signal_mean_dbm,
             "connected_in": self.connected_in,
+            "connection_unknown_in": self.connection_unknown_in,
         }
 
 
@@ -180,9 +204,20 @@ class SessionSummary:
         }
 
 
-def _connected(scan: ScanResult) -> str | None:
-    marked = [n.bssid for n in scan.networks if n.associated]
-    return marked[0] if len(marked) == 1 else None
+def _entry(scan: ScanResult, index: int, t_s: float, local_hhmm: str) -> ScanEntry:
+    found = connections_of(scan.networks)
+    return ScanEntry(
+        index=index,
+        t_s=t_s,
+        local_hhmm=local_hhmm,
+        connected_bssid=found.only.bssids[0] if found.only else None,
+        count=len(scan.networks),
+        connection=found.state,
+        connected_bssids=tuple(b for c in found.connections for b in c.bssids),
+        connection_key=found.only.key if found.only else None,
+        own_bssids=tuple(b for c in found.own for b in c.bssids),
+        unknown_bssids=found.unknown_bssids,
+    )
 
 
 def _absences(present: list[bool], times: list[float]) -> list[Absence]:
@@ -226,15 +261,8 @@ def summarize_session(
 
     stamps = [_parse_time(s.scanned_at) for s in scans]
     times = [_round1((t - stamps[0]).total_seconds()) for t in stamps]
-    connected = [_connected(s) for s in scans]
     entries = tuple(
-        ScanEntry(
-            index=indices[i],
-            t_s=times[i],
-            local_hhmm=stamps[i].astimezone(tz).strftime("%H:%M"),
-            connected_bssid=connected[i],
-            count=len(scans[i].networks),
-        )
+        _entry(scans[i], indices[i], times[i], stamps[i].astimezone(tz).strftime("%H:%M"))
         for i in range(len(scans))
     )
     gaps = [b - a for a, b in zip(times, times[1:])]
@@ -277,7 +305,8 @@ def summarize_session(
             signal_min_dbm=min(signals) if signals else None,
             signal_max_dbm=max(signals) if signals else None,
             signal_mean_dbm=_round1(statistics.fmean(signals)) if signals else None,
-            connected_in=sum(1 for c in connected if c == bssid),
+            connected_in=sum(1 for e in entries if bssid in e.connected_bssids),
+            connection_unknown_in=sum(1 for e in entries if bssid in e.unknown_bssids),
         ))
 
     return SessionSummary(
@@ -396,7 +425,9 @@ def walktest_summary(area_report: dict) -> dict:
     return {
         "connection": {"ratio": conn.get("connected_ratio"), "drops": conn.get("drops")},
         "signal": {"min_dbm": sig.get("min_dbm"), "mean_dbm": sig.get("mean_dbm"),
-                   "max_dbm": sig.get("max_dbm")},
+                   "max_dbm": sig.get("max_dbm"),
+                   # The connected samples these three say nothing about.
+                   "unknown_count": sig.get("unknown_count")},
         "events": [dict(e) for e in area_report.get("events", [])],
         "surroundings": area_report.get("surroundings"),
     }

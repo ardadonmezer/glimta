@@ -65,7 +65,8 @@ def install(app: FastAPI, service: HedyService) -> None:
     """Add the /api/hedy routes to ``app``."""
 
     def shown(conversation) -> dict:
-        return display(conversation, t("web.hedy_hidden_network"), service.progress(conversation),
+        return display(conversation, t("web.hedy_hidden_network"), t("web.hedy_unnamed_network"),
+                       service.progress(conversation),
                        intervals_s=service.series_intervals())
 
     @app.get("/api/hedy/conversations")

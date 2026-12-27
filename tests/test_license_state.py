@@ -7,12 +7,14 @@ from __future__ import annotations
 import json
 import os
 import stat
+import sys
 import uuid
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 
+import winacl
 from glimta.core import license_state
 from glimta.core.license import TIER_AI, TIER_COMMUNITY, LicenseChecker
 from glimta.core.license_client import (
@@ -23,6 +25,8 @@ from glimta.core.license_client import (
 )
 from glimta.core.license_state import (
     CACHE_DAYS,
+    DEFAULT_DEVICE_LABEL,
+    DEVICE_LABELS,
     ActivatedLicense,
     LicenseState,
     activate,
@@ -33,6 +37,7 @@ from glimta.core.license_state import (
     save,
     state_path,
 )
+from glimta.core.platform import PLATFORM
 
 from test_license_client import (  # noqa: F401  (the fixtures are used by name)
     DEVICE,
@@ -48,6 +53,7 @@ from test_license_client import (  # noqa: F401  (the fixtures are used by name)
 )
 
 NOW = datetime(2026, 9, 30, 12, 0, tzinfo=timezone.utc)
+WINDOWS = sys.platform == "win32"
 
 
 def mode(path) -> int:
@@ -72,6 +78,7 @@ def client(licence_server):
 # --- where and how the file is written ---------------------------------------
 
 
+@pytest.mark.linux_only(reason="the XDG config home: Windows reads no XDG variable (glimta/core/dirs.py)")
 def test_the_file_lives_under_xdg_config_home(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
     assert state_path() == tmp_path / "cfg" / "glimta" / "license.json"
@@ -79,7 +86,22 @@ def test_the_file_lives_under_xdg_config_home(monkeypatch, tmp_path):
     assert state_path() == Path.home() / ".config" / "glimta" / "license.json"
 
 
+def test_on_windows_the_file_lives_in_the_private_folder(windows_dirs, monkeypatch):
+    """The Windows counterpart: GLIMTA_PRIVATE_DIR, a relative one ignored,
+    and LocalAppData\\Glimta without it - per machine, the device id must
+    not roam."""
+    monkeypatch.setenv("GLIMTA_PRIVATE_DIR", r"E:\private")
+    assert PureWindowsPath(state_path()) == PureWindowsPath(r"E:\private\license.json")
+    monkeypatch.setenv("GLIMTA_PRIVATE_DIR", r"relative\ignored")
+    assert PureWindowsPath(state_path()) == PureWindowsPath(windows_dirs.local_app_data / "Glimta" / "license.json")
+
+
+
+
+@pytest.mark.linux_only(reason="POSIX permission bits: Windows decides who may open a file by its ACL "
+                               "(the ACL counterpart is named in the test's docstring)")
 def test_the_file_is_0600_on_create_and_after_a_rewrite():
+    """Counterpart: test_the_licence_file_is_private_on_create_and_after_a_rewrite."""
     old = os.umask(0o000)  # the widest umask there is: nothing may leak through it
     try:
         path = save(activated_state())
@@ -92,7 +114,40 @@ def test_the_file_is_0600_on_create_and_after_a_rewrite():
         os.umask(old)
 
 
+def test_the_licence_file_is_private_on_create_and_after_a_rewrite(tmp_path, acl_grant):
+    """The licence state holds the device token: only its owner may read it,
+    when it is first written and after every rewrite, which is a new file
+    renamed over the old one. Windows, under the per-test private root: the
+    test's folder gives Users read on everything below it; the private
+    folder save() creates does not inherit it, and the file names nobody
+    else. Linux: 0600 under the widest umask."""
+    if WINDOWS:
+        acl_grant(tmp_path, winacl.USERS, "(OI)(CI)(RX)")
+        path = save(activated_state())
+        assert winacl.USERS in winacl.read_dacl(path.parent.parent).sids()  # the folder above IS wider
+        winacl.assert_private_dir(path.parent)
+        winacl.assert_private_file(path)
+        first = os.stat(path).st_ino
+        save(activated_state("past_due"))
+        winacl.assert_private_file(path)
+        assert os.stat(path).st_ino != first  # a new file, renamed over the old
+        return
+    old = os.umask(0o000)
+    try:
+        path = save(activated_state())
+        assert mode(path) == 0o600
+        first = os.stat(path).st_ino
+        save(activated_state("past_due"))
+        assert mode(path) == 0o600
+        assert os.stat(path).st_ino != first
+    finally:
+        os.umask(old)
+
+
+@pytest.mark.linux_only(reason="POSIX permission bits: Windows decides who may open a file by its ACL "
+                               "(the ACL counterpart is named in the test's docstring)")
 def test_a_leftover_temporary_file_does_not_lend_its_mode():
+    """Counterpart: test_a_leftover_temporary_file_does_not_lend_its_access."""
     path = state_path()
     path.parent.mkdir(parents=True)
     leftover = path.with_name(path.name + ".tmp")
@@ -100,6 +155,28 @@ def test_a_leftover_temporary_file_does_not_lend_its_mode():
     leftover.chmod(0o644)
     save(activated_state())
     assert mode(path) == 0o600 and not leftover.exists()
+
+
+def test_a_leftover_temporary_file_does_not_lend_its_access(acl_grant):
+    """A licence write that crashed left its temporary file behind; the next
+    save removes it rather than writing into it, so whoever it let in is not
+    let into license.json. Windows: the leftover carries an explicit read
+    entry for Everyone, license.json names nobody outside the owner set.
+    Linux: a 0644 leftover, a 0600 file."""
+    path = save(activated_state())  # the private folder, as Glimta makes it
+    leftover = path.with_name(path.name + ".tmp")
+    leftover.write_text("half a write")
+    if WINDOWS:
+        acl_grant(leftover, winacl.EVERYONE, "(R)")
+        assert winacl.EVERYONE in winacl.read_dacl(leftover).sids()
+    else:
+        leftover.chmod(0o644)
+    save(activated_state("past_due"))
+    assert not leftover.exists()
+    if WINDOWS:
+        winacl.assert_private_file(path)
+    else:
+        assert mode(path) == 0o600
 
 
 def test_the_write_is_atomic(monkeypatch):
@@ -218,13 +295,21 @@ def test_never_fetched_and_a_future_stamp():
 # --- activate --------------------------------------------------------------------
 
 
+def test_the_default_label_is_the_platform_name():
+    """Contract section 2: the platform's name, never the host name. Spelled
+    out here, not taken from the module."""
+    assert DEVICE_LABELS == {"linux": "Linux device", "windows": "Windows device"}
+    assert DEFAULT_DEVICE_LABEL == ("Windows device" if sys.platform == "win32" else "Linux device")
+    assert DEFAULT_DEVICE_LABEL == DEVICE_LABELS[PLATFORM]
+
+
 def test_activate_stores_token_and_licence_and_never_the_key(licence_server, client):
     licence_server.answer("POST", "/v1/activations", 200, body(device_token=TOKEN, license=LICENSE))
     outcome = activate(LicenseState(), client, KEY, None, NOW)
     assert outcome.error is None
     state = outcome.state
     assert state.device_token == TOKEN and state.license["status"] == "active"
-    assert state.device_label == "Linux device" and state.fetched_at == "2026-09-30T12:00:00+00:00"
+    assert state.device_label == DEFAULT_DEVICE_LABEL and state.fetched_at == "2026-09-30T12:00:00+00:00"
     assert "server_version" not in state.license
     assert load().state == state
     raw = state_path().read_bytes()
@@ -232,7 +317,7 @@ def test_activate_stores_token_and_licence_and_never_the_key(licence_server, cli
         assert spelling.encode() not in raw
     sent = licence_server.last()["json"]
     assert sent == {"license_key": KEY, "device_id": state.device_id,
-                    "device_label": "Linux device", "platform": "linux"}
+                    "device_label": DEFAULT_DEVICE_LABEL, "platform": PLATFORM}
 
 
 def test_the_device_id_survives_failed_activations(licence_server, client):

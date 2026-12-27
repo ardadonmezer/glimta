@@ -7,6 +7,8 @@
     "bitrate.mcs": "K",
     "bitrate.nss": "K",
     "bitrate.width": "K",
+    "cell.age_minutes": "K",
+    "cell.age_seconds": "K",
     "cell.bands": "K",
     "cell.generation": "K",
     "cell.unknown": "K",
@@ -19,6 +21,10 @@
       "why": "glossary section 2: band is \"Band\" in German"
     },
     "link.label.bssid": "O",
+    "link.label.links": {
+      "class": "D",
+      "why": "a link of a multi-link connection is \"Link\" in German, plural \"Links\""
+    },
     "link.label.signal": {
       "class": "D",
       "why": "glossary section 2: signal is \"Signal\" in German"
@@ -141,6 +147,8 @@
     "bitrate.mcs": "K",
     "bitrate.nss": "K",
     "bitrate.width": "K",
+    "cell.age_minutes": "K",
+    "cell.age_seconds": "K",
     "cell.bands": "K",
     "cell.generation": "K",
     "cell.unknown": "K",
@@ -239,6 +247,7 @@
     "web.walktest_live_signal": "K",
     "web.walktest_minutes": "K",
     "web.walktest_net_cell": "K",
+    "web.walktest_net_meta_multi": "O",
     "web.walktest_next_area_btn": "K",
     "web.walktest_prev_area": "K",
     "web.walktest_result_cell": "K",
@@ -262,6 +271,7 @@
     "bitrate.mcs": "K",
     "bitrate.nss": "K",
     "bitrate.width": "K",
+    "cell.age_seconds": "K",
     "cell.bands": "K",
     "cell.generation": "K",
     "cell.unknown": "K",
@@ -309,6 +319,7 @@
     "web.walktest_live_rate": "K",
     "web.walktest_live_signal": "K",
     "web.walktest_net_cell": "K",
+    "web.walktest_net_meta_multi": "O",
     "web.walktest_next_area_btn": "K",
     "web.walktest_prev_area": "K",
     "web.walktest_result_cell": "K",

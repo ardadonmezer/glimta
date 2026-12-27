@@ -43,10 +43,10 @@ outright - a regulatory domain switching it off entirely.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
 
 from glimta.core import bounds
 from glimta.core.models.frequency import band_for_freq
+from glimta.core.models.phy import PhyBands, PhyChannel
 
 _WIPHY = re.compile(r"^Wiphy\s+(\S+)")
 # The frequency lines sit three tabs deep, but the depth is not load-bearing:
@@ -67,45 +67,8 @@ DISABLED = "disabled"
 NO_IR = "no ir"
 RADAR = "radar detection"
 
-
-@dataclass(frozen=True)
-class PhyChannel:
-    """One frequency line of `iw phy`, with its regulatory flags."""
-
-    freq_mhz: int
-    channel: int
-    disabled: bool
-    no_ir: bool
-    radar: bool
-
-
-@dataclass
-class PhyBands:
-    """What one physical card can do, as far as listening is concerned."""
-
-    phy: str
-    index: int | None = None
-    bands: list[str] = field(default_factory=list)
-    # Per band, every frequency line in iw's order - disabled ones included,
-    # marked as such. The one source of truth; `counts` is derived from it.
-    channels: dict[str, list[PhyChannel]] = field(default_factory=dict)
-
-    @property
-    def counts(self) -> dict[str, dict[str, int]]:
-        """Per band: how many frequencies are usable, and how many were
-        excluded or merely restricted. "5 GHz, but every channel needs DFS" is
-        a different situation from "5 GHz, wide open", and the counts say so.
-        no_ir and radar are counted among the usable ones only."""
-        counts: dict[str, dict[str, int]] = {}
-        for band, channels in self.channels.items():
-            usable = [c for c in channels if not c.disabled]
-            counts[band] = {
-                "usable": len(usable),
-                "disabled": len(channels) - len(usable),
-                "no_ir": sum(c.no_ir for c in usable),
-                "radar": sum(c.radar for c in usable),
-            }
-        return counts
+# PhyBands and PhyChannel, the models this parser fills, live in
+# glimta.core.models.phy; they are imported above and stay reachable here.
 
 
 def phy_index(name: str | None) -> int | None:

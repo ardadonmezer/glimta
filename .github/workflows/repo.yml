@@ -1,0 +1,197 @@
+# The signed apt and dnf package repository at REPO_URL.
+#
+# Every run rebuilds the whole repository from the .deb and .rpm files of
+# every published release of RELEASES_REPO, signs it, verifies it with the
+# public key alone, and uploads it to the bucket. Nothing is carried between
+# runs except the signed rpm files, which are fetched back from the live
+# repository so an old package keeps its bytes (see tools/repo/build_repo.sh).
+# The work is done by the four scripts in tools/repo/; this file only
+# prepares the runner and calls them, so the scripts can be run anywhere.
+#
+# How it starts:
+#   - workflow_call, from the repo job at the end of release.yml, after a
+#     release is published;
+#   - workflow_dispatch, by hand: the first fill, a rebuild, or force_resign
+#     after the signing subkey changed (tools/repo/README.md).
+#
+# Repository variables (vars) and secrets it needs. Without the five
+# variables the job is skipped, so a repository that does not publish
+# packages runs nothing here:
+#   vars.REPO_URL         where the repository is served
+#   vars.REPO_KEY_FPR     fingerprint of the primary signing key (public)
+#   vars.R2_ACCOUNT_ID    the Cloudflare account of the bucket
+#   vars.R2_BUCKET        the bucket
+#   vars.RELEASES_REPO    owner/name of the repository whose releases are packaged
+#   secrets.REPO_SIGNING_SUBKEY      armored export of the signing subkey only
+#   secrets.REPO_SIGNING_PASSPHRASE  its passphrase
+#   secrets.R2_ACCESS_KEY_ID         S3 access key of a token for the bucket
+#   secrets.R2_SECRET_ACCESS_KEY     its secret
+#
+# Every ${{ }} expression is in an env: block, never inside a script: the
+# scripts see plain environment variables, and a value cannot end a shell
+# line.
+
+name: repo
+
+on:
+  workflow_dispatch:
+    inputs:
+      force_resign:
+        description: "Sign every rpm again (only after the signing subkey changed)"
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      force_resign:
+        type: boolean
+        default: false
+        required: false
+    secrets:
+      REPO_SIGNING_SUBKEY:
+        required: false
+      REPO_SIGNING_PASSPHRASE:
+        required: false
+      R2_ACCESS_KEY_ID:
+        required: false
+      R2_SECRET_ACCESS_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+# One run at a time: two uploads into the same bucket would interleave.
+# A run that is waiting is replaced by a newer one, which is fine, because
+# every run builds the whole repository.
+concurrency:
+  group: package-repository
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  publish:
+    if: >-
+      vars.REPO_URL != '' && vars.REPO_KEY_FPR != '' && vars.R2_ACCOUNT_ID != '' &&
+      vars.R2_BUCKET != '' && vars.RELEASES_REPO != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # gpg, rpm, python3, curl, gh and the aws CLI come with the runner
+      # image; apt-ftparchive and createrepo_c do not. rpm and gnupg are
+      # named anyway, so the step does not depend on what the image has.
+      - name: Install the repository tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apt-utils createrepo-c rpm gnupg
+          command -v aws >/dev/null || { echo "::error::the aws CLI is not on this runner"; exit 1; }
+          aws --version
+          gpg --version | head -n 1
+          rpm --version
+          createrepo_c --version | head -n 1
+
+      # Drafts and pre-releases are left out. Only the two package kinds are
+      # downloaded; each release must have at least one of each.
+      - name: Download the packages of every published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASES_REPO: ${{ vars.RELEASES_REPO }}
+        run: |
+          [[ $RELEASES_REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] \
+            || { echo "::error::RELEASES_REPO must be owner/name"; exit 1; }
+          gh api --paginate "repos/${RELEASES_REPO}/releases" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' > tags.txt
+          [ -s tags.txt ] || { echo "::error::${RELEASES_REPO} has no published release"; exit 1; }
+          while read -r tag; do
+            [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+              || { echo "::error::unexpected release tag: ${tag}"; exit 1; }
+            mkdir -p "assets/${tag}"
+            gh release download "$tag" --repo "$RELEASES_REPO" --dir "assets/${tag}" \
+              --pattern '*_all.deb' --pattern '*.noarch.rpm'
+            ls "assets/${tag}"/*.deb >/dev/null && ls "assets/${tag}"/*.rpm >/dev/null \
+              || { echo "::error::release ${tag} has no .deb or no .rpm"; exit 1; }
+          done < tags.txt
+          find assets -type f | sort
+
+      # The rpm files the live repository serves were signed by an earlier
+      # run; build_repo.sh reuses each one that is the same package, so its
+      # bytes do not change. A 404 means "not published yet". Any other
+      # answer stops the run: treating it as absent would sign every old
+      # package again.
+      - name: Fetch the rpm files the live repository already serves
+        if: ${{ !inputs.force_resign }}
+        env:
+          REPO_URL: ${{ vars.REPO_URL }}
+        run: |
+          mkdir -p presigned
+          for name in $(find assets -name '*.rpm' -printf '%f\n' | sort -u); do
+            code=$(curl -sS -o "presigned/${name}" -w '%{http_code}' "${REPO_URL%/}/rpm/packages/${name}") || code=error
+            case $code in
+              200) echo "reused: ${name}" ;;
+              404) rm -f "presigned/${name}"; echo "new: ${name}" ;;
+              *) echo "::error::${name}: HTTP ${code} from the live repository"; exit 1 ;;
+            esac
+          done
+
+      # Only the signing subkey is imported; the primary key must not be in
+      # the secret. tools/repo/import_key.sh checks both secrets, imports the
+      # subkey, presets its passphrase into gpg-agent (gpg cannot ask for it
+      # in a batch job) and signs a few bytes to prove the passphrase works,
+      # so a wrong secret stops here with a message that names it. The tests
+      # run the same script. GNUPGHOME goes into GITHUB_ENV first, so the
+      # removal steps below find the agent even when the import is refused.
+      - name: Import the signing subkey
+        env:
+          REPO_SIGNING_SUBKEY: ${{ secrets.REPO_SIGNING_SUBKEY }}
+          REPO_SIGNING_PASSPHRASE: ${{ secrets.REPO_SIGNING_PASSPHRASE }}
+          REPO_KEY_FPR: ${{ vars.REPO_KEY_FPR }}
+        run: |
+          export GNUPGHOME="${RUNNER_TEMP}/gnupg"
+          echo "GNUPGHOME=${GNUPGHOME}" >> "$GITHUB_ENV"
+          tools/repo/import_key.sh
+
+      - name: Build and sign the repository
+        env:
+          REPO_URL: ${{ vars.REPO_URL }}
+          REPO_KEY_FPR: ${{ vars.REPO_KEY_FPR }}
+          FORCE_RESIGN: ${{ inputs.force_resign && '1' || '0' }}
+        run: |
+          mkdir -p presigned
+          tools/repo/build_repo.sh --assets assets --out site --presigned presigned
+
+      # The secret key is needed for nothing after the build.
+      - name: Remove the secret key
+        if: always()
+        run: |
+          gpgconf --kill all || true
+          rm -rf "${RUNNER_TEMP}/gnupg"
+
+      # Nothing is uploaded unless the tree verifies with the public key it
+      # carries, against REPO_KEY_FPR.
+      - name: Verify the repository with the public key only
+        env:
+          REPO_URL: ${{ vars.REPO_URL }}
+          REPO_KEY_FPR: ${{ vars.REPO_KEY_FPR }}
+        run: |
+          tools/repo/verify_repo.sh site "$REPO_KEY_FPR"
+          find site -type f | sort
+          du -sh site
+
+      - name: Upload to the bucket
+        env:
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: tools/repo/publish_r2.sh site
+
+      - name: Remove the secret key, if a step above stopped first
+        if: always()
+        run: |
+          gpgconf --kill all || true
+          rm -rf "${RUNNER_TEMP}/gnupg"

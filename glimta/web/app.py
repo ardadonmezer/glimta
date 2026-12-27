@@ -5,19 +5,21 @@ difference between real and mock is the scanner object handed to `create_app`,
 so the two code paths never diverge.
 
 The `source` field in the response body says where the data came from
-("iw:wlp7s0" / "mock:fixtures/..."). The MOCK badge on the page reads it, which
+("iw:wlp7s0" / "mock:<file name>"). The MOCK badge on the page reads it, which
 also means anyone who saves the output of /api/scan can see it was mock data.
 """
 
 from __future__ import annotations
 
 import html
+import inspect
 import json
 import logging
 import os
 import threading
 import time
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -28,12 +30,13 @@ from pydantic import BaseModel
 from glimta import i18n, messages
 from glimta.i18n import t
 from glimta.version import version
-from glimta.core import authorize
 from glimta.core import intro
+from glimta.core.dirs import display_dir
 from glimta.core.capability import UnknownCard, build_capabilities, card_tokens, failed_capabilities
 from glimta.core import export
 from glimta.core.hedy_payload import build_scan_payload, scan_card_phy
 from glimta.core.license import LicenseChecker
+from glimta.core.logline import one_line as _one_line
 from glimta.core.history_source import (
     InvalidScanPath,
     InvalidScanRef,
@@ -109,21 +112,22 @@ from glimta.core.scan_schema import (
 )
 from glimta.core.sorting import sort_networks
 from glimta.core.models import ScanResult
+from glimta.core.models.frequency import band_for_freq, channel_for_freq
 from glimta.core.models.link import Link
-from glimta.core.scanner.base import Scanner, parsed
+from glimta.core.network_name import hidden_key
+from glimta.core.scanner.base import NO_ROUTE, ScanRoute, Scanner
 from glimta.core.scanner.errors import (
     AmbiguousInterface,
     AmbiguousLinkInterface,
     NoInterfaceFound,
     NoWirelessHardware,
-    ScanDeviceBusy,
+    ScanBusy,
     ScannerError,
     ScanTimedOut,
+    ScanUnanswered,
 )
-from glimta.core.scanner.phy_parser import parse_iw_phy
-from glimta.core.scanner.real import RealScanner
-from glimta.core.scanner.station_parser import parse_station_dump
-from glimta.core import spectrum
+from glimta.core.scanner.selection import scannable
+from glimta.core import scan_age, spectrum
 from glimta.web import chart, freshness
 from glimta.web.autoscan import (
     INTERVALS_MINUTES,
@@ -218,6 +222,7 @@ IMPORT_REJECTION_KEYS = (
     "api.import_schema_unreleased",
     "api.import_schema_newer",
     "api.import_not_a_scan",
+    "api.import_contradiction",
 )
 
 
@@ -228,11 +233,11 @@ class ImportRejected(Exception):
     `params` fill its placeholders; the handler looks the sentence up, so
     the reason reaches the page in the page's language - the same split
     AreaNameRejected makes, with the key chosen at the raise site because
-    five reasons would otherwise be five classes. The reasons: not JSON (so
+    six reasons would otherwise be six classes. The reasons: not JSON (so
     probably a CSV, which is a lossy export not an exchange format), an
     anonymised payload (share-only, no schema_version / scanned_at /
-    interface), a schema version this build does not read, or simply not a
-    Glimta scan. The sentences were once typed here in English and stayed
+    interface), a schema version this build does not read, simply not a
+    Glimta scan, or a scan that contradicts itself. The sentences were once typed here in English and stayed
     English on a page in any other language; they now come from the locale.
 
     `text` is for the one refusal nobody translates: a `mode` that is
@@ -452,6 +457,35 @@ class UnknownWalktestArea(Exception):
         return f"UnknownWalktestArea(area_ids={self.area_ids!r})"
 
 
+def scan_route_of(scanner, interface: str | None) -> ScanRoute:
+    """The route a scan on `interface` would take now (Scanner.probe_route),
+    for a scanner that may not have the method: a plain object standing in
+    for a scanner answers the base class's default - no door, nothing
+    asked, nothing to grant - rather than an AttributeError. The one place
+    the server asks for a probe.
+
+    What comes back is read for `authorisation` and `can_grant` only; its
+    `route` and `reason` are passed on as they are, never compared, and its
+    `blocked_by` is handed to the capability object as it is."""
+    probe = getattr(scanner, "probe_route", None)
+    return NO_ROUTE if probe is None else probe(interface)
+
+
+def permission_flow_of(scanner):
+    """The scanner's permission flow (Scanner.permission_flow), or None: for
+    a scanner that has none, and for a plain object standing in for a
+    scanner, as scan_route_of. The one place the server asks for it."""
+    return getattr(scanner, "permission_flow", None)
+
+
+def scan_route_fields(route: ScanRoute) -> dict:
+    """/api/interfaces' scan_route: the four fields the page is sent, by
+    name - route, reason, authorisation, can_grant - so that a field added
+    to ScanRoute (blocked_by among them) is not sent with them."""
+    return {"route": route.route, "reason": route.reason,
+            "authorisation": route.authorisation, "can_grant": route.can_grant}
+
+
 class ScanService:
     """A thin wrapper around a scanner: one scan at a time.
 
@@ -513,7 +547,8 @@ class ScanService:
         finally:
             # Closing the mark and releasing the lock both happen whatever the
             # scanner did. A scan that ends in a timeout - a polkit prompt
-            # nobody answered - must not leave the lock held, or every later
+            # nobody answered, or a scan NetworkManager accepted and did not
+            # finish - must not leave the lock held, or every later
             # scan answers 409 and the screen cannot tell a hung server from a
             # busy one.
             if scan_mark is not None and self.history is not None:
@@ -581,8 +616,8 @@ class LinkService:
         try:
             result = self.scanner.link(requested or self.interface)
         except AmbiguousLinkInterface as exc:
-            # No sample is recorded. A None sample means "measured, and there was
-            # no connection" - it draws a dropout mark. Here there IS a
+            # No sample is recorded. A sample that is not connected means
+            # "measured, and there was no connection" - it draws a dropout mark. Here there IS a
             # connection; we just cannot say which one, and marking that as a
             # dropout would report an outage that never happened.
             #
@@ -592,11 +627,21 @@ class LinkService:
             self.last_link = None
             return Link(connected=False), exc
 
-        # A disconnected sample, or one whose signal iw did not print, goes in as
-        # None: it breaks the line instead of being dropped.
-        self.history.add(result.signal_dbm)
+        # A sample without a signal goes in as None: it breaks the line instead
+        # of being dropped. Whether it was connected goes in beside it, because
+        # only a sample that was not is an outage.
+        self.history.add(result.signal_dbm, connected=result.connected)
         self.last_link = result
         return result, None
+
+    def reported_scans(self, card: str | None) -> list[dict]:
+        """The scans on `card` that the scanner tells of and that did not go
+        through ScanService, which marks its own in the history. None where
+        the scanner cannot say which card a scan was on."""
+        if card is None or not _tells_scans_per_card(self.scanner):
+            return []
+        now = time.monotonic()
+        return self.history.reported_scans(card, self.scanner.scan_window(card), now)
 
     def scan_interface(self) -> str | None:
         """What was actually scanned last - not what is merely selected.
@@ -643,7 +688,7 @@ class LinkService:
             listed = self.scanner.interfaces()
         except ScannerError:
             listed = []
-        candidates = [i for i in listed if i.type == "managed"]
+        candidates = scannable(listed)
         connected = [i for i in candidates if i.connected]
 
         if ambiguity is not None:
@@ -671,6 +716,20 @@ class LinkService:
         }
 
 
+def connection_record(link: Link) -> ConnectionSnapshot:
+    """What a snapshot records of the connection `link` reads."""
+    return ConnectionSnapshot(
+        connected=link.connected,
+        bssid=link.bssid,
+        ssid=link.ssid,
+        band=link.band,
+        channel=link.channel,
+        **(hidden_key(link.ssid, link.hidden) if link.connected else {}),
+        mld_address=link.mld_address,
+        link_bssids=link.link_bssids,
+    )
+
+
 def link_payload(
     result: Link,
     service: LinkService,
@@ -684,7 +743,13 @@ def link_payload(
     (drawTimeStrip): the history snapshot is what it draws from.
     """
     data = result.to_dict()
-    data["rssi"] = {"history": service.history.snapshot()}
+    if result.links:
+        data["links"] = [{**part.to_dict(), "band": band_for_freq(part.freq_mhz),
+                          "channel": channel_for_freq(part.freq_mhz)} for part in result.links]
+    # The scans beside the history, not in it: the history is also what the
+    # data for an AI analysis is made from.
+    data["rssi"] = {"history": service.history.snapshot(),
+                    "reported_scans": service.reported_scans(result.interface)}
     data["interfaces"] = service.interface_note(result.interface, ambiguity, requested)
     return data
 
@@ -767,19 +832,6 @@ class FirstPage:
             return first
 
 
-def _display_dir(path: Path) -> str:
-    """A directory as the page shows it under a "Saved to" line: the home
-    directory spelled ``~``, a trailing ``/`` so it reads as a folder. The
-    server spells it, not the page - the page never joins paths itself.
-    Outside home (an ``$XDG_DATA_HOME`` elsewhere) it stays absolute: a
-    shortened form there would name a folder that does not exist."""
-    try:
-        relative = path.relative_to(Path.home())
-    except ValueError:
-        return f"{path}/"
-    return f"~/{relative.as_posix()}/" if relative.parts else "~/"
-
-
 def _download(content: str, media_type: str, filename: str) -> Response:
     """A response the browser saves instead of showing."""
     return Response(
@@ -789,14 +841,49 @@ def _download(content: str, media_type: str, filename: str) -> Response:
     )
 
 
+def ages_payload(result: ScanResult) -> dict:
+    """What the page writes about how old a scan's entries are, all of it
+    decided by glimta.core.scan_age: `entries` holds one item per network, in
+    the order of `networks` - the age as it is written (`unit`, `count`) and
+    whether the entry is old, or null for an unknown age; `mostly_old` is the
+    verdict on the whole scan, and `old_after` the threshold, written the same
+    way."""
+    return {
+        "entries": [
+            None if age is None else {**age._asdict(), "old": scan_age.is_old(network)}
+            for network in result.networks
+            for age in (scan_age.written_age(network.age_s),)
+        ],
+        "mostly_old": scan_age.is_mostly_old(result.networks),
+        "old_after": scan_age.written_age(scan_age.OLD_AFTER_S)._asdict(),
+    }
+
+
+def elements_payload(result: ScanResult) -> list[dict | None]:
+    """What the page needs to say why a value is unknown: one item per
+    network, in the order of `networks` - whether its element list came
+    `incomplete`, and whether it sent `no_name` - or null where nothing is
+    known of the list (a scan read from text, an opened file). No record,
+    export or payload has it."""
+    return [
+        None if heard is None else {"incomplete": not heard.whole, "no_name": heard.no_name}
+        for heard in (network.elements for network in result.networks)
+    ]
+
+
 def scan_payload(result: ScanResult) -> dict:
     """The CLI's JSON output plus the spectrum geometry.
 
-    The `networks` field is byte for byte what glimta-scan --json produces; the
-    computed geometry the page needs goes under a separate `spectrum` key, so raw
-    data and derived data do not get mixed up.
+    The `networks` field is what glimta-scan --json produces, but for what only
+    a written record says in its own form (Network.to_record); the computed
+    geometry the page needs goes under a separate `spectrum` key, what it
+    says about the entries' ages under `ages`, and what is known of their
+    element lists under `elements`, so raw data and derived data do not get
+    mixed up.
     """
     data = result.to_dict()
+    data["ages"] = ages_payload(result)
+    data["elements"] = elements_payload(result)
     spans = spectrum.spans(result.networks)
     axes = {panel: spectrum.axis_for(spans, panel) for panel in spectrum.PANELS}
     dbm_axis = spectrum.dbm_axis_for(result.networks)
@@ -829,10 +916,11 @@ class AutoScanCommand(BaseModel):
 
 
 class AuthorizeCommand(BaseModel):
-    """Body of ``POST /api/authorize``. A closed vocabulary, the same rule
-    ``glimta.core.authorize.main``'s argv enforces on its own privileged
-    side - a request body is exactly the kind of unprivileged input that
-    check exists to distrust."""
+    """Body of ``POST /api/authorize``. A closed vocabulary: the actions the
+    scanner's permission flow lists (PermissionFlow.actions - for the Linux
+    scanners the same rule ``glimta.core.authorize.main``'s argv enforces
+    on its own privileged side) - a request body is exactly the kind of
+    unprivileged input that check exists to distrust."""
 
     action: str
 
@@ -947,6 +1035,9 @@ def _validate_import(raw: bytes) -> None:
     except SchemaFromNewerGlimta as exc:
         raise ImportRejected("api.import_schema_newer", version=exc.version, current=exc.current) from exc
     except InvalidScanRecord as exc:
+        if exc.contradictions:
+            named = dict.fromkeys(found.field for found in exc.contradictions)
+            raise ImportRejected("api.import_contradiction", count=len(named), field=", ".join(named)) from exc
         raise ImportRejected("api.import_not_a_scan", problems="; ".join(exc.problems)) from exc
 
 
@@ -1017,19 +1108,32 @@ def _validate_new_site_name(name: str | None, exclude: str | None = None) -> str
 #: MAX_CONSECUTIVE_FAILURES x interval before saying so. An error type
 #: nobody has looked at yet defaults to structural, not transient - a new
 #: class is a visible abort with a clear reason, never a silent retry loop.
-_TRANSIENT_SCANNER_ERRORS = (ScanDeviceBusy, ScanTimedOut)
+_TRANSIENT_SCANNER_ERRORS = (ScanBusy, ScanTimedOut, ScanUnanswered)
 
 #: What an auto-scan turn retries before it counts a skip: our own
 #: single-scan lock held by a manual scan (ScanInProgress)
-#: and a radio the kernel reports busy (ScanDeviceBusy - measured on the
+#: and a radio the kernel reports busy (ScanBusy - measured on the
 #: real machine 2026-09-25 19:47: a turn 1 that lost to a NetworkManager
-#: scan and cost the session a whole interval). NOT ScanTimedOut: a scan
-#: that took the full timeout is a polkit prompt nobody answered, and
-#: retrying it re-prompts. One try per second for ten seconds from the
+#: scan and cost the session a whole interval). NOT ScanTimedOut: through
+#: pkexec a scan that took the full timeout is a polkit prompt nobody
+#: answered, and retrying it re-prompts; through NetworkManager it is a
+#: scan NM accepted and did not finish in the wait, and asking again at
+#: once asks the same radio that just did not answer. Nor ScanUnanswered, for
+#: that same reason. Either way the next turn is soon enough. One try per second for ten seconds from the
 #: turn's start, then the skip is recorded exactly as before.
-AUTOSCAN_RETRY_ERRORS = (ScanInProgress, ScanDeviceBusy)
+AUTOSCAN_RETRY_ERRORS = (ScanInProgress, ScanBusy)
 AUTOSCAN_RETRY_DELAY_S = 1.0
 AUTOSCAN_RETRY_BUDGET_S = 10.0
+
+
+def _card_to_scan(scanner: Scanner, requested: str | None) -> str:
+    """The card a repeated scan runs on, for the two starters below. A scanner
+    may answer None ("cannot be derived", Scanner.resolve_interface); a session
+    that scans no named card cannot start, so that is no card found."""
+    resolved = scanner.resolve_interface(requested)
+    if resolved is None:
+        raise NoInterfaceFound()
+    return resolved
 
 
 def build_autoscan_turn(service: "ScanService", interface: str | None = None):
@@ -1071,7 +1175,7 @@ def build_autoscan_turn(service: "ScanService", interface: str | None = None):
     session keeps the numbering contiguous across skips.
     """
     try:
-        resolved = service.scanner.resolve_interface(interface)
+        resolved = _card_to_scan(service.scanner, interface)
     except ScannerError as exc:
         raise AutoScanRejected(messages.describe_for_web(exc)) from exc
 
@@ -1144,7 +1248,7 @@ def build_snapshot_scan(service: "ScanService", interface: str | None = None):
     never succeed is a client problem (400), not a scan problem (503).
     """
     try:
-        resolved = service.scanner.resolve_interface(interface)
+        resolved = _card_to_scan(service.scanner, interface)
     except ScannerError as exc:
         raise SnapshotRejected(messages.describe_for_web(exc)) from exc
 
@@ -1246,7 +1350,7 @@ def build_walktest_sample_factory(service: "ScanService", interface: str | None 
     walk-test samples the CONNECTION (`iw link` + `station dump`), not a
     scan, so the same interface `/api/link` would pick is the right one
     here, including its "one candidate, connected or not" rule (see
-    `glimta.core.scanner.iface.select_link_interface`). `None` back from
+    `glimta.core.scanner.selection.select_link_interface`). `None` back from
     that call means "several adapters, none connected" - not an error
     `iw` would raise, but nothing a walk-test can sample from without a
     guess, so it is rejected here rather than started against nothing.
@@ -1265,19 +1369,61 @@ def build_walktest_sample_factory(service: "ScanService", interface: str | None 
             "no connected interface to sample - choose one explicitly"
         )
 
+    # The scans of the card it samples: one on another card leaves this
+    # connection alone. Temporary: an override in another package that does
+    # not take the card yet is asked without it, and then tells of any card.
+    # The second branch goes when every scanner takes the argument.
+    if _tells_scans_per_card(service.scanner):
+        def scan_window():
+            return service.scanner.scan_window(resolved)
+    else:
+        # Optional: a scanner without the member cannot tell, and marks nothing.
+        scan_window = getattr(service.scanner, "scan_window", lambda: None)
+
     def sample() -> WalkSample:
         # The card was resolved once, above; every tick reads only that card.
         # scanner.link() would list and re-resolve on each call, and a second
         # card busy in that listing stalled the sampler (observed 2026-09-30).
+        began = time.monotonic()
+        # Asked before and after: a scan can end during the reading and
+        # another begin, and only the last one is told.
+        before = scan_window()
         link = service.scanner.read_link(resolved)
-        stations = parsed(parse_station_dump, service.scanner.raw_station_dump(resolved),
-                          service.scanner.link_source_label(resolved))
-        return build_walk_sample(link, stations)
+        stations = service.scanner.stations(resolved)
+        after = scan_window()
+        ended = time.monotonic()
+        taken = build_walk_sample(link, stations)
+        if any(_overlaps(window, began, ended) for window in (before, after)):
+            taken = replace(taken, during_scan=True)
+        return taken
 
     return resolved, sample
 
 
-#: How long /api/capabilities reuses an is_authorised() answer (it runs pkcheck).
+def _tells_scans_per_card(scanner: Scanner) -> bool:
+    """Whether scanner.scan_window() can be asked about one card. Read from
+    its signature, not tried: a TypeError from inside it would look the same."""
+    scan_window = getattr(scanner, "scan_window", None)
+    if scan_window is None:
+        return False
+    try:
+        inspect.signature(scan_window).bind("card")
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def _overlaps(window: tuple[float, float | None] | None, began: float, ended: float) -> bool:
+    """Whether a scan window (Scanner.scan_window) shares a moment with a
+    reading. None - the scanner cannot tell, or has not scanned - does not."""
+    if window is None:
+        return False
+    start, end = window
+    return start <= ended and (end is None or end >= began)
+
+
+#: How long /api/capabilities reuses the permanent-grant answer (the scanner's
+#: permission flow; for the Linux scanners pkcheck).
 CAPABILITY_AUTH_CACHE_S = 30.0
 
 
@@ -1420,19 +1566,14 @@ def create_app(
         # already collapses to Link(connected=False) inside
         # LinkService.link() itself - nothing extra to handle here.
         link, _ambiguity = link_service.link(interface)
-        return ConnectionSnapshot(
-            connected=link.connected,
-            bssid=link.bssid,
-            ssid=link.ssid,
-            band=link.band,
-            channel=link.channel,
-        )
+        return connection_record(link)
 
     app.state.snapshot = SnapshotController(
         scan_factory=lambda interface: build_snapshot_scan(service, interface=interface),
         activity=app.state.scan_activity,
         transient_errors=TRANSIENT_SCAN_ERRORS + (ScanInProgress,),
         connection_reader=_read_connection,
+        platform=lambda: service.scanner.platform,
     )
     # Same shared activity flag as autoscan/snapshot - WalkTestController.
     # start() acquires "walktest" through it, so a running autoscan/snapshot,
@@ -1449,6 +1590,7 @@ def create_app(
         # The closing snapshot of a capture_mode="snapshot" walk-test records
         # connection_start/_end through THE SAME reader as a direct snapshot.
         connection_reader=_read_connection,
+        platform=lambda: service.scanner.platform,
     )
     # Holds view-only uploads. Lives for the process; nothing to
     # clean up on shutdown - it is in memory and TTL-swept on read.
@@ -1461,8 +1603,7 @@ def create_app(
             [LocalFilesystemSource(scans_root()), app.state.uploads]
         )
 
-    @app.exception_handler(ScannerError)
-    def _on_scanner_error(request: Request, exc: ScannerError) -> JSONResponse:
+    def _scanner_failure(exc: ScannerError, sentence: str) -> JSONResponse:
         # The scan could not run: the server is up but cannot serve. exit_code is
         # carried through so the client can tell an interface problem (2) from a
         # scan problem (3).
@@ -1476,12 +1617,16 @@ def create_app(
                 # The web's wording: the CLI's `describe` may name a
                 # flag or open with the command; a browser has the menu
                 # instead, and the command goes to `detail`.
-                "error": messages.describe_for_web(exc),
+                "error": sentence,
                 "exit_code": exc.exit_code,
                 **({"detail": diagnostic} if diagnostic is not None else {}),
                 **_ambiguity_marker(exc),
             },
         )
+
+    @app.exception_handler(ScannerError)
+    def _on_scanner_error(request: Request, exc: ScannerError) -> JSONResponse:
+        return _scanner_failure(exc, messages.describe_for_web(exc))
 
     @app.exception_handler(ScanInProgress)
     def _on_scan_in_progress(request: Request, exc: ScanInProgress) -> JSONResponse:
@@ -1834,7 +1979,7 @@ def create_app(
         # activity holds the radio before a click, not with a 409 after it.
         return {
             **app.state.autoscan.status(),
-            "saved_to": _display_dir(scans_root()),
+            "saved_to": display_dir(scans_root()),
             "activity": app.state.scan_activity.current,
         }
 
@@ -2004,7 +2149,7 @@ def create_app(
             "warmup_scans": WARMUP_SCANS,
             # The selected site's own folder, for the "Saved to" line - per
             # site, so it follows the picker without the page joining paths.
-            "saved_to": _display_dir(sites_root() / resolved_site),
+            "saved_to": display_dir(sites_root() / resolved_site),
         }
 
     @app.post("/api/snapshots")
@@ -2322,7 +2467,9 @@ def create_app(
             # of the report so that screen keeps working: names in share
             # order, and the event kinds counted.
             entry["networks"] = [
-                n["ssid"] or n["bssid"] for n in entry["report"]["connection"]["networks"]
+                # Without a name: the BSSID, of several links the first one's.
+                n["ssid"] or n["bssid"] or next(iter(n.get("link_bssids") or ()), None)
+                for n in entry["report"]["connection"]["networks"]
             ]
             kinds = [e["kind"] for e in entry["report"]["events"]]
             entry["events"] = {
@@ -2413,31 +2560,64 @@ def create_app(
             "areas": areas,
         }
 
-    # is_authorised() runs pkcheck; the capability object is asked for often
-    # and the answer changes only when the user grants or revokes.
+    def permanently_authorised() -> bool | None:
+        """Whether this account holds the permanent scan grant, as the
+        scanner's permission flow answers it now (PermissionFlow.granted:
+        true, false, or None when it cannot be told - and None for a scanner
+        with no flow, which is asked nothing). The one place in the server
+        that asks: GET /api/authorize calls it on every request, the
+        capability object through the cache below."""
+        flow = permission_flow_of(service.scanner)
+        return None if flow is None else flow.granted()
+
+    # The flow again (for the Linux scanners pkcheck): the capability object
+    # is asked for often and the answer changes only when the user grants or
+    # revokes.
     authorised_cache: dict = {"at": None, "value": None}
 
-    def _authorised_for_capabilities(scan_via: str | None) -> bool | None:
-        if scan_via != "pkexec":
-            # Only pkexec scans go through polkit. The mock needs nothing;
-            # direct and sudo are not polkit's to answer.
-            return True if scan_via is None else None
-        now = time.monotonic()
-        if authorised_cache["at"] is None or now - authorised_cache["at"] > CAPABILITY_AUTH_CACHE_S:
-            authorised_cache["value"] = authorize.is_authorised()
-            authorised_cache["at"] = now
-        return authorised_cache["value"]
+    def _authorised_for_capabilities(probe: ScanRoute) -> bool | None:
+        """needs_authorisation's input, from the route a scan would take: a
+        route that asks nothing is as good as authorised; one that asks and
+        has a permanent grant to give is what the scanner's permission flow
+        says about the grant;
+        one that asks and has nothing to give cannot be told."""
+        if probe.authorisation != "none":
+            if not probe.can_grant:
+                return None
+            now = time.monotonic()
+            if authorised_cache["at"] is None or now - authorised_cache["at"] > CAPABILITY_AUTH_CACHE_S:
+                authorised_cache["value"] = permanently_authorised()
+                authorised_cache["at"] = now
+            return authorised_cache["value"]
+        return True
+
+    def route_card(requested: str | None = None) -> str | None:
+        """The card a route is probed for, and the capability object's card
+        in use: the one asked for, else the last scan's, else the default
+        (ScanService.default_interface), else None."""
+        last = service.last_result
+        return requested or (last.interface if last is not None else None) or service.default_interface()
 
     def gather_capabilities(interface: str | None = None) -> dict:
         """The capability object as this server describes itself now - the
         one gathering behind GET /api/capabilities and every Hedy request.
-        The builder is pure and never raises, and a failure gathering its
-        inputs is the same minimal "failed" object.
+        The builder is pure and never raises.
+
+        The card list is read first. No wireless hardware or no card
+        (NoWirelessHardware, NoInterfaceFound) is not a failure: the list is
+        empty, and the same two from card_bands() leave the bands empty.
+        Any other exception while gathering the inputs - from the card list,
+        the band listing, the route probe or the record check - gives the
+        minimal "failed" object (failed_capabilities()) and one WARNING: a
+        scanner failure (ScannerError) as one line naming its class and
+        fields, anything else with its traceback.
 
         `interface` names the card the page will measure on (the header's
         pick): that card is the one marked in_use. Without it, the last
-        scan's card, else the default. A name that is not a card here raises
-        UnknownCard - checked before anything else can fail, and the name is
+        scan's card, else the default. A name that is not in the card list
+        raises UnknownCard, checked right after the list is read - so it
+        is raised when the list is empty for lack of hardware, but a card
+        list that fails gives the "failed" object for any name. The name is
         never part of the object."""
         scanner = service.scanner
         try:
@@ -2447,23 +2627,31 @@ def create_app(
                 interfaces = []
             if interface is not None and interface not in {i.name for i in interfaces}:
                 raise UnknownCard()
-            text = scanner.raw_phy()
-            phys = {p.index: p for p in parse_iw_phy(text)} if text else {}
-            last = service.last_result
-            scan_interface = interface or (last.interface if last is not None else None) or service.default_interface()
+            try:
+                card_bands = scanner.card_bands()
+            except (NoWirelessHardware, NoInterfaceFound):
+                # No card list, as above: nothing to join the bands to. A
+                # band listing that fails still fails the object - card_bands()
+                # reads it before it asks for the cards (tests/test_card_bands.py).
+                card_bands = {}
+            scan_interface = route_card(interface)
+            probe = scan_route_of(scanner, scan_interface)
             return build_capabilities(
                 interfaces=interfaces,
                 scan_interface=scan_interface,
-                phys=phys,
+                card_bands=card_bands,
                 radio=scanner.radio_state,
-                authorised=_authorised_for_capabilities(scanner.scan_via),
-                scan_via=scanner.scan_via,
-                running_as_root=hasattr(os, "geteuid") and os.geteuid() == 0,
+                authorised=_authorised_for_capabilities(probe),
+                blocked_by=probe.blocked_by,
                 activity=app.state.scan_activity.current,
                 has_records=_has_records(),
             )
         except UnknownCard:
             raise
+        except ScannerError as exc:
+            # Expected: a scanner failure says what it is in its own words.
+            log.warning("capability inputs could not be gathered: %s", _one_line(exc))
+            return failed_capabilities()
         except Exception:  # noqa: BLE001 - see the docstring
             log.warning("capability inputs could not be gathered", exc_info=True)
             return failed_capabilities()
@@ -2561,23 +2749,42 @@ def create_app(
     hedy_api.install(app, app.state.hedy)
 
     @app.get("/api/authorize")
-    def api_authorize_status() -> dict:
-        """Is THIS account permanently authorised to scan right now? Asks
-        polkit (pkcheck), not the rule file - an unprivileged process cannot
-        read /etc/polkit-1/rules.d/ at all on a real machine, whatever the
-        file's own mode is (measured on Ubuntu 26: the directory is
-        root:polkitd, 0750). No pkexec, no password prompt of its own.
+    def api_authorize_status(interface: str | None = None) -> dict:
+        """Is THIS account permanently authorised to scan right now, and
+        would a scan ask for anything? Asks the scanner's permission flow
+        (permanently_authorised) - for the Linux scanners polkit (pkcheck),
+        not the rule file: an unprivileged process cannot read
+        /etc/polkit-1/rules.d/ at all on a real machine, whatever the file's
+        own mode is (measured on Ubuntu 26: the directory is root:polkitd,
+        0750). No pkexec, no password prompt of its own.
 
-        `active` is `true`, `false`, or `null` when polkit could not be
-        asked at all - see authorize.is_authorised's docstring for why a
-        confident wrong answer here is worse than an honest "don't know".
-        Polled by the page before offering the grant at Start, and to decide
-        whether the footer's revoke line shows."""
-        return {"active": authorize.is_authorised()}
+        `active` is `true`, `false`, or `null` when the flow could not be
+        asked at all, or the scanner has none - see authorize.is_authorised's
+        docstring for why a confident wrong answer here is worse than an
+        honest "don't know".
+        `authorisation`, `can_grant` and `reason` are the probed route's
+        (scan_route_of, for `interface` or route_card's choice): whether a
+        scan asks for authorisation, whether a permanent grant exists for
+        that route, and why NetworkManager is not the route, or null.
+        `can_revoke` is whether there is a grant to withdraw - whatever the
+        route, so a grant made earlier can be withdrawn while scans go
+        through NetworkManager. Polled by the page before offering the
+        grant at Start, and to decide which footer line shows."""
+        active = permanently_authorised()
+        probe = scan_route_of(service.scanner, route_card(interface))
+        return {
+            "active": active,
+            "authorisation": probe.authorisation,
+            "can_grant": probe.can_grant,
+            "can_revoke": active is True,
+            "reason": probe.reason,
+        }
 
     @app.post("/api/authorize")
     def api_authorize_command(command: AuthorizeCommand):
-        if command.action not in authorize.ACTIONS:
+        # A scanner with no permission flow offers no action at all.
+        flow = permission_flow_of(service.scanner)
+        if flow is None or command.action not in flow.actions:
             return JSONResponse(
                 status_code=400,
                 content={
@@ -2586,15 +2793,20 @@ def create_app(
                     )
                 },
             )
+        # Imported here, not with the module: importing the web app loads
+        # no permission-flow module.
+        from glimta.core.permission_flow import PermissionFlowFailed
+
         try:
-            authorize.request_via_pkexec(command.action)
-        except authorize.AuthorizeCommandFailed as exc:
+            flow.request(command.action)
+        except PermissionFlowFailed as exc:
             # 503, the same code the ScannerError handler above uses for a
             # scan pkexec refused: the server is up but could not complete
             # this particular request.
             return JSONResponse(
                 status_code=503,
-                content={"error": messages.describe_authorize_failure(exc)},
+                content={"error": messages.describe_authorize_failure(
+                    exc.reason_id, exc.reason_params)},
             )
         return api_authorize_status()
 
@@ -2614,7 +2826,7 @@ def create_app(
             "sessions": source.list_sessions(app.state.autoscan.live_session_id),
             "manual": source.list_flat(MANUAL_DIRNAME),
             "imported": source.list_flat(IMPORTED_DIRNAME),
-            "saved_to": _display_dir(scans_root()),
+            "saved_to": display_dir(scans_root()),
         }
 
     @app.get("/api/history/scan")
@@ -2661,19 +2873,26 @@ def create_app(
             return {"ref": f"imported:{path.name}", "mode": "import"}
         raise ImportRejected(text=f"unknown mode {mode!r}")
 
-    @app.get("/api/link")
-    def api_link(interface: str | None = None) -> dict:
+    @app.get("/api/link", response_model=None)
+    def api_link(interface: str | None = None) -> dict | JSONResponse:
         """The current connection plus the last 60 seconds of RSSI.
 
-        Every call adds one sample. Unlike /api/scan this needs no root and does
-        not disturb the connection, so the page may poll it freely.
+        Every call adds one sample. Unlike /api/scan it needs no privilege on
+        any route and does not disturb the connection, so the page may poll it
+        freely.
 
         `interface` picks which connection this view follows - the page's own
         menu sends it when more than one adapter is associated. It is NOT the
         scan selection, and it does not persist on the server: every request
         stands alone, so the page repeats its pick on each poll.
+
+        A read that fails is answered as any scanner failure is, with the
+        connection's own sentence instead of a scan's.
         """
-        result, ambiguity = link_service.link(interface)
+        try:
+            result, ambiguity = link_service.link(interface)
+        except ScannerError as exc:
+            return _scanner_failure(exc, messages.describe_link_for_web(exc))
         return link_payload(result, link_service, ambiguity, requested=interface)
 
     @app.get("/api/export.json")
@@ -2681,7 +2900,7 @@ def create_app(
         """The last scan as JSON. Does NOT scan again."""
         result = service.snapshot(scanned_at)
         return _download(
-            export.scan_to_json(result.to_dict()),
+            export.scan_to_json(result.to_record()),
             "application/json; charset=utf-8",
             export.export_filename(result.scanned_at, "json"),
         )
@@ -2759,9 +2978,14 @@ def create_app(
             # can come from without a route of its own. `version()` is the
             # single source (glimta/version.py); nothing here repeats the number.
             "version": version(),
-            # Which door a scan goes through. None for the mock, where nothing
-            # is authorised at all and the MOCK badge already says so.
+            # Which door a scan goes through: the setting. None for the mock,
+            # where nothing is authorised at all and the MOCK badge already
+            # says so.
             "scan_via": service.scanner.scan_via,
+            # And the door a scan on route_card's card would take now
+            # (scan_route_of): the page reads `authorisation` from it, and
+            # passes `route` and `reason` on without reading them.
+            "scan_route": scan_route_fields(scan_route_of(service.scanner, route_card())),
         }
 
     def page() -> HTMLResponse:
@@ -2864,8 +3088,3 @@ def create_app(
         return FileResponse(FAVICON_ICO, media_type="image/vnd.microsoft.icon")
 
     return app
-
-
-# For `uvicorn glimta.web.app:app`. Assumes real hardware; on a machine without
-# it, use `glimta --mock`.
-app = create_app(RealScanner())

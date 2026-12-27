@@ -1,0 +1,415 @@
+# The test suite on Windows.
+#
+# Runs on every v* tag and by hand (workflow_dispatch). Nothing depends on
+# this job and it publishes nothing: its result is there to be read, and a
+# failure here holds back no release. The job passes exactly when pytest
+# passes; the summary and the uploaded report only describe the run.
+#
+# A tag runs the whole suite. A start by hand runs the whole suite too,
+# unless a selection of tests is given: pytest arguments (node ids, paths,
+# -k and its expression), which then replace the whole suite and nothing
+# else - -rs and the junit report stay.
+#
+# The browser tests skip, rather than fail, when no headless browser is
+# found, so a green run can still have left them out. The job summary
+# therefore counts those skips separately and lists the places the suite
+# looked for a browser. It begins with what the run was (the commit, and the
+# whole suite or the selection as given) and the facts about the machine that
+# a failure on this runner and not elsewhere would first be read against, and
+# it names each test that failed, with the end of what pytest said about it.
+
+name: Windows tests
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      selection:
+        # Only people with write access to the repository can start this workflow by hand.
+        description: "pytest arguments, e.g. node ids or -k EXPRESSION (empty: the whole suite)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # PowerShell is the runner's own shell on Windows; the steps that need
+    # more than one command are written in Python (shell: python).
+    shell: pwsh
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      # The selection reaches the steps only as this variable, empty on a tag
+      # push: no run script holds it, and no shell reads it.
+      TEST_SELECTION: ${{ inputs.selection }}
+      TESTED_COMMIT: ${{ github.sha }}
+    steps:
+      # Before the checkout: the runner's git converts line endings to CRLF
+      # by default, and the tree is meant to be tested as committed, with LF.
+      - name: Keep LF line endings in the checkout
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Install the package with its test dependencies
+        run: python -m pip install -e ".[dev]"
+
+      - name: Look at the machine and for a headless browser
+        shell: python
+        run: |
+          # Facts only: this step never fails the job. Each fact has its own
+          # probe; one that fails says unknown and why, and the rest go on.
+          import ctypes
+          import os
+          import platform
+          import re
+          import shutil
+          import subprocess
+          import sys
+          import tempfile
+          import time
+          from pathlib import Path
+
+          OUT = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir())
+
+
+          class Unknown(Exception):
+              """A probe that cannot answer here, with the reason as its text."""
+
+
+          def windows():
+              if os.name != "nt":
+                  raise Unknown("not Windows")
+
+
+          def runner_image():
+              name, version = os.environ.get("ImageOS"), os.environ.get("ImageVersion")
+              if not (name and version):
+                  raise Unknown("ImageOS or ImageVersion is not set")
+              return f"{name} {version}"
+
+
+          def windows_version():
+              windows()
+              release, version, _, _ = platform.win32_ver()
+              return f"{release} {version} ({platform.win32_edition() or 'edition unknown'})"
+
+
+          def python_version():
+              return f"{platform.python_implementation()} {platform.python_version()} ({8 * ctypes.sizeof(ctypes.c_void_p)}-bit)"
+
+
+          def system_zone():
+              windows()
+              import winreg
+              key = r"SYSTEM\CurrentControlSet\Control\TimeZoneInformation"
+              with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as handle:
+                  return winreg.QueryValueEx(handle, "TimeZoneKeyName")[0]
+
+
+          def python_zone():
+              return (f"tzname={time.tzname} timezone={time.timezone} altzone={time.altzone} "
+                      f"daylight={time.daylight}")
+
+
+          def client_area_animation():
+              windows()
+              # SPI_GETCLIENTAREAANIMATION: Windows' "animations inside windows" setting.
+              enabled = ctypes.c_int()
+              if not ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(enabled), 0):
+                  raise Unknown(f"SystemParametersInfoW failed, error {ctypes.GetLastError()}")
+              return "on" if enabled.value else "off"
+
+
+          REDUCED_MOTION_PAGE = (
+              "<!doctype html><body><pre id=m></pre><script>"
+              "const q = v => matchMedia('(prefers-reduced-motion: ' + v + ')').matches;"
+              "document.getElementById('m').textContent = q('reduce') ? 'reduce'"
+              " : q('no-preference') ? 'no-preference' : 'neither';</script>")
+
+
+          MOTION_SETTING = "--blink-settings=prefersReducedMotion="
+
+
+          def reduced_motion(as_the_tests):
+              # The browser the tests use, launched the way they launch it. That
+              # states the motion preference on the command line; to hear the
+              # machine's own answer, that one argument is left out.
+              sys.path.append(str(Path("tests").resolve()))
+              import browser_run
+              found = browser_run.browser()
+              if not found:
+                  raise Unknown("no headless browser found")
+              real = browser_run.subprocess
+
+              class WithoutTheSetting:
+                  def __getattr__(self, name):
+                      return getattr(real, name)
+
+                  def run(self, command, *args, **kwargs):
+                      kept = [a for a in command if not a.startswith(MOTION_SETTING)]
+                      if len(kept) != len(command) - 1:
+                          raise Unknown("the tests' motion setting was not found on the command line")
+                      return real.run(kept, *args, **kwargs)
+
+              if not as_the_tests:
+                  browser_run.subprocess = WithoutTheSetting()
+              try:
+                  run = browser_run.launch(page_html=REDUCED_MOTION_PAGE, budget=500, timeout=60)
+              finally:
+                  browser_run.subprocess = real
+              answer = re.search(r'<pre id="m">([^<]*)</pre>', run.stdout)
+              if not answer:
+                  raise Unknown(f"the page gave no answer (exit code {run.returncode})")
+              return f"{answer.group(1)} ({Path(found).name})"
+
+
+          def git(*args):
+              done = subprocess.run(["git", *args], capture_output=True, timeout=60)
+              return done.returncode, done.stdout.decode("utf-8", "replace")
+
+
+          def autocrlf():
+              code, out = git("config", "core.autocrlf")
+              if code == 1 and not out.strip():
+                  return "not set"
+              if code:
+                  raise Unknown(f"git exited with {code}")
+              return out.strip()
+
+
+          def crlf_entries():
+              code, out = git("ls-files", "--eol")
+              if code:
+                  raise Unknown(f"git exited with {code}")
+              return str(sum("w/crlf" in line.split("\t")[0].split() for line in out.splitlines()))
+
+
+          def fact(label, probe):
+              try:
+                  value = probe()
+              except Unknown as exc:
+                  value = f"unknown ({exc})"
+              except BaseException as exc:  # pytest's skip is a BaseException
+                  if isinstance(exc, KeyboardInterrupt):
+                      raise
+                  value = f"unknown ({type(exc).__name__}: {str(exc)[:80]})"
+              return f"- {label}: {value}"
+
+
+          lines = ["### Environment", ""]
+          try:
+              lines += [
+                  fact("Runner image", runner_image),
+                  fact("Windows", windows_version),
+                  fact("Python", python_version),
+                  fact("System time zone (Windows)", system_zone),
+                  fact("Time zone in Python's time module", python_zone),
+                  fact("Client-area animations (Windows)", client_area_animation),
+                  fact("prefers-reduced-motion in the headless browser, no motion switch (the machine's own answer)",
+                       lambda: reduced_motion(as_the_tests=False)),
+                  fact("prefers-reduced-motion in the headless browser, launched as the tests launch it",
+                       lambda: reduced_motion(as_the_tests=True)),
+                  fact("git core.autocrlf", autocrlf),
+                  fact("w/crlf entries in git ls-files --eol", crlf_entries),
+              ]
+              (OUT / "environment.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          except Exception as exc:
+              print(f"environment probe failed: {exc!r}")
+
+          lines = ["### Headless browser", ""]
+          try:
+              # The same places, in the same order, as browser() in tests/browser_run.py:
+              # five names on PATH, then Edge's stable channel under Program Files.
+              for name in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "microsoft-edge"):
+                  lines.append(f"- PATH `{name}`: {shutil.which(name) or 'not found'}")
+              for var in ("ProgramFiles(x86)", "ProgramFiles"):
+                  base = os.environ.get(var)
+                  if base:
+                      edge = Path(base, "Microsoft", "Edge", "Application", "msedge.exe")
+                      lines.append(f"- `{edge}`: {'exists' if edge.is_file() else 'not found'}")
+                  else:
+                      lines.append(f"- `{var}` is not set")
+              lines += ["", "The suite uses the first one found, in this order."]
+              (OUT / "browser-probe.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          except Exception as exc:
+              print(f"browser probe failed: {exc!r}")
+
+      # The only step that decides the job's result.
+      - name: Run the test suite
+        shell: python
+        run: |
+          # The selection is split by POSIX shell rules, here in Python, and
+          # handed to pytest as a list: quote an argument that holds a space,
+          # and write paths with forward slashes. Empty: the whole suite.
+          import os
+          import shlex
+          import subprocess
+          import sys
+
+          try:
+              chosen = shlex.split(os.environ.get("TEST_SELECTION", ""))
+          except ValueError as exc:
+              sys.exit(f"The test selection could not be split into arguments: {exc}")
+          sys.exit(subprocess.run([sys.executable, "-m", "pytest", "-rs", "--junitxml=junit.xml", *chosen]).returncode)
+
+      - name: Summarise the run
+        if: always()
+        shell: python
+        run: |
+          # Reads junit.xml with the standard library only and always exits 0: the
+          # pytest step alone decides whether the job passes. The whole text goes to
+          # summary.md first; that file is printed, added to the job summary and
+          # uploaded with the report.
+          import os
+          import re
+          import sys
+          import tempfile
+          import xml.etree.ElementTree as ET
+          from collections import Counter
+          from pathlib import Path
+
+          # The reason tests/browser_run.py gives when it finds no headless browser.
+          BROWSER_SKIP = "no headless browser found (chromium, chrome or edge)"
+          PROBES = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir())
+          # How much of the failures the summary holds; the uploaded junit.xml has it all.
+          SHOWN, MESSAGE, TAIL, WIDTH = 25, 300, 40, 200
+
+
+          def ticks(text, least):
+              # A run of backticks that nothing in the text can close.
+              return "`" * max(least, 1 + max((len(run) for run in re.findall("`+", text)), default=0))
+
+
+          def code(text):
+              mark, pad = ticks(text, 1), " " if "`" in text else ""
+              return f"{mark}{pad}{text}{pad}{mark}"
+
+
+          def node_id(case):
+              # junit.xml holds tests/test_x.py::TestY::test_z as the classname
+              # tests.test_x.TestY and the name test_z; a file that could not be
+              # collected has no classname and its dotted path as the name. The
+              # file in the checkout says where the path ends.
+              classname, name = case.get("classname", ""), case.get("name", "")
+              parts, rest = (classname.split("."), [name]) if classname else (name.split("."), [])
+              for end in range(len(parts), 0, -1):
+                  path = "/".join(parts[:end]) + ".py"
+                  if os.path.isfile(path):
+                      return "::".join([path, *parts[end:], *rest])
+              return "::".join([".".join(parts), *rest])
+
+
+          def failures(root):
+              found = [(case, e) for case in root.iter("testcase") for e in case if e.tag in ("failure", "error")]
+              if not found:
+                  return ["No test failed and none had an error."]
+              out = []
+              for case, element in found[:SHOWN]:
+                  message = " ".join(element.get("message", "").split())[:MESSAGE]
+                  tail = [line[:WIDTH] for line in (element.text or "").splitlines()[-TAIL:]]
+                  fence = ticks("\n".join(tail), 3)
+                  out += [f"**{element.tag.capitalize()}**: {code(node_id(case))}", "",
+                          f"Message: {code(message) if message else 'none'}", ""]
+                  out += [fence, *tail, fence, ""] if tail else ["No failure text in the report.", ""]
+              if len(found) > SHOWN:
+                  out.append(f"{len(found) - SHOWN} more not shown here; junit.xml has them all.")
+              return out
+
+
+          def probe(name, missing):
+              path = PROBES / name
+              return path.read_text(encoding="utf-8").splitlines() if path.is_file() else [missing]
+
+
+          lines = ["## Windows tests", "", f"Commit: {os.environ.get('TESTED_COMMIT') or 'unknown'}", ""]
+          try:
+              selection = os.environ.get("TEST_SELECTION", "")
+              if selection.strip():
+                  fence = ticks(selection, 3)
+                  lines += ["Run: a selection of tests, given as:", "", fence, selection, fence]
+              else:
+                  lines.append("Run: the whole suite.")
+          except Exception as exc:
+              lines.append(f"Run: unknown ({exc!r})")
+          try:
+              lines += [""] + probe("environment.md", "The environment probe left no result.")
+          except Exception as exc:
+              lines += ["", f"The environment probe could not be read: {exc!r}"]
+
+          lines += ["", "### Results", ""]
+          try:
+              junit = Path("junit.xml")
+              if not junit.is_file():
+                  lines.append("junit.xml is missing: pytest wrote no report.")
+              else:
+                  root = ET.parse(junit).getroot()
+                  suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+                  totals = {key: sum(int(s.get(key, 0)) for s in suites)
+                            for key in ("tests", "failures", "errors", "skipped")}
+                  reasons = Counter(e.get("message", "") for e in root.iter("skipped"))
+                  browser = reasons.pop(BROWSER_SKIP, 0)
+                  lines += ["| tests | failures | errors | skipped |", "|---|---|---|---|",
+                            "| {tests} | {failures} | {errors} | {skipped} |".format(**totals), "",
+                            "### Failures and errors", "", *failures(root), "", "### Skipped", "",
+                            f"Skipped because no headless browser was found: {browser}", ""]
+                  if reasons:
+                      lines.append("Other skip reasons:")
+                      lines += [f"- {count} x {reason}" for reason, count in sorted(reasons.items())]
+                  else:
+                      lines.append("No other skip reasons.")
+          except Exception as exc:
+              lines.append(f"junit.xml could not be read: {exc!r}")
+          try:
+              lines += [""] + probe("browser-probe.md", "The headless browser probe left no result.")
+          except Exception as exc:
+              lines += ["", f"The headless browser probe could not be read: {exc!r}"]
+
+          text = "\n".join(lines) + "\n"
+          summary = Path("summary.md")
+          try:
+              summary.write_text(text, encoding="utf-8")
+              text = summary.read_text(encoding="utf-8")
+          except Exception as exc:
+              print(f"summary.md not written: {exc!r}")
+          try:
+              # The log is a pipe in the locale's code page: a character it lacks
+              # is escaped there, and the job summary below still gets it whole.
+              sys.stdout.reconfigure(errors="backslashreplace")
+              # Nothing the report holds may be taken for a workflow command: the
+              # runner reads "::" at the start of a line, also after blanks, and
+              # the older "##[" anywhere in one.
+              print(re.sub(r"(?m)^(?=[^\S\n]*::)", "| ", text).replace("##[", "## ["))
+          except Exception as exc:
+              print(f"summary not printed: {exc!r}")
+          try:
+              out = os.environ.get("GITHUB_STEP_SUMMARY")
+              if out:
+                  with open(out, "a", encoding="utf-8") as fh:
+                      fh.write(text)
+          except Exception as exc:
+              print(f"summary not written: {exc!r}")
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: junit
+          path: |
+            junit.xml
+            summary.md
+          # The summary above already says when the report is missing.
+          if-no-files-found: warn

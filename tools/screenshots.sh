@@ -91,10 +91,11 @@ export TMPDIR="$SCRATCH/tmp"                    # the browser's temp files go wi
 DEMO="$SCRATCH/demo"                            # the recordings the server reads, by relative name
 mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$TMPDIR" "$DEMO" "$OUT"
 
-# The mock recordings, copied under neutral names with every network name
-# replaced by an English made-up one (a hidden network stays hidden). The
-# mapping is fixed, so the pages come out the same every time.
-"$PY" - "$ROOT/fixtures" "$DEMO" <<'EOF'
+# The mock's default scan and link recordings (package data in
+# glimta/core/scanner/mock_fixtures/), copied under neutral names with every
+# network name replaced by an English made-up one (a hidden network stays
+# hidden). The mapping is fixed, so the pages come out the same every time.
+"$PY" - "$ROOT/glimta/core/scanner/mock_fixtures" "$DEMO" <<'EOF'
 import sys
 from pathlib import Path
 

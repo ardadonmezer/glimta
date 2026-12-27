@@ -1,4 +1,4 @@
-"""Hedy's new_measurement requests (B5b-2; contract 5.7.3, 5.7.4): one scan,
+"""Hedy's new_measurement requests (contract 5.7.3, 5.7.4): one scan,
 a series as an auto-scan session, progress, cancel, resend, a server restart
 in the middle. The auto-scan's minute is a seam (autoscan.SECONDS_PER_MINUTE):
 no test waits for a real interval."""
@@ -7,18 +7,21 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from glimta import i18n
 from glimta.core import hedy_store
 from glimta.core.capability import MAX_SERIES_S
 from glimta.core.scanner.errors import ScanDeviceBusy, ScanNotAuthorised
 from glimta.core.scanner.mock import MockScanner
 from glimta.web import autoscan
 from glimta.web.app import create_app
-from glimta.core.recording import PLANNED_MAX
+from glimta.core.recording import PLANNED_MAX, scans_root
 from glimta.web.hedy_service import planned_series, series_plan
 
 from test_hedy_api import activated, error, hedy_calls, ok, post
@@ -92,6 +95,8 @@ def test_the_store_folder_is_fixed_when_the_service_is_built(api, monkeypatch, t
     hedy = api.app.state.hedy
     built = hedy_store.hedy_root()
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "elsewhere"))
+    if sys.platform == "win32":   # where the store lives there (glimta/core/dirs.py)
+        monkeypatch.setenv("GLIMTA_PRIVATE_DIR", str(tmp_path / "elsewhere"))
     assert hedy._root == built != hedy_store.hedy_root()
 
 
@@ -166,7 +171,8 @@ def test_any_other_scan_error_is_failed(api, server, monkeypatch, error):
     ("wifi_off", "web.hedy_measurement_unavailable.wifi_off"),
     ("no_adapter", "web.hedy_measurement_unavailable.no_adapter"),
     ("permission_insufficient", "web.hedy_measurement_unavailable.permission_insufficient"),
-    ("location_off", "web.hedy_measurement_unavailable.failed"),   # no sentence of its own
+    ("location_off", "web.hedy_measurement_unavailable.location_off"),
+    ("throttled", "web.hedy_measurement_unavailable.failed"),   # no sentence of its own
 ])
 def test_unavailable_keeps_the_request_pending(api, server, monkeypatch, reason, key):
     cid = asked(api, server)
@@ -194,6 +200,81 @@ def test_unavailable_keeps_the_request_pending(api, server, monkeypatch, reason,
     assert approve(api, cid).status_code == 200
 
 
+WIFI_OFF = "web.hedy_measurement_unavailable.wifi_off"
+CARD_OFF = {
+    "en": "WiFi is turned off for this card. Turn it on, then approve again.",
+    "de": "WiFi ist für diese Karte ausgeschaltet. Schalten Sie es ein und genehmigen Sie dann erneut.",
+    "sv": "WiFi är avstängt för det här kortet. Slå på det och godkänn sedan igen.",
+    "tr": "Bu kart için WiFi kapalı. Açın, sonra yeniden onaylayın.",
+}
+ALL_OFF = {
+    "en": "WiFi is turned off on this computer. Turn it on, then approve again.",
+    "de": "WiFi ist auf diesem Computer ausgeschaltet. Schalten Sie es ein und genehmigen Sie dann erneut.",
+    "sv": "WiFi är avstängt på den här datorn. Slå på det och godkänn sedan igen.",
+    "tr": "Bu bilgisayarda WiFi kapalı. Açın, sonra yeniden onaylayın.",
+}
+
+
+def switched_off(api, monkeypatch, *cards, default=None):
+    """The radios of `cards` are off, the others on; `default` is the card the
+    server takes when the page names none (None: two cards, nothing picked)."""
+    service = api.app.state.service
+    monkeypatch.setattr(service.scanner, "radio_state", lambda name: "off_soft" if name in cards else "on")
+    monkeypatch.setattr(service, "default_interface", lambda: default)
+    assert service.last_result is None
+    assert {i.name for i in service.scanner.interfaces()} == set(IFACES)
+
+
+def refused_as_off(response) -> str:
+    """The key of the sentence; the reason code is the same in every case."""
+    assert response.status_code == 409, response.text
+    failure = response.json()["error"]
+    assert (failure["kind"], failure["reason"], failure["params"]) == ("measurement_unavailable", "wifi_off", {})
+    return failure["message_key"]
+
+
+@pytest.mark.parametrize("language", CARD_OFF)
+@pytest.mark.parametrize("off", [IFACES[:1], IFACES], ids=["the other card is on", "both are off"])
+def test_a_selected_card_that_is_off_is_spoken_of_as_the_card(api, server, monkeypatch, off, language):
+    cid = asked(api, server)
+    switched_off(api, monkeypatch, *off)
+    key = refused_as_off(approve(api, cid, interface=IFACES[0]))
+    assert i18n.load(language)[key] == CARD_OFF[language]
+    assert request_item(view(api, cid))["state"] == "pending"
+
+
+@pytest.mark.parametrize("language", ALL_OFF)
+def test_with_no_card_selected_and_every_card_off_it_is_the_computer(api, server, monkeypatch, language):
+    cid = asked(api, server)
+    switched_off(api, monkeypatch, *IFACES)
+    key = refused_as_off(approve(api, cid))
+    assert key == WIFI_OFF and i18n.load(language)[key] == ALL_OFF[language]
+
+
+def test_a_card_the_page_did_not_name_keeps_the_sentence_of_the_computer(api, server, monkeypatch):
+    cid = asked(api, server)
+    switched_off(api, monkeypatch, IFACES[0], default=IFACES[0])
+    assert refused_as_off(approve(api, cid)) == WIFI_OFF
+
+
+@pytest.mark.parametrize("off, extra", [
+    (IFACES[:1], {}),                          # nothing selected, the other card is on
+    (IFACES[1:], {"interface": IFACES[0]}),    # the selected card is on
+], ids=["none selected", "the selected one is on"])
+def test_one_card_off_that_was_not_selected_says_neither(api, server, monkeypatch, off, extra):
+    cid = asked(api, server)
+    switched_off(api, monkeypatch, *off)
+    server.answer("POST", "/v1/hedy", 200, ok(said("ok")))
+    response = approve(api, cid, **extra)
+    assert response.status_code == 200 and WIFI_OFF not in response.text
+
+
+@pytest.mark.parametrize("path", sorted(Path(i18n.__file__).parent.glob("locales/*.json")), ids=lambda p: p.stem)
+def test_every_locale_file_has_both_sentences_itself(path):
+    texts = json.loads(path.read_text(encoding="utf-8"))   # the file: a lookup would fall back to English
+    assert texts[WIFI_OFF] == ALL_OFF[path.stem] and texts[WIFI_OFF + "_card"] == CARD_OFF[path.stem]
+
+
 def test_a_busy_radio_is_device_busy(api, server):
     cid = asked(api, server)
     assert api.app.state.scan_activity.acquire("snapshot")
@@ -208,7 +289,7 @@ def test_a_busy_radio_is_device_busy(api, server):
 
 def test_series_plan_keeps_the_asked_duration():
     """The interval moves up to one the app offers; the count follows the
-    asked LENGTH (M14-3). 20 every 120 s used to become 12 every 300 s: an
+    asked LENGTH. 20 every 120 s used to become 12 every 300 s: an
     hour for a 40-minute request."""
     assert MAX_SERIES_S == 3600 and PLANNED_MAX == 24
     assert series_plan(20, 120, INTERVALS_S) == (8, 300)      # 40 minutes stay 40 minutes
@@ -306,6 +387,95 @@ def test_nothing_else_answers_the_request_while_measuring(api, server, slow):
         response = post(api, path, body)
         assert response.status_code == 409 and response.json()["error"]["kind"] == "measuring", path
     finish(api, server, cid)
+
+
+def named_by_address(root) -> list[tuple[str, str]]:
+    """Every card name built from an address in the files under `root`: the
+    file's name and the text just before it."""
+    return [(path.name, text[max(0, found.start() - 14):found.start()])
+            for path in sorted(root.rglob("*.*")) if path.is_file()
+            for text in [path.read_text(encoding="utf-8")] for found in re.finditer(r"wlx[0-9a-f]{12}", text)]
+
+
+def asked_for(app, monkeypatch) -> list:
+    """The card every request from now on is built for, as they are built."""
+    cards, gather = [], app.state.hedy._capabilities
+
+    def spy(interface):
+        cards.append(interface)
+        return gather(interface)
+
+    monkeypatch.setattr(app.state.hedy, "_capabilities", spy)
+    return cards
+
+
+def test_no_file_has_the_name_of_the_card_also_while_a_series_is_measured(api, server, slow, monkeypatch):
+    """A conversation, its live scan and its series are written with the
+    label; the request that sends the result is still for that card."""
+    api.get("/api/scan")
+    first, _ = turn(api, server, {"kind": "live"}, reply=measurement_request(mode="series", count=4, interval_s=30))
+    cid, root = first["id"], hedy_store.hedy_root().parent
+    assert named_by_address(root) == []
+    assert approve(api, cid, interface=IFACES[0]).status_code == 200
+    wait_until(lambda: list(scans_root().glob("*/scan_01.json")))
+    assert hedy_store.load(cid).measurement["interface"] == "card 1"
+    assert named_by_address(root) == []
+    cards = asked_for(api.app, monkeypatch)
+    finish(api, server, cid)
+    assert cards == [IFACES[0]]
+    assert api.app.state.hedy._measured_on == {}
+    assert named_by_address(root) == []
+    assert '"interface": "card 1"' in next(scans_root().glob("*/session-meta.json")).read_text(encoding="utf-8")
+
+
+def test_a_result_that_could_not_be_sent_keeps_its_card_until_it_is(api, server, slow, monkeypatch):
+    cid = asked(api, server, mode="series", count=4, interval_s=30)
+    assert approve(api, cid, interface=IFACES[0]).status_code == 200
+    wait_until(lambda: list(scans_root().glob("*/scan_01.json")))
+    cards = asked_for(api.app, monkeypatch)
+    server.answer("POST", "/v1/hedy", 503, error("upstream_unavailable"))
+    assert post(api, "/api/hedy/cancel", {"conversation_id": cid}).status_code == 503
+    server.answer("POST", "/v1/hedy", 200, ok(said("Got it.")))
+    assert post(api, "/api/hedy/resend", {"conversation_id": cid}).status_code == 200
+    assert cards == [IFACES[0]] * 2 and api.app.state.hedy._measured_on == {}
+
+
+def test_a_deleted_conversation_leaves_no_card_behind(api, server, slow, monkeypatch):
+    cid = asked(api, server, mode="series", count=4, interval_s=30)
+    assert approve(api, cid, interface=IFACES[0]).status_code == 200
+    wait_until(lambda: list(scans_root().glob("*/scan_01.json")))
+    server.answer("POST", "/v1/hedy", 503, error("upstream_unavailable"))
+    assert post(api, "/api/hedy/cancel", {"conversation_id": cid}).status_code == 503
+    api.app.state.hedy.delete(cid)
+    assert api.app.state.hedy._measured_on == {}
+
+
+@pytest.mark.parametrize("in_the_file, sent_for", [
+    ("card 1", None),                  # as this version writes it: which card that was is not known
+    (IFACES[0], IFACES[0]),            # an older version wrote the name, and the card is here
+    ("wlx" + "0a" * 6, None),          # ... or it is not
+    (IFACES[1], IFACES[1]),            # a name that is no address is in the file as it is
+    (None, None),
+], ids=["a label", "a card that is here", "a card that is gone", "a plain name", "no card"])
+def test_after_a_restart_the_card_of_a_series_is_what_the_file_can_say(
+        server, slow, monkeypatch, in_the_file, sent_for):
+    activated()
+    first = create_app(MockScanner())
+    with TestClient(first) as client:
+        cid = asked(client, server, mode="series", count=4, interval_s=30)
+        assert approve(client, cid, interface=IFACES[0]).status_code == 200
+        wait_until(lambda: first.state.autoscan.status()["session"]["scan_count"] == 1)
+    stored = hedy_store.load(cid)
+    assert stored.measurement["interface"] == "card 1" and stored.pending_result is not None
+    stored.measurement["interface"] = in_the_file
+    hedy_store.save(stored)
+    app = create_app(MockScanner())
+    with TestClient(app) as client:
+        cards = asked_for(app, monkeypatch)
+        server.answer("POST", "/v1/hedy", 200, ok(said("Thanks.")))
+        assert post(client, "/api/hedy/resend", {"conversation_id": cid}).status_code == 200
+    assert cards == [sent_for]
+    sweep(server)
 
 
 # --- cancel ----------------------------------------------------------------------------------
@@ -465,7 +635,7 @@ def test_an_unknown_tool_is_400_with_a_sentence(api, server):
                                         "params": {}}
 
 
-# --- audit D3: the lock table, a series no one could record, a plan of one --------------------
+# --- the lock table, a series no one could record, a plan of one --------------------
 
 
 class _NoLicence:
@@ -482,7 +652,7 @@ def _service(tmp_path):
 
 
 def test_ids_that_are_no_conversation_leave_no_lock_behind(tmp_path):
-    """A-05: a bad id, or a well-formed one nobody has, gets a 404 and no
+    """A bad id, or a well-formed one nobody has, gets a 404 and no
     lock; a deleted conversation's lock goes with it."""
     from glimta.web.hedy_service import HedyFailure
     service = _service(tmp_path)
@@ -503,7 +673,7 @@ def test_ids_that_are_no_conversation_leave_no_lock_behind(tmp_path):
 
 
 def test_a_finished_series_nobody_could_record_is_said_in_the_log(tmp_path, monkeypatch, caplog):
-    """A-06: the conversation's lock stayed busy past the wait - _complete
+    """The conversation's lock stayed busy past the wait - _complete
     never ran, so nothing was kept. That used to pass in silence."""
     from glimta.web import hedy_service
     service = _service(tmp_path)
@@ -521,7 +691,7 @@ def test_a_finished_series_nobody_could_record_is_said_in_the_log(tmp_path, monk
 
 
 def test_a_plan_of_one_scan_that_recorded_it_is_completed():
-    """A-23: the hour allows one scan at 3600 s (series_plan); recording it
+    """The hour allows one scan at 3600 s (series_plan); recording it
     completes the plan. One scan of a longer plan stays partial."""
     from types import SimpleNamespace
     from glimta.web.hedy_service import HedyService

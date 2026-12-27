@@ -17,7 +17,7 @@ What stays with the caller, on purpose:
 - the meta file - ``on_progress`` fires after every written scan so the
   caller can update and rewrite its own record; nothing here writes
   snapshot-meta.json or knows its schema;
-- what to do on failure - a structural failure (ScanNotAuthorised, a write
+- what to do on failure - a structural failure (ScanRefused, a write
   error, anything not in ``transient_errors``) propagates as the exception
   it is, with the files written so far left in place; deleting a half-taken
   directory is the caller's decision (not keeping partial data is a
@@ -49,7 +49,7 @@ from glimta.core.snapshots import Retry, write_snapshot_scan
 
 #: When a scan locks up: one retry per second, five attempts total, then the
 #: capture is abandoned rather than left half-taken. This ceiling only ever
-#: applies to `transient_errors` - a structural failure (ScanNotAuthorised,
+#: applies to `transient_errors` - a structural failure (ScanRefused,
 #: anything else) ends the capture on its first attempt, so the ~5s worst case
 #: is bounded by a busy/slow radio, never by a refusal that will not change on
 #: retry. Re-exported by glimta/web/snapshot_runner.py, which is where they
@@ -159,7 +159,7 @@ def scan_with_retries(
     clock: Callable[[], float] = time.monotonic,
 ) -> ScanResult:
     """One scan. A failure that is one of ``transient_errors`` is retried
-    ``retry_delay_s`` apart; anything else - ScanNotAuthorised above all -
+    ``retry_delay_s`` apart; anything else - ScanRefused above all -
     ends the scan on its FIRST failure, since retrying a refusal only spends
     time to reach the same refusal.
 

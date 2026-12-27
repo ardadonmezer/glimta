@@ -22,8 +22,8 @@ import pytest
 
 from glimta.core.models.link import Link
 from glimta.core.scanner import errors
-from glimta.core.scanner.base import Scanner
-from glimta.core.scanner.iface import WirelessInterface
+from glimta.core.scanner.iwtext import IwTextScanner
+from glimta.core.models.interface import WirelessInterface
 from glimta.core.scanner.real import SCAN_VIA_DIRECT, RealScanner, _run_command
 from scanner_seam import kernel_unreadable
 
@@ -89,6 +89,7 @@ def test_run_command_keeps_bytes_that_are_not_utf8_as_escapes():
     assert out == "\t\t * Device name: \\xff\\xfe\n"
 
 
+@pytest.mark.linux_only(reason="the iw scanner: RealScanner runs iw, faked here by a shebang script")
 def test_a_neighbour_whose_wps_name_is_not_utf8_does_not_end_the_scan(tmp_path):
     """The whole scan path through the real seam: `iw dev`, then a direct
     `iw dev wlp2s0 scan` whose output holds the raw bytes. The scan succeeds,
@@ -160,8 +161,9 @@ def _scan_error(stderr: str):
 
 
 def _helper_error(stderr: str, code: int):
-    """The same failure arriving through the privileged helper."""
-    return _raises(_scanner(_FailingIw(stderr, code)))
+    """The same failure arriving through the privileged helper (pkexec,
+    named: the default goes to NetworkManager first)."""
+    return _raises(_scanner(_FailingIw(stderr, code), scan_via="pkexec"))
 
 
 def test_a_refused_scan_is_a_permission_failure():
@@ -194,7 +196,7 @@ def test_iw_is_matched_without_regard_to_case():
 
 
 def test_any_other_iw_failure_stays_a_plain_failure():
-    error = _scan_error("command failed: No such device (-19)")
+    error = _scan_error("command failed: Invalid argument (-22)")
     assert type(error) is errors.IwFailed
     assert error.exit_code == 3
 
@@ -254,13 +256,14 @@ class _Ok:
 HELPER = "/usr/libexec/glimta-scan-helper"
 
 
-def test_the_default_is_polkit():
-    """Not "whatever worked". A default that depends on the machine is a
-    default nobody can reason about."""
+def test_the_default_is_auto():
+    """A setting, not "whatever worked": auto knows two routes,
+    NetworkManager and pkexec, decides between them by written rules and
+    reports the one it took (last_route) - see test_nm_route.py."""
     from glimta.core.scanner import real
 
-    assert real.DEFAULT_SCAN_VIA == real.SCAN_VIA_PKEXEC
-    assert _scanner(_Ok()).scan_via == "pkexec"
+    assert real.DEFAULT_SCAN_VIA == real.SCAN_VIA_AUTO
+    assert _scanner(_Ok()).scan_via == "auto"
 
 
 @pytest.mark.parametrize("scan_via, expected", [
@@ -299,7 +302,7 @@ def test_a_missing_helper_is_our_own_answer_not_pkexecs():
     run it" are different sentences, and pkexec reports the second with codes
     this project has not confirmed on hardware yet."""
     runner = _Ok()
-    scanner = _scanner(runner, exists=lambda _p: False)
+    scanner = _scanner(runner, exists=lambda _p: False, scan_via="pkexec")
     with pytest.raises(errors.HelperNotFound) as caught:
         scanner.raw_scan("wlan0")
     assert caught.value.helper_path == HELPER
@@ -328,7 +331,7 @@ def test_a_helper_that_rejects_the_interface_is_an_interface_problem():
     is exit code 2, not a scan failure."""
     from glimta.core.scanner.helper import EXIT_BAD_INTERFACE
 
-    error = _raises(_scanner(_FailingIw("wlan0", EXIT_BAD_INTERFACE)))
+    error = _raises(_scanner(_FailingIw("wlan0", EXIT_BAD_INTERFACE), scan_via="pkexec"))
     assert isinstance(error, errors.UnknownInterface)
     assert error.exit_code == 2
 
@@ -336,7 +339,7 @@ def test_a_helper_that_rejects_the_interface_is_an_interface_problem():
 def test_a_helper_that_cannot_find_iw_says_which_paths_it_tried():
     from glimta.core.scanner.helper import EXIT_NO_IW
 
-    error = _raises(_scanner(_FailingIw("/usr/sbin/iw /sbin/iw", EXIT_NO_IW)))
+    error = _raises(_scanner(_FailingIw("/usr/sbin/iw /sbin/iw", EXIT_NO_IW), scan_via="pkexec"))
     assert isinstance(error, errors.IwNotFound)
     assert "/usr/sbin/iw" in error.iw_path
 
@@ -348,7 +351,7 @@ def test_pkexec_refusing_is_not_iw_refusing(code):
     Neither ever ran the helper, so neither produced a scan, and the sentence
     the user reads is pkexec's own - forwarded verbatim, not derived from the
     number."""
-    error = _raises(_scanner(_FailingIw("", code)))
+    error = _raises(_scanner(_FailingIw("", code), scan_via="pkexec"))
     assert isinstance(error, errors.ScanNotAuthorised)
     assert error.refused_by == "polkit"
     assert error.exit_code == 3
@@ -383,7 +386,7 @@ def test_a_scan_and_a_listing_wait_for_different_lengths_of_time():
     from glimta.core.scanner import real
 
     runner = _Ok()
-    scanner = _scanner(runner)
+    scanner = _scanner(runner, scan_via="pkexec")
     scanner.list_interfaces()
     scanner.raw_scan("wlan0")
     assert runner.timeouts == [real.COMMAND_TIMEOUT_S, real.SCAN_TIMEOUT_S]
@@ -400,7 +403,7 @@ def test_a_command_that_never_returns_becomes_an_error_rather_than_a_wait():
     def never_returns(argv, timeout=None):
         raise subprocess.TimeoutExpired(argv, timeout)
 
-    error = _raises(_scanner(never_returns))
+    error = _raises(_scanner(never_returns, scan_via="pkexec"))
     assert isinstance(error, errors.ScanTimedOut)
     assert error.exit_code == 5
     assert error.timeout_s == 120.0
@@ -439,11 +442,13 @@ def test_no_timeout_still_means_no_timeout():
 # --- the base-class defaults ------------------------------------------------
 
 
-class MinimalScanner(Scanner):
-    """A scanner that implements only what the contract demands.
+class MinimalScanner(IwTextScanner):
+    """An iw text scanner that implements only what IwTextScanner demands.
 
-    This is the shape a new platform adapter starts as - a Windows one, when it
-    comes - so it is also the test of what such an adapter inherits.
+    It reads `iw` text, as RealScanner and MockScanner do, so it is the test
+    of what such a scanner inherits: the iw defaults of scan(), link(),
+    interfaces() and the rest. A platform without iw text starts from the
+    neutral Scanner instead.
     """
 
     def __init__(self, interfaces=(), link_text="Not connected.\n"):

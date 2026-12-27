@@ -16,7 +16,7 @@ from glimta.core.models.link import Link
 from glimta.core.rules import evaluate_scan
 from glimta.core.rules.geometry import intersects, parts20
 from glimta.core.scanner.mock import MockScanner
-from glimta.core.scanner.phy_parser import PhyBands, PhyChannel
+from glimta.core.models.phy import PhyBands, PhyChannel
 from test_rules_foundation import scan_and_link
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
@@ -71,7 +71,7 @@ def test_f2_overlap_on_5ghz_with_a_touching_neighbour():
     # 2.4: 7 BSSes, all >= -82; own are three of them on ch 11; the four
     # foreign are on 1 and 11 -> share 1.0. 5 GHz: 9, own 3 -> 6 foreign.
     assert per["2.4"] == {"total": 7, "above_floor": 7, "foreign_above_floor": 4,
-                          "distinct_networks": 3, "hidden": 0, "share_1_6_11": 1.0}
+                          "distinct_networks": 3, "hidden": 0, "unnamed": 0, "share_1_6_11": 1.0}
     assert (per["5"]["total"], per["5"]["foreign_above_floor"], per["5"]["hidden"]) == (9, 6, 4)
 
 
@@ -101,6 +101,17 @@ def test_24ghz_overlap(key, excluded_width, below):
                           "subject_channel": 6, "subject_class": "on_plan"}
 
 
+def test_a_network_without_a_name_is_not_counted_as_hidden():
+    def heard(n, ssid, hidden, band="2.4"):
+        return Network(bssid=f"02:00:00:00:00:0{n}", ssid=ssid, hidden=hidden, band=band, channel=1, signal_dbm=-60.0)
+
+    networks = [heard(1, "example", False), heard(2, None, True), heard(3, None, False), heard(4, None, False),
+                heard(5, "caf\\xe9", False), heard(6, None, False, band="5")]
+    per = evaluate_scan(networks, None).results["density.band"].value["per_band"]
+    assert {band: (row["distinct_networks"], row["hidden"], row["unnamed"]) for band, row in per.items()} == {
+        "2.4": (2, 1, 2), "5": (0, 0, 1), "6": (0, 0, 0)}
+
+
 def test_the_densest_24ghz_fixture():
     """No link: everything is foreign. 2.4 GHz: 10 BSSes, 8 at >= -82
     (ch 6 x4, ch 1 x3, ch 10 x1), 6 distinct names, 2 hidden.
@@ -110,7 +121,7 @@ def test_the_densest_24ghz_fixture():
     r = evaluate_scan(scanner.scan().networks, scanner.link()).results
     per = r["density.band"].value["per_band"]
     assert per["2.4"] == {"total": 10, "above_floor": 8, "foreign_above_floor": 8,
-                          "distinct_networks": 6, "hidden": 2, "share_1_6_11": 7 / 8}
+                          "distinct_networks": 6, "hidden": 2, "unnamed": 0, "share_1_6_11": 7 / 8}
     assert (per["5"]["total"], per["5"]["above_floor"], per["5"]["distinct_networks"], per["5"]["hidden"]) == (11, 7, 4, 1)
     assert r["density.band"].cls == "not_dense"
     assert r["plan.channel_24"].cls == "1_6_11"

@@ -919,6 +919,17 @@ def test_the_record_holds_the_record_fields_only():
     assert all(hasattr(result, name) for name in KEPT_APART)
 
 
+@pytest.mark.parametrize("more, present", [
+    (b"", False), (multi_link(3), True), (multi_link(15), True), (multi_link(presence=0), True),
+    (multi_link(3, cut=6), True), (multi_link(3, kind=1), False), (X(107, b"\x00"), False),
+    (multi_link(3, kind=1) + multi_link(5), True),
+])
+def test_whether_a_basic_multi_link_element_is_there(more, present):
+    """Whatever could be read of it; another variant, or a body too short to
+    name one, is none."""
+    assert parse(BASE + more, FREQ_6, ESS).has_basic_multi_link is present
+
+
 def test_a_tim_element_marks_a_beacon():
     assert parse(BASE + TIM, FREQ_24, ESS).has_tim is True
     assert parse(BASE, FREQ_24, ESS).has_tim is False
@@ -1273,6 +1284,12 @@ def test_the_importer_sweep_sees_what_it_is_meant_to():
         ("import glimta.core.elementsx\n", "glimta.cli"),
     ):
         assert not _names_of(source, module, MODULE_NAME), source
+
+
+def test_the_rate_resolver_and_this_module_do_not_import_each_other():
+    rates = GLIMTA / "core" / "rates.py"
+    assert not _names_of(rates.read_text(encoding="utf-8"), "glimta.core.rates", MODULE_NAME)
+    assert not _names_of(MODULE.read_text(encoding="utf-8"), MODULE_NAME, "glimta.core.rates")
 
 
 def test_the_module_object_is_the_one_in_this_tree():

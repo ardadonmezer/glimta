@@ -134,6 +134,7 @@ def shim(tmp_path):
     return build
 
 
+@pytest.mark.linux_only(reason="the packaging scripts: packaging/build-helper.sh generates the privileged shim under sh")
 def test_the_default_interpreter_is_the_system_python(shim):
     """No argument means a packaged installation, where glimta is importable by
     /usr/bin/python3. Pinned exactly: a shebang is one string that either names
@@ -142,12 +143,14 @@ def test_the_default_interpreter_is_the_system_python(shim):
     assert first_line == "#!/usr/bin/python3"
 
 
+@pytest.mark.linux_only(reason="the packaging scripts: packaging/build-helper.sh generates the privileged shim under sh")
 def test_the_generated_shim_is_valid_python(shim):
     """The template is not Python until the placeholder is gone, so this fails
     on a substitution that did not happen as well as on a mangled body."""
     ast.parse(shim().read_text(encoding="utf-8"))
 
 
+@pytest.mark.linux_only(reason="the packaging scripts: packaging/build-helper.sh generates the privileged shim under sh")
 def test_the_shim_calls_the_helper_module_that_exists(shim):
     """Two halves of one claim: the shim names this module, and this module is
     real. Either alone would pass while the helper failed at run time - which
@@ -158,12 +161,14 @@ def test_the_shim_calls_the_helper_module_that_exists(shim):
     assert importlib.util.find_spec("glimta.core.scanner.helper") is not None
 
 
+@pytest.mark.linux_only(reason="the packaging scripts: packaging/build-helper.sh generates the privileged shim under sh")
 def test_no_placeholder_survives_the_substitution(shim):
     """`@` appears in the template only as `@PYTHON@`. A leftover one means sed
     matched nothing, and the file would still look plausible."""
     assert "@" not in shim().read_text(encoding="utf-8")
 
 
+@pytest.mark.linux_only(reason="the packaging scripts: packaging/build-helper.sh generates the privileged shim under sh")
 def test_a_given_interpreter_reaches_the_shebang(shim):
     """The other direction of the first test: a development install passes its
     virtualenv, and the shim has to carry that instead of the default."""
@@ -171,6 +176,7 @@ def test_a_given_interpreter_reaches_the_shebang(shim):
     assert shim(interpreter).read_text(encoding="utf-8").splitlines()[0] == f"#!{interpreter}"
 
 
+@pytest.mark.linux_only(reason="the packaging scripts: packaging/build-helper.sh generates the privileged shim under sh")
 def test_the_shim_is_executable(shim):
     """0755, not 0775 or 0777: pkexec refuses a program others can write to, so
     the exact mode is part of whether the helper works at all."""
@@ -1259,6 +1265,32 @@ def test_the_spec_version_matches_pyproject():
     makes the copy safe: it is the automation the comment in the spec promises,
     and it fails the moment the two drift."""
     assert _tag(_spec(), "Version") == [PYPROJECT["project"]["version"]]
+
+
+#: Where else the version is written by hand, each as (file, the pattern that
+#: finds it, how often it stands there). The first match of a list that grows
+#: at its top is its newest entry.
+VERSION_PLACES = {
+    "README: the package files": (
+        "README.md", r"glimta(?:-desktop)?[_-](\d+\.\d+\.\d+)(?:_all\.deb|-1\.fc\d+\.noarch\.rpm)", 4),
+    "PKGBUILD: pkgver": ("packaging/aur/PKGBUILD", r"^pkgver=(\S+)$", 1),
+    ".SRCINFO: pkgver": ("packaging/aur/.SRCINFO", r"^\tpkgver = (\S+)$", 1),
+    ".SRCINFO: the source": (
+        "packaging/aur/.SRCINFO", r"^\tsource = \S+/v(\d+\.\d+\.\d+)/glimta-\1\.tar\.gz$", 1),
+    "metainfo: the newest release": (
+        "packaging/net.glimta.Glimta.metainfo.xml", r"<releases>\s*<release version=\"([^\"]+)\"", 1),
+    "spec: the newest changelog entry": (
+        "packaging/rpm/glimta.spec", r"^%changelog\n\* .+ - (\S+)-1$", 1),
+}
+
+
+@pytest.mark.parametrize("path, pattern, count", VERSION_PLACES.values(), ids=VERSION_PLACES.keys())
+def test_every_hand_written_version_is_the_declared_one(path, pattern, count):
+    """Nothing builds these from pyproject.toml and nothing refuses a build in
+    which one of them was forgotten: the README would name files that a release
+    does not have, and the AUR package would fetch the one before."""
+    found = re.findall(pattern, (ROOT / path).read_text(encoding="utf-8"), re.M)
+    assert found == [PYPROJECT["project"]["version"]] * count
 
 
 def test_the_spec_generates_the_shim_with_the_shared_script():

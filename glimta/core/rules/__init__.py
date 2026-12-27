@@ -15,7 +15,7 @@ from glimta.core.rules.model import Findings
 from glimta.core.rules.series import CATALOG_SERIES, evaluate_series  # noqa: F401
 from glimta.core.rules.walk import CATALOG_WALK, evaluate_walktest  # noqa: F401
 from glimta.core.rules.subject import find_subject
-from glimta.core.scanner.phy_parser import PhyBands
+from glimta.core.models.phy import PhyBands
 
 CATALOG_R1 = (
     "signal.connected",

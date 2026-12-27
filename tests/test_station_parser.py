@@ -230,11 +230,11 @@ def test_mock_scanner_raw_station_dump_reads_its_fixture():
 
 
 def test_base_scanner_default_raises_when_unimplemented():
-    """RealScanner and MockScanner both override this; a Scanner subclass that
-    does not is a bug, not a silent empty answer."""
-    from glimta.core.scanner.base import Scanner
+    """RealScanner and MockScanner both override this; an IwTextScanner
+    subclass that does not is a bug, not a silent empty answer."""
+    from glimta.core.scanner.iwtext import IwTextScanner
 
-    class Bare(Scanner):
+    class Bare(IwTextScanner):
         def list_interfaces(self):
             return []
 

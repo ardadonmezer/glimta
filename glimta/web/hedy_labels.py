@@ -10,7 +10,9 @@ the network, the band and channel it was last seen on, and the BSSID's last
 two octets; the full BSSID goes in the label's tooltip. What is known decides
 the form: without band/channel "zpd (…cb:84)", without the network either
 "…cb:84" (and with a band and channel but no network, "5 GHz/52 (…cb:84)").
-A hidden network is named by the page's word for hidden.
+A hidden network is named by the page's word for hidden, and one of which the
+conversation's data or its map says that it sent no name by the sentence for that
+(nameless_labels).
 
 Display only: nothing sent to the server or stored changes. The label table
 is rebuilt from the conversation's own data blocks each time it is shown -
@@ -36,6 +38,8 @@ from __future__ import annotations
 import re
 
 from glimta.core.anonymise import Mapping
+from glimta.core.network_name import HIDDEN, name_state
+from glimta.core.rules.model import OWN_NETWORK_HIDDEN, OWN_NETWORK_UNNAMED
 
 #: The character before the BSSID's last two octets.
 ELLIPSIS = "…"
@@ -104,15 +108,58 @@ def ap_table(turns: list) -> dict[str, dict]:
     return table
 
 
-def ap_label(bssid: str, info: dict | None, mapping: Mapping, hidden_label: str) -> str:
-    """The short label for one access point (see the module docstring)."""
+def _hidden_flags(data: dict):
+    """Every (network token, hidden) a data block states: the flag beside the
+    token where there is one, then what the findings say of the own network
+    (all that a walk test states)."""
+    link = data.get("link")
+    rows = [*(data.get("networks") or []), *([link] if isinstance(link, dict) else [])]
+    for block in ("session", "snapshot"):
+        rows += (data[block].get("aps") or []) if isinstance(data.get(block), dict) else []
+    for row in rows:
+        if isinstance(row, dict):
+            yield row.get("token"), row.get("hidden")
+    findings = data.get("findings") if isinstance(data.get("findings"), dict) else {}
+    for rule, result in (findings.get("results") or {}).items():
+        reason = result.get("reason") if isinstance(result, dict) else None
+        if reason in (OWN_NETWORK_HIDDEN, OWN_NETWORK_UNNAMED):
+            # A session has two: the last scan's, and the one of the series rules.
+            subject = findings.get("series_subject" if rule.startswith("series.") else "subject")
+            if isinstance(subject, dict):
+                yield subject.get("own_token"), reason == OWN_NETWORK_HIDDEN
+
+
+def nameless_labels(turns: list, mapping: Mapping, hidden_label: str, unnamed_label: str) -> dict[str, str]:
+    """What to call each network token that has no name: ``unnamed_label``
+    where the conversation's data says that the network is not hidden, else
+    ``hidden_label``. As in ap_table, the first statement of a block holds
+    and a later block replaces an earlier one's.
+
+    The connection of a snapshot travels without a flag, and that of a network
+    around a walk test is not read here; for a token no block states, the map says it
+    (Mapping.nameless). Where neither does - a conversation file written
+    before the map had that table - a token keeps the word for hidden."""
+    hidden: dict[str, bool] = dict(mapping.nameless)
+    for data in _blocks(turns):
+        stated: dict[str, bool] = {}
+        for token, flag in _hidden_flags(data):
+            if isinstance(token, str) and isinstance(flag, bool):
+                stated.setdefault(token, flag)
+        hidden.update(stated)
+    return {token: hidden_label if name_state(None, hidden.get(token, True)) == HIDDEN else unnamed_label
+            for token, ssid in mapping.ssids.items() if ssid is None}
+
+
+def ap_label(bssid: str, info: dict | None, mapping: Mapping, nameless: dict[str, str]) -> str:
+    """The short label for one access point (see the module docstring).
+    ``nameless``: nameless_labels()."""
     tail = ELLIPSIS + bssid[-5:]
     info = info or {}
     network = None
     token = info.get("token")
     if token in mapping.ssids:
         ssid = mapping.ssids[token]
-        network = ssid if ssid is not None else hidden_label
+        network = ssid if ssid is not None else nameless.get(token)
     band, channel = info.get("band"), info.get("channel")
     place = f"{band} GHz/{channel}" if band is not None and channel is not None else None
     if network and place:
@@ -127,14 +174,12 @@ def ap_label(bssid: str, info: dict | None, mapping: Mapping, hidden_label: str)
 class Labeller:
     """Turns Hedy's texts into segments for one conversation."""
 
-    def __init__(self, turns: list, mapping: Mapping, hidden_label: str) -> None:
+    def __init__(self, turns: list, mapping: Mapping, nameless: dict[str, str]) -> None:
         table = ap_table(turns)
-        self.aps = {token: {"ap": ap_label(bssid, table.get(token), mapping, hidden_label), "bssid": bssid}
+        self.aps = {token: {"ap": ap_label(bssid, table.get(token), mapping, nameless), "bssid": bssid}
                     for token, bssid in mapping.aps.items()}
-        self.names: dict[str, str] = {}
-        for token, ssid in mapping.ssids.items():
-            self.names[token] = ssid if ssid is not None else hidden_label
-        self.names.update(mapping.areas)
+        named = {token: ssid for token, ssid in mapping.ssids.items() if ssid is not None}
+        self.names: dict[str, str] = {**named, **nameless, **mapping.areas}
         known = sorted({*self.aps, *self.names}, key=len, reverse=True)
         # The same boundary deanonymise uses: a token stands on its own.
         self.pattern = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, known)) + r")(?!\w)") if known else None

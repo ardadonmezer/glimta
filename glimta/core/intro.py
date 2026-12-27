@@ -6,7 +6,8 @@ until the version changes. What is remembered is one small file beside the
 licence state: ``<config home>/glimta/intro.json``, ``{"seen_version":
 "<version>"}``. Configuration rather than data (it is about this
 installation, not about any scan), hence the licence state's directory
-(``license_state.state_path()``), not the recordings'.
+(``license_state.state_path()``), not the recordings' - on Windows the
+private folder, ``<private>\\intro.json`` (``glimta.core.dirs``).
 
 Both directions are forgiving on purpose. Reading never raises: a missing,
 unreadable or damaged file reads as "not seen", and the opening plays -
@@ -26,19 +27,20 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
-from glimta.core.license_state import state_path
+from glimta.core import dirs
+from glimta.core.inplace import read_text
 from glimta.core.recording import atomic_write_text
 from glimta.version import UNKNOWN
 
 log = logging.getLogger(__name__)
 
-FILENAME = "intro.json"
+FILENAME = dirs.INTRO_FILENAME
 
 
 def intro_path() -> Path:
-    """``<config home>/glimta/intro.json`` - the licence state's directory,
-    derived on every call like everything under ``glimta.core.xdg``."""
-    return state_path().with_name(FILENAME)
+    """``<config home>/glimta/intro.json`` - the licence state's directory
+    (``glimta.core.dirs.intro_file``), derived on every call."""
+    return dirs.intro_file()
 
 
 def seen_version(path: Path | None = None) -> str | None:
@@ -46,7 +48,8 @@ def seen_version(path: Path | None = None) -> str | None:
     usable file says so. Never raises."""
     path = path or intro_path()
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        # inplace.read_text: on Windows waits briefly for a write in progress.
+        data = json.loads(read_text(path, encoding="utf-8"))
     except (OSError, ValueError):
         return None
     value = data.get("seen_version") if isinstance(data, dict) else None

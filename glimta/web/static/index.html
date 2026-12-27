@@ -275,9 +275,10 @@
 
      What stretches is the BOX, never the drawing. An SVG's height comes from
      its viewBox ratio at width:100%, and the columns are equal, so all three
-     drawings are already exactly the same height and -70 dBm already sits at
-     the same pixel in each. Stretching adds empty space below the content and
-     leaves that untouched. Growing the drawing instead would mean a per-panel
+     plots are already exactly the same height and -70 dBm already sits at
+     the same pixel in each; a panel whose channel numbers step down a row is
+     taller only below its plot. Stretching adds empty space below the content
+     and leaves that untouched. Growing the drawing instead would mean a per-panel
      chart.VIEW_HEIGHT, which would map the same dBm range onto different pixel
      heights - the one thing the shared vertical scale exists to prevent. */
   #panels { display: grid; gap: .9rem; margin-bottom: .9rem; }
@@ -473,7 +474,7 @@
   .walktest-two { display: flex; flex-wrap: wrap; gap: .9rem; }
   .walktest-two > .panel { flex: 1 1 24rem; min-width: 0; }
   .walktest-legend { margin: .4rem 0 0; padding: 0; list-style: none; }
-  #walktests-table-note { margin: .4rem 0 0; }
+  #walktests-table-note, .walktest-gap-note { margin: .4rem 0 0; }
   .walktest-legend li { display: inline-block; margin-right: .9rem; }
   .walktest-legend i { display: inline-block; width: 14px; height: 0; border-top: 2px solid; margin-right: .35rem; vertical-align: middle; }
   .walktest-legend i.dashed { border-top-style: dashed; }
@@ -531,9 +532,9 @@
   #autoscan, #link { margin-bottom: 1.4rem; }
   #autoscan-explainer { margin: 0 0 .9rem; }
   .linkbody { display: grid; gap: .9rem 1.6rem; }
-  /* The field column has to fit the widest value it carries - the source is an
-     absolute fixture path - or it wraps mid-path while the chart sits next to a
-     wide empty margin. */
+  /* The field column has to fit the widest value it carries - the source is a
+     recording's file name under --mock - or it wraps mid-value while the chart
+     sits next to a wide empty margin. */
   @media (min-width: 1100px) {
     .linkbody { grid-template-columns: minmax(24rem, 34rem) 1fr; align-items: start; }
   }
@@ -1594,8 +1595,10 @@
         <span class="spacer"></span>
         <div class="meta"><span id="walktests-area-connected"></span> <span class="bad" id="walktests-area-drops"></span></div>
       </div>
+      <div class="meta" id="walktests-area-during-scan" hidden></div>
       <svg id="walktests-area-chart" style="display: none"></svg>
       <ul class="meta walktest-legend" id="walktests-area-legend"></ul>
+      <p class="meta walktest-gap-note" id="walktests-area-gap-note" hidden></p>
       <div class="walktest-cols">
         <div><h3 id="walktests-sec-signal"></h3><dl class="fields" id="walktests-fields-signal"></dl></div>
         <div><h3 id="walktests-sec-rate"></h3><dl class="fields" id="walktests-fields-rate"></dl></div>
@@ -1660,6 +1663,7 @@
       <h3><span id="walktests-graph-title"></span> <span class="meta" id="walktests-graph-hint"></span></h3>
       <svg id="walktests-site-chart" style="display: none"></svg>
       <ul class="meta walktest-legend" id="walktests-site-legend"></ul>
+      <p class="meta walktest-gap-note" id="walktests-site-gap-note" hidden></p>
     </div>
     <div class="panel walktest-panel">
       <h3><span id="walktests-areas-title"></span> <span class="meta" id="walktests-areas-hint"></span></h3>
@@ -1694,6 +1698,10 @@
   <p class="note" id="payload-note"></p>
 </section>
 <h2 id="table-title"></h2>
+<!-- Shown when most of the entries below were last updated long before
+     the scan was read (renderScanAgeNote), in the form #notice has. It dims
+     nothing: that is what a scan that failed does (markStale). -->
+<div id="scan-age-note" class="stale-note" hidden></div>
 <div class="table-scroll"><table id="table">
   <thead><tr></tr></thead>
   <tbody></tbody>
@@ -1961,7 +1969,7 @@ let DATA = null;
 // The live and history networks table's state: sort column and direction,
 // the band filter, and no row limit. A table drawn anywhere else (a Hedy
 // data card) has a state object of its own (renderNetworksTable).
-const TABLE_STATE = { sortKey: "signal_dbm", sortDir: -1, band: "", limit: null, showAll: false, view: null };
+const TABLE_STATE = { sortKey: "signal_dbm", sortDir: -1, band: "", limit: null, showAll: false, view: null, ages: null, elements: null };
 
 // The page is one file in two modes. On /history it shows recorded scans from
 // disk and never polls the server for live data; everywhere else it is the
@@ -2044,6 +2052,10 @@ function svgEl(name, attrs, parent) {
 let scanInterface = null;
 let chosenInterface = null;
 let INTERFACES = [];
+// The route a scan would take, from /api/interfaces' `scan_route` (stored by
+// loadInterfaces), or null when the server did not say. Only its
+// `authorisation` is read; `route` and `reason` are the scanner's own words.
+let SCAN_ROUTE = null;
 //: Which other activity holds the radio ("snapshot" / "walktest"), from
 //: GET /api/autoscan's `activity`; null when auto-scan may start.
 let autoscanBusyOwner = null;
@@ -2221,6 +2233,7 @@ async function loadInterfaces() {
     server = body.server || null;
     license = body.license || null;
     version = body.version || null;
+    SCAN_ROUTE = body.scan_route || null;
   } catch (err) {
     INTERFACES = [];  // the picker is optional; the page works without it
   }
@@ -2391,12 +2404,21 @@ function renderAutoscanConnectedNote() {
   el("autoscan-connected-note").hidden = !(iface && iface.ssid != null);
 }
 
-// How long a scan may take before the page stops saying "scanning". A scan is
-// seconds; past this it is far more likely that a polkit prompt is sitting on
-// somebody's screen. The page says "may be" because it cannot know: pkexec
-// only runs the helper once the prompt is answered and tells us nothing in
-// between, so a confident sentence here would be an invented one.
+// How long a scan may take before the page stops saying "scanning" - on a
+// route that asks for authorisation on every scan (SCAN_ROUTE.authorisation
+// "per_scan"). A scan is seconds; past this it is far more likely that a
+// polkit prompt is sitting on somebody's screen. The page says "may be"
+// because it cannot know: pkexec only runs the helper once the prompt is
+// answered and tells us nothing in between, so a confident sentence here
+// would be an invented one. On a route that asks nothing, or when the server
+// did not say, there is no prompt to suggest and "scanning" stays.
 const SLOW_SCAN_S = 15;
+
+// Whether a scan that has run SLOW_SCAN_S may be waiting for a prompt: read
+// when the timer fires, from the route loadInterfaces stored.
+function scanMayWaitForPrompt() {
+  return Boolean(SCAN_ROUTE) && SCAN_ROUTE.authorisation === "per_scan";
+}
 // While true, load() owns the Rescan button; renderScanControls leaves it.
 let scanInFlight = false;
 
@@ -2435,7 +2457,7 @@ async function load(opts) {
   button.disabled = true;
   button.textContent = t("web.scanning");
   const slow = setTimeout(() => {
-    button.textContent = t("web.scanning_slow");
+    if (scanMayWaitForPrompt()) button.textContent = t("web.scanning_slow");
   }, SLOW_SCAN_S * 1000);
   await loadInterfaces();
   try {
@@ -2876,13 +2898,15 @@ function renderPanel(panel, view) {
   return section;
 }
 
-function describeGenerationBasis(basis) {
+// `looked` is whether the scan had the network's whole element list: only
+// then is "no such element" something it knows.
+function describeGenerationBasis(basis, looked) {
   if (!basis) return null;
   if (basis.ie === null || basis.ie === undefined) {
     // Nothing settled it. Either an element was disregarded, or there was none.
     return basis.ignored
       ? t("web.basis_ignored_alone." + basis.ignored)
-      : t("web.basis_none");
+      : (looked ? t("web.basis_none") : null);
   }
   const ie = t("web.basis_ie." + basis.ie);
   if (!basis.ignored) return ie;
@@ -2922,19 +2946,21 @@ function bandCell(bands) {
 
 // A hidden network's name: its BSSID, then the word "hidden" - the
 // Surroundings form, now the one form everywhere. As plain text
-// for a sentence; as nodes, the word in .hiddenssid, for a cell.
-function hiddenNameText(bssid) {
-  return (bssid || t("cell.unknown")) + " " + t("cell.hidden");
+// for a sentence; as nodes, the word in .hiddenssid, for a cell. The word only
+// where the data says so (`hidden` true): a network whose name is unknown, or
+// a record that does not say it (undefined), has the BSSID alone.
+function namelessText(bssid, hidden) {
+  return (bssid || t("cell.unknown")) + (hidden === true ? " " + t("cell.hidden") : "");
 }
 
-function networkNameNodes(ssid, bssid) {
+function networkNameNodes(ssid, bssid, hidden) {
   const frag = document.createDocumentFragment();
   if (ssid) {
     frag.appendChild(document.createTextNode(ssid));
     return frag;
   }
   frag.appendChild(document.createTextNode(bssid || t("cell.unknown")));
-  frag.appendChild(hiddenWordNode());
+  if (hidden === true) frag.appendChild(hiddenWordNode());
   return frag;
 }
 
@@ -3198,6 +3224,15 @@ function chartAxisLabel(grid, x, y, label, anchor, lane) {
 
 const SPECTRUM_PAD = { left: 46, right: 14, top: 28, bottom: 36 };
 const SPECTRUM_MIN_HEIGHT = 200;  // seven dBm labels at 11px fit in what is left above the pads
+// The least room between two labels of channels with a network on them,
+// in the same row; an empty channel's label keeps 4px from any other.
+const SPECTRUM_OCCUPIED_GAP = 2;
+// Rows of channel numbers under the plot: the first is the tick row; an
+// occupied channel's number that does not fit there steps down to the
+// next, each SPECTRUM_LABEL_ROW px lower (Firefox's text boxes are 16px
+// tall). A number that fits in none of them is not drawn.
+const SPECTRUM_LABEL_ROWS = 3;
+const SPECTRUM_LABEL_ROW = 17;
 
 function drawSpectrumPanel(svg, panel, width, drawing) {
   const view = panel.view, vp = view.plot;
@@ -3213,31 +3248,66 @@ function drawSpectrumPanel(svg, panel, width, drawing) {
   chartFrame(svg, width, height);
 
   const grid = svgEl("g", { class: "grid" }, svg);
-  // Channel labels: a channel with a network on it (a bell's centre or a
-  // stem) is always labelled; the empty channels are thinned to what fits
-  // between those, so no label touches another.
+  // Channel labels, the same on every band. A channel with a network on it
+  // (the primary channel of a bell or a stem; a wide network's other 20 MHz
+  // channels are not) is labelled with its number, whether or not the
+  // server labels it: on 5 and 6 GHz the server's labels are a few
+  // landmarks, for the empty channels. The occupied labels are placed
+  // first, the channel with the most networks first, then the lower
+  // number, each in the highest of SPECTRUM_LABEL_ROWS rows where it comes
+  // no closer than SPECTRUM_OCCUPIED_GAP to an occupied label already in
+  // that row; one that fits in no row is left out. Every label is centred
+  // on its own tick line's x, in whichever row, and drawn right after that
+  // line. The empty channels' labels go in the first row only, thinned to
+  // what fits there, 4px clear of any other label in it. The plot does not
+  // move: the panel grows by a row for each row used under the first.
   const occupied = new Set([...panel.bells, ...panel.stems].map((n) => n.channel));
-  const labelled = [];
+  const networksOn = new Map();  // channel -> its networks' BSSIDs: an 80+80 network's two bells are one
+  for (const n of [...panel.bells, ...panel.stems]) {
+    if (!networksOn.has(n.channel)) networksOn.set(n.channel, new Set());
+    networksOn.get(n.channel).add(n.bssid);
+  }
+  const networkCount = (tick) => (networksOn.has(tick.channel) ? networksOn.get(tick.channel).size : 0);
+  const lines = new Map();  // tick.mhz -> its grid line
+  const labelRows = [[]];  // the label boxes placed in each row, the tick row first
   const tickY = plot.y + plot.h + 14;
-  const place = (tick, must) => {
+  const place = (tick, busy) => {
     const x = X(tick.x);
     const text = svgEl("text", { x, y: tickY, "text-anchor": "middle" }, grid);
+    if (busy) lines.get(tick.mhz).after(text);
     text.textContent = tick.label;
     const half = (text.getComputedTextLength() || tick.label.length * 6.6) / 2;
-    const box = { left: x - half, right: x + half };
-    if (!must && labelled.some((other) => box.left < other.right + 4 && other.left < box.right + 4)) {
+    const box = { left: x - half, right: x + half, busy };
+    const gap = (other) => (busy && other.busy ? SPECTRUM_OCCUPIED_GAP : 4);
+    const fits = (row) => !(labelRows[row] || []).some((other) => box.left < other.right + gap(other) && other.left < box.right + gap(other));
+    let row = 0;
+    while (row < (busy ? SPECTRUM_LABEL_ROWS : 1) && !fits(row)) row++;
+    if (row === (busy ? SPECTRUM_LABEL_ROWS : 1)) {
       text.remove();
       return;
     }
-    labelled.push(box);
+    if (row > 0) text.setAttribute("y", tickY + row * SPECTRUM_LABEL_ROW);
+    (labelRows[row] = labelRows[row] || []).push(box);
   };
   for (const tick of panel.channel_ticks) {
     const x = X(tick.x);
-    svgEl("line", { x1: x, x2: x, y1: plot.y, y2: plot.y + plot.h, class: tick.label ? null : "minor" }, grid);
+    lines.set(tick.mhz, svgEl("line", { x1: x, x2: x, y1: plot.y, y2: plot.y + plot.h, class: tick.label ? null : "minor" }, grid));
+  }
+  const ranked = panel.channel_ticks
+    .map((tick) => (occupied.has(tick.channel) ? { ...tick, label: String(tick.channel) } : tick))
+    .sort((a, b) => networkCount(b) - networkCount(a) || a.channel - b.channel);
+  for (const tick of ranked) {
     if (tick.label && occupied.has(tick.channel)) place(tick, true);
   }
   for (const tick of panel.channel_ticks) {
     if (tick.label && !occupied.has(tick.channel)) place(tick, false);
+  }
+  // Room below for the rows under the first, the plot where it was.
+  const stepped = (labelRows.length - 1) * SPECTRUM_LABEL_ROW;
+  if (stepped) {
+    svg.setAttribute("viewBox", `0 0 ${width} ${height + stepped}`);
+    svg.setAttribute("height", height + stepped);
+    svg.style.height = height + stepped + "px";
   }
   const rows = panel.dbm_grid;
   const keep = chartLabelStep(rows.length > 1 ? Math.abs(Y(rows[1].y) - Y(rows[0].y)) : plot.h);
@@ -3252,9 +3322,10 @@ function drawSpectrumPanel(svg, panel, width, drawing) {
   // The unit label sits ABOVE the plot area, clear of the topmost tick label.
   const unit = svgEl("text", { x: plot.x - 8, y: 12, "text-anchor": "end", class: "minor" }, grid);
   unit.textContent = t("web.axis_unit");
-  // A line (17px) under the tick row: Firefox's text boxes are 16px tall.
+  // A line (17px) under the last row of channel numbers: Firefox's text
+  // boxes are 16px tall.
   const chLabel = svgEl("text", {
-    x: plot.x + plot.w, y: plot.y + plot.h + 31, "text-anchor": "end", class: "minor",
+    x: plot.x + plot.w, y: plot.y + plot.h + 31 + stepped, "text-anchor": "end", class: "minor",
   }, grid);
   chLabel.textContent = t("web.axis_channel");
 
@@ -3327,15 +3398,18 @@ function fittedDbmAxis(values) {
 
 // What the samples say, before anything is drawn: the segments (a gap longer
 // than gapS, or a sample with no signal, ends one - the two sides are never
-// joined), the outages, and what the texts around the chart need.
+// joined), the outages, and what the texts around the chart need. A sample
+// with no signal is an outage unless it says it was connected: that one only
+// breaks the line. gapCount leaves out the breaks such samples explain by
+// themselves - every moment of those was measured.
 function timeStripFacts(spec) {
   const samples = [...spec.samples].sort((a, b) => b.age - a.age);  // oldest first
   const segments = [];
   let run = [];
   let previousAge = null;
+  const none = (s) => s.dbm === null || s.dbm === undefined;
   for (const sample of samples) {
-    const none = sample.dbm === null || sample.dbm === undefined;
-    if (none) {
+    if (none(sample)) {
       if (run.length) segments.push(run);
       run = [];
       previousAge = null;
@@ -3349,13 +3423,29 @@ function timeStripFacts(spec) {
     previousAge = sample.age;
   }
   if (run.length) segments.push(run);
-  const outages = samples.filter((s) => s.dbm === null || s.dbm === undefined);
+  const noSignal = samples.filter((s) => none(s) && s.connected === true);
+  const outages = samples.filter((s) => none(s) && s.connected !== true);
+  const explained = (before, after) => {
+    const from = samples.indexOf(before), to = samples.indexOf(after);
+    if (!samples.slice(from, to).some((s) => noSignal.includes(s))) return false;
+    for (let i = from + 1; i <= to; i++) {
+      if (samples[i - 1].age - samples[i].age > spec.gapS) return false;
+    }
+    return true;
+  };
+  const gapCount = segments.slice(1).filter((s, i) => !explained(segments[i][segments[i].length - 1], s[0])).length;
+  const noValue = segments.length === 0 && outages.length > 0 && noSignal.length > 0;
+  const span = (list) => Math.round(Math.max(0, ...list.map((s) => s.age)) * 10) / 10;
   const last = segments.length ? segments[segments.length - 1] : null;
   return {
-    segments, gapCount: Math.max(0, segments.length - 1), outages, scans: spec.scans || [],
+    segments, gapCount, outages, noSignal, scans: spec.scans || [],
     empty: samples.length === 0,
-    outageOnly: outages.length > 0 && segments.length === 0,
-    outageSpanS: Math.round(Math.max(0, ...outages.map((o) => o.age)) * 10) / 10,
+    outageOnly: outages.length > 0 && segments.length === 0 && noSignal.length === 0,
+    outageSpanS: span(outages),
+    noSignalOnly: noSignal.length > 0 && segments.length === 0 && outages.length === 0,
+    noSignalSpanS: span(noSignal),
+    // No signal in the whole window, for both reasons.
+    noValue, noValueSpanS: span([...outages, ...noSignal]),
     latest: last ? last[last.length - 1] : null,
     axis: fittedDbmAxis(samples.map((s) => s.dbm)),
   };
@@ -3486,7 +3576,8 @@ async function pollLink() {
     }
     const body = await response.json();
     if (!response.ok) {
-      showLinkError(t("web.error_link", { message: body.error || response.status }));
+      // The server's sentence stands alone: it already says what failed.
+      showLinkError(body.error || t("error.link_unreadable"));
       return;
     }
     LINK = body;
@@ -3546,11 +3637,12 @@ function renderLink() {
   status.className = "count " + (LINK.connected ? "status-on" : "status-off");
   status.hidden = ambiguous;
   status.textContent = LINK.connected
-    ? `${nameOf(LINK)} | ${LINK.bssid}`
+    // Of several links none is the one: no BSSID to put beside the name.
+    ? nameOf(LINK) + (LINK.mld_address && !LINK.bssid ? "" : ` | ${LINK.bssid ?? t("cell.unknown")}`)
     : (ambiguous ? "" : disconnectedStatus());
 
   renderLinkFields();
-  const drawn = renderRssi(LINK.rssi.history);
+  const drawn = renderRssi(LINK.rssi.history, LINK.rssi.reported_scans);
   renderRssiNotes(
     drawn, LINK.interfaces || {}, (LINK.source || "").startsWith("mock:"));
   renderLinkNotes(drawn);
@@ -3620,6 +3712,8 @@ function describeBitrate(rate) {
 const LINK_LABELS = Object.fromEntries([
   ["ssid", "table.header.ssid"],
   ["bssid", "table.header.bssid"],
+  ["links", "link.label.links"],
+  ["mldAddress", "link.label.mld_address"],
   ["interface", "link.label.interface"],
   ["band", "table.header.band"],
   ["channel", "table.header.channel"],
@@ -3642,6 +3736,20 @@ function counters(bytes, packets) {
   return t("link.counters", { bytes, packets });
 }
 
+// The rows only a multi-link connection (WiFi 7) has: its links, one line
+// each, and the address of the connection as a whole, which is no BSSID and
+// stands under its own label.
+function multiLinkRows(link) {
+  if (!link.mld_address) return [];
+  const unknown = t("cell.unknown");
+  const lines = (link.links || []).map((part) => t("link.link_row", {
+    id: part.link_id ?? unknown, band: bandLabel(part.band), ch: part.channel ?? unknown, bssid: part.bssid }));
+  return [
+    [LINK_LABELS.links, lines.length ? { lines } : null],
+    [LINK_LABELS.mldAddress, link.mld_address],
+  ];
+}
+
 function linkRows() {
   const L = LINK_LABELS;
   const link = LINK;
@@ -3657,6 +3765,7 @@ function linkRows() {
   return [
     [L.ssid, link.hidden ? { text: t("cell.hidden"), cls: "hiddenssid" } : link.ssid],
     [L.bssid, link.bssid],
+    ...multiLinkRows(link),
     [L.interface, link.interface],
     [L.band, link.band === null ? null : { text: bandLabel(link.band), cls: "band-value" }],
     [L.channel, link.channel, link.channel_source
@@ -3689,7 +3798,9 @@ function renderLinkFields() {
     dt.textContent = label;
     const dd = document.createElement("dd");
     const cell = (value !== null && typeof value === "object") ? value : { text: value };
-    if (cell.text === null || cell.text === undefined) {
+    if (cell.lines) {
+      for (const text of cell.lines) dd.appendChild(document.createElement("div")).textContent = text;
+    } else if (cell.text === null || cell.text === undefined) {
       dd.textContent = t("cell.unknown");
       dd.classList.add("none");
     } else {
@@ -3709,22 +3820,27 @@ function renderRssiTitle() {
     + (linkTimer === null ? t("web.rssi_paused") : "");
 }
 
-function renderRssi(history) {
+function renderRssi(history, reported) {
   renderRssiTitle();
   const svg = el("rssi");
-  const spec = rssiStripSpec(history);
+  const spec = rssiStripSpec(history, reported);
   const facts = timeStripFacts(spec);
 
   // The chart survives a dropout: the minutes before it are still data, and the
   // dropout itself is one of the things worth seeing. But when the whole window
   // is a dropout there is no line to preserve, and a solid block of identical
-  // marks says less than a sentence does.
-  const draws = !facts.empty && !facts.outageOnly;
+  // marks says less than a sentence does. A window of connected samples that
+  // all lack a signal has nothing to draw at all, nor has one of both kinds.
+  const draws = !facts.empty && !facts.outageOnly && !facts.noSignalOnly && !facts.noValue;
   svg.style.display = draws ? "block" : "none";
   el("rssi-empty").hidden = draws;
   el("rssi-empty").textContent = facts.outageOnly
     ? t("web.rssi_all_outage", { seconds: Math.round(facts.outageSpanS), count: facts.outages.length })
-    : t("web.rssi_empty");
+    : facts.noSignalOnly
+      ? t("web.rssi_all_no_signal", { seconds: Math.round(facts.noSignalSpanS) })
+      : facts.noValue
+        ? t("web.rssi_all_no_value", { seconds: Math.round(facts.noValueSpanS) })
+        : t("web.rssi_empty");
   if (draws) chartMount(svg, (width) => drawTimeStrip(svg, width, spec, facts));
   // The legend names only the marks in the window: the scan band, the
   // red no-connection line (the notes under it explain them at length).
@@ -3738,17 +3854,19 @@ function renderRssi(history) {
 }
 
 // The server's history snapshot (ages, oldest first per segment) as the
-// strip's samples: one list, a null for each moment the interface reported
-// no connection, and the scan spans.
-function rssiStripSpec(history) {
+// strip's samples: one list, a null for each moment without a signal - with
+// `connected` where the interface did report a connection - and the scan
+// spans: the program's own and those only the scanner told of (`reported`).
+function rssiStripSpec(history, reported = []) {
   const samples = [];
   for (const segment of history.segments) {
     for (const point of segment) samples.push({ age: point.age_s, dbm: point.signal_dbm });
   }
   for (const outage of history.outages) samples.push({ age: outage.age_s, dbm: null });
+  for (const one of history.no_signal) samples.push({ age: one.age_s, dbm: null, connected: true });
   return {
     windowS: history.window_seconds, gapS: history.gap_seconds, samples,
-    scans: history.scans.map((scan) => ({ age: scan.age_s, endAge: scan.end_age_s, ongoing: scan.ongoing })),
+    scans: [...history.scans, ...reported].map((scan) => ({ age: scan.age_s, endAge: scan.end_age_s, ongoing: scan.ongoing })),
   };
 }
 
@@ -3765,12 +3883,14 @@ function renderLinkNotes(drawn) {
   } else if (ifaces.choice === "none") {
     notes.push({ text: t("web.note_link_none") });
   }
+  if ((LINK.links || []).length > 1) notes.push({ text: t("web.note_link_multi") });
 
   // Every note left here explains a mark that is actually on screen. An
   // explanation of a gap with no gap to look at is just noise between the
   // reader and the ones that matter.
   if (drawn.gapCount) notes.push({ text: t("web.note_gap") });
-  if (drawn.outages.length) notes.push({ text: t("web.note_outage") });
+  if (drawn.outages.length && !drawn.noValue) notes.push({ text: t("web.note_outage") });
+  if (drawn.noSignal.length && !drawn.noSignalOnly && !drawn.noValue) notes.push({ text: t("web.note_no_signal") });
 
   for (const note of notes) {
     const p = document.createElement("p");
@@ -3802,8 +3922,9 @@ function renderRssiNotes(drawn, ifaces, isMock) {
 // --- table -----------------------------------------------------------------
 
 const COLUMNS = [
-  { key: "ssid", label: t("table.header.ssid"), cell: (n) => n.hidden
-      ? { text: t("cell.hidden"), cls: "hiddenssid" } : { text: n.ssid ?? t("cell.unknown") } },
+  { key: "ssid", label: t("table.header.ssid"), cell: (n, ages, heard) => n.hidden
+      ? { text: t("cell.hidden"), cls: "hiddenssid" } : {
+      text: n.ssid ?? t("cell.unknown"), title: noNameNote(n, heard) } },
   { key: "bssid", label: t("table.header.bssid"), cell: (n) => ({ text: n.bssid }) },
   { key: "band", label: t("table.header.band"),
     cell: (n) => ({ text: bandLabel(n.band), cls: "band-value" }) },
@@ -3821,17 +3942,74 @@ const COLUMNS = [
     cell: (n) => ({ text: n.center_freq_mhz ?? t("cell.unknown") }) },
   { key: "signal_dbm", label: t("table.header.signal"), num: true,
     cell: (n) => ({ text: n.signal_dbm ?? t("cell.unknown") }) },
-  { key: "security", label: t("table.header.security"), cell: (n) => ({
+  { key: "age_s", label: t("table.header.age"), num: true, cell: (n, ages) => {
+      const age = ages.get(n);
+      return { text: ageText(age), tag: age && age.old ? t("web.old_entry_tag") : null };
+    } },
+  { key: "security", label: t("table.header.security"), cell: (n, ages, heard) => ({
       text: n.security ?? (n.encrypted ? t("cell.encrypted_unknown") : t("cell.unknown")),
-      title: n.security === null && n.encrypted ? t("web.title_security_unknown") : null }) },
-  { key: "generation", label: t("table.header.generation"), cell: (n) => ({
+      // "no security IE is present" is said only of a scan that looked for one,
+      // and the incomplete list is the reason only when it has no RSN element.
+      title: n.security !== null ? null
+        : heard && heard.incomplete && n.mfp === undefined ? t("web.title_security_incomplete")
+        : n.encrypted && n.mfp === "no_rsn" ? t("web.title_security_unknown") : null }) },
+  { key: "generation", label: t("table.header.generation"), cell: (n, ages, heard) => ({
       text: n.generation === null
         ? t("cell.unknown") : t("cell.generation", { generation: n.generation }),
-      title: describeGenerationBasis(n.generation_basis) }) },
+      // A scan that had the whole list says yes or no about both.
+      title: n.generation === null && heard && heard.incomplete ? t("web.title_generation_incomplete")
+        : describeGenerationBasis(n.generation_basis, n.mfp !== undefined && n.wps !== undefined) }) },
 ];
+
+// An age as the server wrote it ({ unit, count }), in words; null: unknown.
+function ageText(age) {
+  if (!age) return t("cell.unknown");
+  return age.unit === "minutes"
+    ? t("cell.age_minutes", { minutes: age.count }) : t("cell.age_seconds", { seconds: age.count });
+}
+
+// Network -> its age and whether it is old, for one scan. Both are the
+// server's (`ages`, glimta/core/scan_age.py): the page has no threshold.
+function scanAges(scan) {
+  const entries = scan.ages ? scan.ages.entries : [];
+  return new Map(scan.networks.map((network, i) => [network, entries[i] ?? null]));
+}
+
+// Network -> what is known of its element list, for one scan: the server's
+// `elements`, null where it knows nothing of the list.
+function scanElements(scan) {
+  const entries = scan.elements || [];
+  return new Map(scan.networks.map((network, i) => [network, entries[i] ?? null]));
+}
+
+// Why a network's name is unknown, where the scan knows it: the network sent
+// none. null for a name, for a hidden network and for any other reason.
+function noNameNote(network, heard) {
+  return !network.hidden && network.ssid === null && heard && heard.no_name ? t("web.title_no_name_sent") : null;
+}
+
+// Whether the reader can ask for a new scan where `scan` is shown. Rescan
+// replaces the scan the page itself shows (DATA) and no other, and a mode
+// that never scans hides the button (LIVE_ONLY).
+function offersRescan(scan) {
+  return scan === DATA && !el("rescan").hidden;
+}
+
+// The note above a networks table when most of the scan's entries are old.
+// It says to rescan only where that is offered.
+function renderScanAgeNote(note, scan) {
+  note.hidden = !(scan.ages && scan.ages.mostly_old);
+  if (note.hidden) { note.textContent = ""; return; }
+  const age = ageText(scan.ages.old_after);
+  note.textContent = offersRescan(scan)
+    ? t("web.scan_mostly_old", { age }) : t("web.scan_mostly_old_no_rescan", { age });
+}
 
 function renderTable() {
   el("table-title").textContent = t("web.table_title");
+  renderScanAgeNote(el("scan-age-note"), DATA);
+  TABLE_STATE.ages = scanAges(DATA);
+  TABLE_STATE.elements = scanElements(DATA);
   renderNetworksTable(el("table"), DATA.networks, TABLE_STATE);
 }
 
@@ -3839,9 +4017,13 @@ function renderTable() {
 // made if it has none) from `networks`, by `state`: { sortKey, sortDir,
 // band (the filter, "" for all), limit (rows shown before a "show all"
 // toggle, null for no limit), showAll, view (whose hues colour the swatches
-// and whose hover a row joins) }. A header click re-sorts through the same
-// state. Reads no page global.
+// and whose hover a row joins), ages (scanAges of the scan the networks are
+// from; without it every age reads as unknown), elements (scanElements of
+// the same scan; without it no unknown value says why) }. A header click re-sorts
+// through the same state. Reads no page global.
 function renderNetworksTable(table, networks, state) {
+  const ages = state.ages || new Map();
+  const elements = state.elements || new Map();
   const head = table.tHead ? table.tHead.rows[0] : table.createTHead().insertRow();
   head.textContent = "";
   for (const column of COLUMNS) {
@@ -3880,7 +4062,7 @@ function renderNetworksTable(table, networks, state) {
     tr.addEventListener("mouseleave", () => highlight(null, state.view));
     for (const column of COLUMNS) {
       const td = document.createElement("td");
-      const cell = column.cell(network);
+      const cell = column.cell(network, ages, elements.get(network));
       if (column.num) td.classList.add("num");
       if (cell.cls) td.classList.add(cell.cls);
       if (cell.title) td.title = cell.title;
@@ -3893,6 +4075,14 @@ function renderNetworksTable(table, networks, state) {
       const text = String(cell.text);
       td.appendChild(document.createTextNode(text));
       if (text === t("cell.unknown")) td.classList.add("none");
+      if (cell.tag) {
+        const tag = document.createElement("span");
+        tag.className = "tag";
+        tag.textContent = cell.tag;
+        // A real space: a card of the AI analysis page takes a tag's margin
+        // away, and copied or read aloud there is no margin at all.
+        td.append(" ", tag);
+      }
       tr.appendChild(td);
     }
     body.appendChild(tr);
@@ -4018,16 +4208,26 @@ function vendorFamilyTints(rows) {
 
 // The tooltip on the vendor cell - same "code, not a sentence, look up the
 // wording" pattern as describeGenerationBasis / the centre-source tooltip.
-function describeVendorBasis(basis) {
-  if (!basis) return null;
-  return t("web.vendor_basis." + basis);
+// A row with no vendor whose address has an OUI (the locally administered
+// bit is clear) is not the "no OUI to read" case. In a scan made here the
+// registry was asked and had no answer; an opened file just does not say.
+function describeVendorBasis(row) {
+  const nobody = row.vendor === null || row.vendor === undefined;
+  if (nobody && hasOui(row.bssid)) return HISTORY_MODE ? t("web.vendor_not_recorded") : t("web.vendor_unlisted");
+  return row.vendor_basis ? t("web.vendor_basis." + row.vendor_basis) : null;
+}
+
+function hasOui(bssid) {
+  const first = parseInt(String(bssid).slice(0, 2), 16);
+  return !Number.isNaN(first) && (first & 2) === 0;
 }
 
 // group-by-bssid, not an assumption of 1:1. Today the scan yields one Network
 // per BSSID so each group has one SSID, but a BSSID that appeared twice with
 // different SSIDs would land both bullets on one row. First entry wins for the
-// per-BSSID fields - this is a group, not a merge.
-function groupByBssid(networks) {
+// per-BSSID fields - this is a group, not a merge. `elements` is scanElements'
+// map of the scan the networks are from.
+function groupByBssid(networks, elements) {
   const groups = new Map();
   for (const n of networks) {
     let g = groups.get(n.bssid);
@@ -4039,7 +4239,7 @@ function groupByBssid(networks) {
       };
       groups.set(n.bssid, g);
     }
-    g.ssids.push({ ssid: n.ssid, hidden: n.hidden });
+    g.ssids.push({ ssid: n.ssid, hidden: n.hidden, note: noNameNote(n, elements.get(n)) });
   }
   return [...groups.values()];
 }
@@ -4079,7 +4279,8 @@ function renderVendorTable() {
   }
 
   const rows = groupByBssid(
-    DATA.networks.filter((n) => !TABLE_STATE.band || n.band === TABLE_STATE.band)
+    DATA.networks.filter((n) => !TABLE_STATE.band || n.band === TABLE_STATE.band),
+    scanElements(DATA)
   ).sort((a, b) => a.bssid.localeCompare(b.bssid));
   const tints = vendorFamilyTints(rows);
 
@@ -4102,7 +4303,7 @@ function renderVendorTable() {
     } else {
       vendorTd.textContent = row.vendor;
     }
-    const basisTip = describeVendorBasis(row.vendor_basis);
+    const basisTip = describeVendorBasis(row);
     if (basisTip) vendorTd.title = basisTip;
     tr.appendChild(vendorTd);
 
@@ -4121,6 +4322,7 @@ function renderVendorTable() {
       } else if (s.ssid === null || s.ssid === undefined || s.ssid === "") {
         label.className = "none";
         label.textContent = t("cell.unknown");
+        if (s.note) label.title = s.note;
       } else {
         label.textContent = s.ssid;
       }
@@ -4136,7 +4338,8 @@ function renderVendorTable() {
 }
 
 function compare(a, b, state) {
-  const x = a[state.sortKey], y = b[state.sortKey];
+  // A field the record leaves out (age_s) is as unknown as a null one.
+  const x = a[state.sortKey] ?? null, y = b[state.sortKey] ?? null;
   // Unknown values always sort last, whichever direction is active.
   if (x === null && y === null) return a.bssid.localeCompare(b.bssid);
   if (x === null) return 1;
@@ -4612,28 +4815,60 @@ function autoscanBusyText(owner) {
 
 // --- permanent scan authorisation -------------------------------------------
 //
-// Offered once, at Start, only while no grant exists yet.
+// Offered once, at Start, only while no grant exists yet - and only where a
+// scan would ask for authorisation and a grant would stop that.
 // Declining just hides the offer for the rest of THIS page load - an
 // in-memory flag on the binding that was declined (bindAuthorizeOffer
 // below), never persisted - so a later Start (or a fresh page load) may ask
 // again. Never on page load itself, and never from a settings screen: there
 // isn't one, and asking on every launch would prompt people who never scan.
 
+// Whether a grant is worth offering, from GET /api/authorize's answer: the
+// route a scan would take asks for authorisation (anything but "none" - the
+// set of values is open), it has a permanent grant to give, and polkit
+// confirmed none is held. Strict === false on `active`: null (polkit could
+// not be asked) offers nothing, the page claims no state it could not verify.
+// An answer without `authorisation` (a server that sent `active` alone) is
+// read by `active` alone, so a short answer is not taken for an error.
+function grantWorthOffering(status) {
+  if (!status) return false;
+  if (!("authorisation" in status)) return status.active === false;
+  return status.authorisation !== "none" && status.can_grant === true && status.active === false;
+}
+
+// Whether there is a grant to withdraw: `can_revoke`, or for an answer without
+// it, a confirmed `active`. Whatever the route - a grant made earlier can be
+// withdrawn while scans ask for nothing.
+function grantWorthRevoking(status) {
+  if (!status) return false;
+  if (!("can_revoke" in status)) return status.active === true;
+  return status.can_revoke === true;
+}
+
+// GET /api/authorize for the card that is selected (selectedInterface): the
+// route a scan would take, and so whether a grant would help, is the
+// selected card's. With no card selected the request names none, and the
+// server answers for the card it would use.
+function authorizeStatusUrl() {
+  const card = selectedInterface();
+  return card ? "/api/authorize?interface=" + encodeURIComponent(card) : "/api/authorize";
+}
+
 async function refreshAuthorizeStatus() {
   // Best-effort: on a network hiccup, leave the footer link exactly as it
   // was rather than guessing. It is re-checked on every grant/revoke anyway.
   //
   // status.active is true / false / null (server could not ask polkit
-  // either - see api_authorize_status). Both comparisons are strict: only
-  // a confirmed grant shows the revoke line, only a confirmed "no rule"
-  // shows the grant line, and null shows neither - the footer never
-  // claims a state it could not verify (symmetric, not invented).
+  // either - see api_authorize_status). Only a confirmed grant shows the
+  // revoke line, only a confirmed "no rule" on a route a grant would help
+  // shows the grant line, and null shows neither - the footer never claims
+  // a state it could not verify.
   try {
-    const response = await fetch("/api/authorize");
+    const response = await fetch(authorizeStatusUrl());
     if (!response.ok) return;
     const status = await response.json();
-    el("footer-authorize-revoke").hidden = status.active !== true;
-    el("footer-authorize-grant").hidden = status.active !== false;
+    el("footer-authorize-revoke").hidden = !grantWorthRevoking(status);
+    el("footer-authorize-grant").hidden = !grantWorthOffering(status);
   } catch (err) {
     /* leave the footer link as it was */
   }
@@ -4705,12 +4940,14 @@ function bindAuthorizeOffer(target) {
     if (maybeOffer.declined) return true;
     let status;
     try {
-      const response = await fetch("/api/authorize");
+      const response = await fetch(authorizeStatusUrl());
       status = response.ok ? await response.json() : null;
     } catch (err) {
       status = null;
     }
-    // Strict === false: the offer appears ONLY for a CONFIRMED "not granted".
+    // grantWorthOffering: the offer appears ONLY where a scan would ask for
+    // authorisation, a grant would stop that, and "not granted" is
+    // CONFIRMED. A route that asks nothing (NetworkManager) starts as normal.
     // status.active === null means polkit could not be asked at all (pkcheck
     // missing, /proc unreadable, one of its own error exits - see
     // glimta/core/authorize.py:is_authorised) - Glimta does not know there is
@@ -4718,7 +4955,7 @@ function bindAuthorizeOffer(target) {
     // confirmed grant. Offering "authorise this" on top of an unexplained
     // "cannot tell" would raise a question about the account's own state that
     // this code is in no position to answer.
-    if (status && status.active === false) {
+    if (grantWorthOffering(status)) {
       open();
       return false;
     }
@@ -4778,7 +5015,7 @@ async function authorizeCommand(action, errorId) {
 // which never scans, hides it (bootHistory).
 const LIVE_ONLY = [
   "rescan", "autoscan", "link", "panels", "legend", "unplaced",
-  "payload", "vendor", "table", "table-title",
+  "payload", "vendor", "table", "table-title", "scan-age-note",
 ];
 
 function bootHistory() {
@@ -4821,7 +5058,7 @@ function showHistoryList() {
   SCRUB = null;
   el("history-selected").hidden = true;
   el("history-scrub").hidden = true;
-  for (const id of ["panels", "legend", "unplaced", "table-title", "table", "vendor"]) el(id).hidden = true;
+  for (const id of ["panels", "legend", "unplaced", "table-title", "scan-age-note", "table", "vendor"]) el(id).hidden = true;
   el("history").hidden = false;
   const ref = historyOpenRef;
   historyOpenRef = null;
@@ -6152,7 +6389,7 @@ function _summaryApRow(ap) {
     span.textContent = t("cell.hidden");
     nameCell.appendChild(span);
   } else {
-    nameCell.appendChild(document.createTextNode(ap.ssid || t("cell.hidden")));
+    nameCell.appendChild(document.createTextNode(ap.ssid || t("cell.unknown")));
   }
   // A single hidden/named label would be a small lie for the snapshot that
   // disagreed with it - say so rather than silently pick the latest one
@@ -6262,7 +6499,7 @@ function _formatSpanMinutes(totalMinutes) {
 function _connectionText(connection) {
   if (connection === null || connection === undefined) return t("cell.unknown");
   if (!connection.connected) return t("web.snapshots_not_connected");
-  return connection.ssid || connection.bssid || t("cell.unknown");
+  return connection.ssid || connection.bssid || (connection.link_bssids || []).join(", ") || t("cell.unknown");
 }
 
 // `mark`: the snapshot a link asked to mark in the sources (#/snapshots/...).
@@ -6322,7 +6559,10 @@ function renderSnapshotSummary(data, mark = null) {
     tr.appendChild(startedCell);
     tr.appendChild(_cell(source.source_platform));
     tr.appendChild(_cell(source.device_label || t("cell.unknown")));
-    tr.appendChild(_cell(source.interface || t("cell.unknown")));
+    const cardCell = _cell(source.interface || t("cell.unknown"));
+    const labelNote = cardLabelNote(source.interface);
+    if (labelNote) cardCell.title = labelNote;
+    tr.appendChild(cardCell);
     tr.appendChild(_cell(_connectionText(source.connection_start)));
     tr.appendChild(_cell(String(source.scan_count), "num"));
     if (mark && source.snapshot_id === mark) tr.classList.add("hl");
@@ -7651,7 +7891,9 @@ function renderWalktestSampling(w) {
 // Three states, never a stale one: null before the first sample (blank),
 // a disconnected sample (the plain sentence), a connected one (network,
 // band + channel, signal, rates - ssid falls back to the bssid for a
-// hidden network; a rate iw did not print is left out, not zeroed).
+// network without a name; a rate iw did not print is left out, not zeroed).
+// A multi-link connection with several links has no one band and channel: the
+// sample has link_bands instead, and the line names those.
 function renderWalktestLiveLine(sample) {
   const line = el("walktests-live");
   if (!sample) {
@@ -7664,8 +7906,11 @@ function renderWalktestLiveLine(sample) {
   }
   // channel / rx_mbit / tx_mbit come from status (the server's own formula
   // and the sample's own rates) - nothing is derived on the page.
-  const parts = [t("web.walktest_connected_to", {
-    ssid: sample.ssid || hiddenNameText(sample.bssid),
+  const ssid = sample.ssid || namelessText(sample.bssid, sample.hidden);
+  const parts = [sample.link_bands ? t("web.walktest_connected_to_multi", {
+    ssid, bands: sample.link_bands.map(bandLabel).join(", ") || t("cell.unknown"),
+  }) : t("web.walktest_connected_to", {
+    ssid,
     band: walktestBandLabel(sample.freq_mhz),
     ch: sample.channel === null || sample.channel === undefined ? t("cell.unknown") : sample.channel,
   })];
@@ -7682,9 +7927,12 @@ function renderWalktestLiveLine(sample) {
 
 // --- the last-60-seconds strip: kept from the polls, no second request ---
 
+// Nothing is kept of a poll before the first sample: that is no measurement.
 function walktestPushStrip(sample, nowMs) {
-  const dbm = sample && sample.connected ? sample.signal_dbm : null;
-  walktestStrip.push({ at_ms: nowMs, dbm: dbm === undefined ? null : dbm });
+  if (sample) {
+    const dbm = sample.connected ? sample.signal_dbm : null;
+    walktestStrip.push({ at_ms: nowMs, dbm: dbm === undefined ? null : dbm, connected: sample.connected });
+  }
   const cutoff = nowMs - WALKTEST_STRIP_S * 1000;
   walktestStrip = walktestStrip.filter((p) => p.at_ms >= cutoff);
   return walktestStrip;
@@ -7710,11 +7958,13 @@ function walktestY(plot, dbm, axis) {
 }
 
 // Polylines split wherever a point is null - a gap is a moment with no
-// connection, never bridged. `xOf` maps a point's time to an x. When
-// `collect` is given, every point (gaps included) is recorded for the
-// hover label: {x, y, t, dbm, area}.
-function walktestDrawLine(parent, points, xOf, plot, color, collect, area, axis) {
-  let run = [];
+// connection or no signal value, never bridged - and across the series' `gaps`,
+// the times without samples (the server's list, by the Live chart's rule).
+// `xOf` maps a point's time to an x. When `collect` is given, every point (gaps
+// included) is recorded for the hover label: {x, y, t, dbm, connected, area}.
+function walktestDrawLine(parent, series, xOf, plot, color, collect, area, axis) {
+  const holes = series.gaps || [];
+  let run = [], before = null;
   const flush = () => {
     if (run.length === 1) {
       svgEl("circle", { cx: run[0][0], cy: run[0][1], r: 2.2, fill: color }, parent);
@@ -7725,9 +7975,11 @@ function walktestDrawLine(parent, points, xOf, plot, color, collect, area, axis)
     }
     run = [];
   };
-  for (const [tv, dbm] of points) {
+  for (const [tv, dbm, connected] of series.points) {
+    if (before !== null && holes.some(([from, to]) => from >= before && to <= tv)) flush();
+    before = tv;
     const gap = dbm === null || dbm === undefined;
-    if (collect) collect.push({ x: xOf(tv), y: gap ? null : walktestY(plot, dbm, axis), t: tv, dbm: gap ? null : dbm, area });
+    if (collect) collect.push({ x: xOf(tv), y: gap ? null : walktestY(plot, dbm, axis), t: tv, dbm: gap ? null : dbm, connected, area });
     if (gap) { flush(); continue; }
     run.push([xOf(tv).toFixed(1), walktestY(plot, dbm, axis).toFixed(1)]);
   }
@@ -7746,7 +7998,8 @@ function walktestHoverLabel(points, x, withArea) {
     if (Math.abs(point.x - x) < Math.abs(best.x - x)) best = point;
   }
   const params = { t: walktestClock(best.t), dbm: best.dbm, area: withArea ? (best.area || "") : "" };
-  let text = best.dbm === null ? t("web.walktest_hover_gap", params) : t("web.walktest_hover", params);
+  let text = best.dbm !== null ? t("web.walktest_hover", params)
+    : best.connected ? t("web.walktest_hover_no_signal", params) : t("web.walktest_hover_gap", params);
   if (!withArea) text = text.replace(/\s*·\s*$/, "");  // "{area}" was empty: drop the trailing separator
   return { point: best, text };
 }
@@ -7806,7 +8059,7 @@ function renderWalktestStrip(points, nowMs) {
   if (!points.length) return;
   const spec = {
     windowS: WALKTEST_STRIP_S, gapS: WALKTEST_STRIP_GAP_S, scans: [],
-    samples: points.map((p) => ({ age: (nowMs - p.at_ms) / 1000, dbm: p.dbm })),
+    samples: points.map((p) => ({ age: (nowMs - p.at_ms) / 1000, dbm: p.dbm, connected: p.connected })),
   };
   const facts = timeStripFacts(spec);
   chartMount(svg, (width) => drawTimeStrip(svg, width, spec, facts));
@@ -7972,6 +8225,7 @@ async function showWalktestEnd(siteId, walktestId, opts) {
   document.querySelector("#walktests-end-table thead tr").textContent = "";
   document.querySelector("#walktests-end-table tbody").textContent = "";
   el("walktests-site-chart").style.display = "none";
+  el("walktests-site-gap-note").hidden = true;
   if (!walktestId) {
     el("walktests-end-meta").textContent = "";
     return;
@@ -7997,7 +8251,7 @@ function walktestNetworkCell(report) {
   }
   const top = nets[0];
   appendWithName(td, t("web.walktest_net_cell", { ssid: nameMarker(), band: bandMarker() }),
-    networkNameNodes(top.ssid, top.bssid), bandNode(top.band));
+    networkNameNodes(top.ssid, top.bssid, top.hidden), bandNode(top.band));
   const ch = document.createElement("span");
   ch.className = "meta";
   ch.textContent = " " + t("web.walktest_net_ch", { ch: top.channel === null ? t("cell.unknown") : top.channel });
@@ -8081,6 +8335,7 @@ function renderWalktestEnd(body) {
     + (early ? t("web.walktest_site_meta_early", facts) : t("web.walktest_site_meta", facts));
 
   renderWalktestSiteChart(body, el("walktests-site-chart"), el("walktests-site-legend"), walktestAreaName);
+  walktestGapNote(el("walktests-site-gap-note"), walktestDoneAreas(body).map((area) => area.report));
   // The note under the table describes the Surroundings column, which
   // differs by capture_mode - one per test, every area shares it. The
   // snapshot's scan count comes from any closed area's own surroundings.
@@ -8149,10 +8404,12 @@ function renderWalktestEnd(body) {
     tr.appendChild(worst);
     tr.appendChild(_cell(walktestNum(r.rate.tx_mbit_mean), "num"));
     tr.appendChild(_cell(walktestNum(r.reliability.tx_retries_per_min), "num"));
-    const drops = _cell(String(r.connection.drops.count), "num");
+    const drops = _cell(walktestNum(r.connection.drops.count), "num");
     if (r.connection.drops.count > 0) drops.classList.add("bad");
     tr.appendChild(drops);
-    tr.appendChild(_cell(String(r.events.filter((e) => e.kind === "roam").length), "num"));
+    // An area without a sample was not watched: no count of either, not 0.
+    const roams = r.connection.drops.count === null ? null : r.events.filter((e) => e.kind === "roam").length;
+    tr.appendChild(_cell(walktestNum(roams), "num"));
     const sur = walktestSurroundingsCell(body, area);
     // A real link to the area's Surroundings panel - the cell is coloured,
     // and people click coloured things. The row click still opens the
@@ -8231,7 +8488,7 @@ function drawWalktestSiteChart(svg, body, areas, width, legend, nameOf) {
     name.textContent = area.area_name || nameOf(area.area_id);
     const xOf = (tv) => x + w * Math.min(tv, duration) / duration;
     walktestDrawEvents(svg, area.report.events, xOf, plot, false);
-    walktestDrawLine(svg, area.report.signal_series.points, xOf, plot, color, hoverPoints,
+    walktestDrawLine(svg, area.report.signal_series, xOf, plot, color, hoverPoints,
       area.area_name || nameOf(area.area_id), axis);
     // The band's start and end times; the end is dropped when the band is
     // too narrow for both.
@@ -8270,6 +8527,23 @@ function walktestLegend(box, kinds) {
   }
 }
 
+// The note under a chart's legend, only while the chart of these areas has a
+// gap that no mark explains: a connected sample without a signal value, or a
+// time without samples that is not inside a drop. A drop has its own mark; a
+// loss during a scan has none and is not what the note says, so it does not
+// bring the note.
+function walktestGapNote(box, reports) {
+  // A drop lasts until the next connected sample, so a time without samples
+  // that begins in one ends in it.
+  const inDrop = (r, from) => (r.events || []).some((e) =>
+    e.kind === "drop" && e.t_s <= from && from < e.t_s + (e.duration_s || 0));
+  const gap = reports.some((r) => r.signal_series.points.some(([, dbm, connected]) =>
+    (dbm === null || dbm === undefined) && connected === true)
+    || (r.signal_series.gaps || []).some(([from]) => !inDrop(r, from)));
+  box.textContent = gap ? t("web.walktest_gap_note") : "";
+  box.hidden = !gap;
+}
+
 // Event marks: a roam is an accent dashed line, a reconnect a warn dashed
 // line, a drop a half-transparent bad rectangle over its seconds. Labels
 // only on the area chart (screen 7); the site chart just marks.
@@ -8288,9 +8562,12 @@ function walktestDrawEvents(svg, events, xOf, plot, withLabels) {
     const color = event.kind === "roam" ? "var(--accent)" : "var(--warn)";
     svgEl("line", { x1: x0, x2: x0, y1: plot.y, y2: plot.y + plot.h, stroke: color, "stroke-dasharray": "4 3", class: "walktest-ev-" + event.kind }, svg);
     if (withLabels) {
-      walktestEventLabel(svg, x0, x0, plot, color, event.kind === "roam"
+      // The words for a multi-link access point are longer than a narrow plot:
+      // the mark then says only what happened, the events table says where.
+      const named = event.kind === "roam" && !event.from_mld_address && !event.to_mld_address;
+      walktestEventLabel(svg, x0, x0, plot, color, named
         ? t("web.walktest_chart_roam", { from: walktestShortBssid(event.from_bssid), to: walktestShortBssid(event.to_bssid) })
-        : t("web.walktest_ev_reconnect"));
+        : event.kind === "roam" ? t("web.walktest_ev_roam") : t("web.walktest_ev_reconnect"));
     }
   }
 }
@@ -8314,6 +8591,21 @@ function walktestEventLabel(svg, x0, x1, plot, color, label) {
 
 function walktestShortBssid(bssid) {
   return bssid ? bssid.split(":").slice(-2).join(":") : t("cell.unknown");
+}
+
+// The access point of an event, or of one side of it ("from_", "to_"). A
+// multi-link connection with several links names none of them: it goes by the
+// words for one and the tail of the connection's own address, which tells two
+// such access points apart and stays the same when the links change.
+function walktestEventAp(event, side) {
+  const bssid = event[side + "bssid"];
+  const whole = event[side + "mld_address"];
+  return !bssid && whole ? t("web.walktest_ev_multi_ap", { tail: walktestShortBssid(whole) }) : walktestShortBssid(bssid);
+}
+
+// The BSSIDs in place of the one a multi-link network with several links has not.
+function walktestNetLinks(net) {
+  return t("web.walktest_net_meta_multi", { links: (net.link_bssids || []).join(", ") || t("cell.unknown") });
 }
 
 
@@ -8408,18 +8700,20 @@ function renderWalktestArea(body, areaId) {
   // panel 1: connection
   const nets = r.connection.networks;
   const top = nets[0];
-  el("walktests-area-net").replaceChildren(top ? networkNameNodes(top.ssid, top.bssid) : t("cell.unknown"));
-  el("walktests-area-net-meta").textContent = top
+  el("walktests-area-net").replaceChildren(top ? networkNameNodes(top.ssid, top.bssid, top.hidden) : t("cell.unknown"));
+  const several = (net) => Boolean(net.mld_address && !net.bssid);
+  el("walktests-area-net-meta").textContent = top && several(top) ? walktestNetLinks(top) : top
     ? t("web.walktest_net_meta", { band: bandLabel(top.band), ch: top.channel === null ? t("cell.unknown") : top.channel, bssid: top.bssid }) : "";
   const list = el("walktests-area-net-list");
   list.textContent = "";
   if (nets.length > 1) {
     for (const net of nets) {
       const line = document.createElement("div");
-      // The row already names the BSSID after the name, so a hidden network
-      // puts only the word in the name's place (the BSSID is not said twice).
-      appendWithName(line, t("web.walktest_net_row", { ssid: nameMarker(), bssid: net.bssid, share: Math.round((net.share || 0) * 100) }),
-        net.ssid ? document.createTextNode(net.ssid) : hiddenWordNode());
+      // The row already names the BSSID after the name, so a network without
+      // one has only the word for hidden or the unknown sign in the name's
+      // place (the BSSID is not said twice).
+      appendWithName(line, t("web.walktest_net_row", { ssid: nameMarker(), bssid: several(net) ? walktestNetLinks(net) : net.bssid, share: Math.round((net.share || 0) * 100) }),
+        net.ssid || net.hidden !== true ? document.createTextNode(net.ssid || t("cell.unknown")) : hiddenWordNode());
       list.appendChild(line);
     }
   }
@@ -8429,15 +8723,32 @@ function renderWalktestArea(body, areaId) {
   const drops = r.connection.drops;
   el("walktests-area-drops").textContent = drops.count
     ? t("web.walktest_drops", { count: drops.count, n: drops.count, s: walktestNum(drops.disconnected_s) }) : "";
+  // What was taken while the card was scanning is counted apart from the rest.
+  const scanned = r.connection.during_scan || {};
+  const apart = [
+    scanned.samples > 0 ? t("web.walktest_during_scan_samples", { count: scanned.samples, n: scanned.samples }) : null,
+    scanned.drops > 0 ? t("web.walktest_during_scan_drops", { count: scanned.drops, n: scanned.drops }) : null,
+  ].filter((line) => line);
+  el("walktests-area-during-scan").replaceChildren(...apart.map((line) => {
+    const node = document.createElement("div");
+    node.textContent = line;
+    return node;
+  }));
+  el("walktests-area-during-scan").hidden = !apart.length;
 
   renderWalktestAreaChart(r, el("walktests-area-chart"), el("walktests-area-legend"));
+  walktestGapNote(el("walktests-area-gap-note"), [r]);
 
   const sig = el("walktests-fields-signal");
   sig.textContent = "";
-  walktestField(sig, t("web.walktest_f_mean"), r.signal.mean_dbm === null ? t("cell.unknown") : t("web.walktest_v_dbm", { v: r.signal.mean_dbm }));
+  walktestField(sig, t("web.walktest_f_mean"), r.signal.mean_dbm === null ? t("cell.unknown") : t("web.walktest_v_dbm", { v: r.signal.mean_dbm }),
+    r.signal.unknown_count ? t("web.walktest_no_signal_samples", { count: r.signal.unknown_count, n: r.signal.unknown_count }) : "");
   walktestField(sig, t("web.walktest_f_range"), r.signal.min_dbm === null ? t("cell.unknown") : t("web.walktest_v_range", { min: r.signal.min_dbm, max: r.signal.max_dbm }));
-  const pct = r.connection.duration_s ? Math.round(100 * r.signal.below_threshold_s / r.connection.duration_s) : 0;
-  walktestField(sig, t("web.walktest_f_below", { t: r.signal.threshold_dbm }), t("web.walktest_v_s", { s: r.signal.below_threshold_s }), t("web.walktest_v_pct", { pct }));
+  // A share of the time that has a signal; with none there is nothing to say.
+  const measured = r.signal.measured_s;
+  walktestField(sig, t("web.walktest_f_below", { t: r.signal.threshold_dbm }),
+    measured ? t("web.walktest_v_s", { s: r.signal.below_threshold_s }) : t("cell.unknown"),
+    measured ? t("web.walktest_v_pct", { pct: Math.round(100 * r.signal.below_threshold_s / measured) }) : "");
 
   const rate = el("walktests-fields-rate");
   rate.textContent = "";
@@ -8448,10 +8759,12 @@ function renderWalktestArea(body, areaId) {
 
   const rel = el("walktests-fields-reliability");
   rel.textContent = "";
-  walktestField(rel, t("web.walktest_f_retries"), t("web.walktest_v_plus", { d: r.reliability.tx_retries_delta }),
+  // null: no two samples could be compared, so there is no count - not a count of 0.
+  const plus = (d) => d === null ? t("cell.unknown") : t("web.walktest_v_plus", { d });
+  walktestField(rel, t("web.walktest_f_retries"), plus(r.reliability.tx_retries_delta),
     walktestPerMin(r.reliability.tx_retries_per_min));
-  walktestField(rel, t("web.walktest_f_failed"), t("web.walktest_v_plus", { d: r.reliability.tx_failed_delta }));
-  walktestField(rel, t("web.walktest_f_beacon"), t("web.walktest_v_plus", { d: r.reliability.beacon_loss_delta }));
+  walktestField(rel, t("web.walktest_f_failed"), plus(r.reliability.tx_failed_delta));
+  walktestField(rel, t("web.walktest_f_beacon"), plus(r.reliability.beacon_loss_delta));
 
   renderWalktestEvents(r.events);
   renderWalktestSurroundings(body, area);
@@ -8491,7 +8804,7 @@ function drawWalktestAreaChart(svg, r, width) {
   const xOf = (tv) => plot.x + plot.w * Math.min(tv, duration) / duration;
   walktestDrawEvents(svg, r.events, xOf, plot, true);
   const hoverPoints = [];
-  walktestDrawLine(svg, points, xOf, plot, "var(--accent)", hoverPoints, null, axis);
+  walktestDrawLine(svg, r.signal_series, xOf, plot, "var(--accent)", hoverPoints, null, axis);
   walktestBindHover(svg, hoverPoints, plot, false);
   const lane = { right: -Infinity };
   chartAxisLabel(grid, plot.x, plot.y + plot.h + 15, "0:00", "start", lane);
@@ -8516,7 +8829,7 @@ function renderWalktestEvents(events) {
     if (event.kind === "roam") {
       tr.appendChild(_cell(t("web.walktest_ev_roam")));
       tr.appendChild(_cell(t("web.walktest_ev_roam_detail", {
-        from: walktestShortBssid(event.from_bssid), to: walktestShortBssid(event.to_bssid),
+        from: walktestEventAp(event, "from_"), to: walktestEventAp(event, "to_"),
         from_dbm: walktestNum(event.from_dbm), to_dbm: walktestNum(event.to_dbm),
       }), "main"));
     } else if (event.kind === "drop") {
@@ -8524,7 +8837,7 @@ function renderWalktestEvents(events) {
       tr.appendChild(_cell(t("web.walktest_ev_drop_detail", { s: walktestNum(event.duration_s) }), "main"));
     } else {
       tr.appendChild(_cell(t("web.walktest_ev_reconnect"), "warn"));
-      tr.appendChild(_cell(t("web.walktest_ev_reconnect_detail", { bssid: walktestShortBssid(event.bssid) }), "main"));
+      tr.appendChild(_cell(t("web.walktest_ev_reconnect_detail", { bssid: walktestEventAp(event, "") }), "main"));
     }
     tbody.appendChild(tr);
   }
@@ -8583,16 +8896,10 @@ function renderWalktestSurroundings(body, area) {
   const rows = walktestSurShowAll ? sur.networks : sur.networks.slice(0, WALKTEST_SUR_ROWS);
   for (const net of rows) {
     const tr = document.createElement("tr");
-    // A hidden network has no name to show: its bssid, then the same
-    // "hidden" word the snapshot tables use (cell.hidden, .hiddenssid).
-    const nameCell = _cell(net.ssid || net.bssid, "main");
-    if (!net.ssid) {
-      const hidden = document.createElement("span");
-      hidden.className = "hiddenssid";
-      hidden.textContent = " " + t("cell.hidden");
-      nameCell.appendChild(hidden);
-    }
-    if (top && net.bssid === top.bssid) {
+    const nameCell = _cell("", "main");
+    nameCell.appendChild(networkNameNodes(net.ssid, net.bssid, net.hidden));
+    // Every link of a multi-link connection is the connected network.
+    if (top && (net.bssid === top.bssid || (top.mld_address && net.mld_address === top.mld_address))) {
       const tag = document.createElement("span");
       tag.className = "tag now";
       tag.textContent = t("web.walktest_tag_connected");
@@ -9118,6 +9425,9 @@ function renderLicensePage(view) {
   // gives no AI: a new key replaces this activation.
   const newKey = view.activated && !view.ai;
   el("license-activate").hidden = dev || (view.activated && !newKey);
+  // The placeholder says what an empty device-name field sends, and its
+  // sentence names a Linux device: on any other platform the field has none.
+  el("license-device-name").placeholder = view.platform === "linux" ? t("web.license_device_placeholder") : "";
   if (newKey) {
     el("license-activate-title").textContent = t("web.license_new_key_title");
     el("license-activate-note").textContent = t("web.license_new_key_note");
@@ -9887,11 +10197,16 @@ function hedyDrawScan(holder, scan) {
   const panels = document.createElement("div");
   panels.className = "hedy-panels";
   holder.appendChild(panels);
+  const note = document.createElement("div");
+  note.className = "stale-note";
+  holder.appendChild(note);
+  renderScanAgeNote(note, scan);
   const table = hedyTable(holder);  // under the spectrum
   const view = scanView(holder, table);
   renderSpectrum(panels, scan, view);
   renderNetworksTable(table, scan.networks,
-    { sortKey: "signal_dbm", sortDir: -1, band: "", limit: 10, showAll: false, view });
+    { sortKey: "signal_dbm", sortDir: -1, band: "", limit: 10, showAll: false, view, ages: scanAges(scan),
+      elements: scanElements(scan) });
 }
 
 // A session: how often each AP was in its scans, its signal, whether it is
@@ -9908,7 +10223,7 @@ function hedyDrawSession(holder, data) {
     const tr = document.createElement("tr");
     const name = document.createElement("td");
     name.className = "main";
-    name.appendChild(networkNameNodes(ap.ssid, ap.bssid));
+    name.appendChild(networkNameNodes(ap.ssid, ap.bssid, ap.hidden));
     const range = ap.signal_min_dbm === null ? t("cell.unknown")
       : _signalText(ap.signal_min_dbm) + "/" + _signalText(ap.signal_max_dbm);
     tr.append(name, _cell(ap.seen + "/" + ap.scans, "num"),
@@ -9933,9 +10248,12 @@ function hedyDrawWalktest(holder, data) {
   const svg = svgEl("svg", { class: "hedy-chart" });
   const legend = document.createElement("ul");
   legend.className = "walktest-legend";
-  holder.append(svg, legend);
+  const note = document.createElement("p");
+  note.className = "meta walktest-gap-note";
+  holder.append(svg, legend, note);
   const names = data.area_names || {};
   renderWalktestSiteChart(data.summary, svg, legend, (id) => names[id] || id);
+  walktestGapNote(note, walktestDoneAreas(data.summary).map((area) => area.report));
 }
 
 function hedyBadge(label) {
@@ -9945,6 +10263,13 @@ function hedyBadge(label) {
   badge.className = "tag hedy-badge hedy-badge-" + label;
   badge.textContent = t(key);
   return badge;
+}
+
+// What a card's name of the form "card 1" is, or "" for any other name: the
+// label a saved file has where the card's own name is built from its hardware
+// address (glimta.core.card_label).
+function cardLabelNote(name) {
+  return /^card \d+$/.test(name || "") ? t("web.title_card_label") : "";
 }
 
 // Hedy's words with its access points as labels: text as text, each
@@ -9965,10 +10290,12 @@ function hedyText(node, segments, text) {
       node.appendChild(label);
     } else if (typeof segment.card === "string") {
       // An adapter: its interface name and bands, the bands again as
-      // the tooltip - which is all of them when the name is a long one.
+      // the tooltip - which is all of them when the name is a long one -
+      // and what the name is when a saved file gave the card a label.
       const label = document.createElement("span");
       label.className = "hedy-ap hedy-card";
-      label.title = segment.bands || "";
+      const name = segment.bands ? segment.card.replace(` (${segment.bands})`, "") : segment.card;
+      label.title = [segment.bands, cardLabelNote(name)].filter((v) => v).join("\n");
       label.textContent = segment.card;
       node.appendChild(label);
     } else {

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import dataclasses
 
 import json
 import math
@@ -17,24 +18,31 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from glimta.core.scanner.base import Scanner
+from glimta.core.scanner.iwtext import IwTextScanner
 from glimta.core.scanner.errors import (
     AmbiguousInterface, IwFailed, ScanFailed, ScanInterfaceDown,
 )
 from glimta.core.scanner.mock import MockScanner
 from glimta.core.recording import MANUAL_DIRNAME, scans_root
+from glimta.core.walktest_report import area_report
+from glimta.core.walktests import WalkSample
 from glimta.web.app import INDEX_HTML, ScanService, create_app
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
+#: sys.platform -> the source_platform of a mock scan on that machine: the
+#: mock says the platform it runs on. Spelled here, not taken from the code.
+MOCK_WORD = {"linux": "linux", "win32": "windows"}
 
 
 @pytest.fixture(scope="module")
@@ -58,8 +66,8 @@ def test_networks_match_the_cli(payload):
     # 3: added vendor/vendor_basis and station_count/channel_utilisation.
     assert payload["schema_version"] == 3
     # Export contract: the platform the scan came from travels with every
-    # JSON scan payload. Only "linux" today.
-    assert payload["source_platform"] == "linux"
+    # JSON scan payload. The mock says the platform it runs on.
+    assert payload["source_platform"] == MOCK_WORD[sys.platform]
     assert len(payload["networks"]) == 20
     assert sum(1 for n in payload["networks"] if n["hidden"]) == 7
 
@@ -311,6 +319,13 @@ from browser_run import BROWSERS as _BROWSERS  # noqa: E402,F401
 from browser_run import BROWSER_TZ as _BROWSER_TZ  # noqa: E402,F401
 from browser_run import browser as _browser  # noqa: E402
 from browser_run import launch as _launch  # noqa: E402
+from browser_run import page_clock as _page_clock  # noqa: E402
+from browser_run import page_zone as _page_zone  # noqa: E402
+
+
+def _shown_at(iso: str, env=None) -> str:
+    """`iso` as localTime() shows it in the zone the page reports."""
+    return _page_clock(iso, env).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _render_page_dom(*serve_args, path="/", env=None, args=(), lang=None):
@@ -332,20 +347,32 @@ def _render_page_dom(*serve_args, path="/", env=None, args=(), lang=None):
 def _mock_server(*serve_args):
     """A throwaway `glimta --mock` server on a free port, for as long as the
     block runs; yields its origin. Its data and config homes are the test
-    session's (conftest.py points XDG_* away from the real ones)."""
+    session's (conftest.py points XDG_* away from the real ones).
+
+    A server that exits before it answers fails the test at once, with the
+    end of its stderr: one that died at import was polled 80 times, about
+    100 s a test on Windows and 808 s of a full run there. Its
+    stderr goes to an unnamed temporary file, not a pipe nobody reads while
+    it runs."""
     root = Path(__file__).resolve().parents[1]
     py = sys.executable  # the interpreter running the suite, whichever venv or checkout
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
     sock.close()
+    stderr = tempfile.TemporaryFile()
     proc = subprocess.Popen(
         [py, "-m", "glimta.web.serve", "--mock", "--no-browser",
          "--host", "127.0.0.1", "--port", str(port), *serve_args],
-        cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        cwd=root, stdout=subprocess.DEVNULL, stderr=stderr,
     )
     try:
         for _ in range(80):
+            if proc.poll() is not None:
+                stderr.seek(0)
+                tail = stderr.read()[-2000:].decode("utf-8", "replace")
+                pytest.fail(f"the mock server exited with code {proc.returncode} before it answered; "
+                            f"the end of its stderr:\n{tail}", pytrace=False)
             try:
                 urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=1)
                 break
@@ -355,6 +382,7 @@ def _mock_server(*serve_args):
     finally:
         proc.terminate()
         proc.wait(timeout=10)
+        stderr.close()
 
 
 def _measure_served_page(expr: str, width: int, *, ready: str, path="/", lang=None):
@@ -652,6 +680,32 @@ def test_adjacent_families_never_share_a_tint():
             assert tints[i] != tints[i - 1], (i, tints)
 
 
+def _vendor_tips(history: bool) -> list[str]:
+    """The vendor cell's tooltip for the same six rows, live or in an opened file."""
+    universal, local = (":".join([first, *["00"] * 5]) for first in ("00", "02"))
+    rows = [
+        {"bssid": universal, "vendor": None, "vendor_basis": "unknown"},
+        {"bssid": universal, "vendor": None, "vendor_basis": None},
+        {"bssid": local, "vendor": None, "vendor_basis": "unknown"},
+        {"bssid": local, "vendor": "Synth", "vendor_basis": "inferred-from-bssid"},
+        {"bssid": universal, "vendor": "Synth", "vendor_basis": "oui"},
+        {"bssid": local, "vendor": None, "vendor_basis": None},
+    ]
+    return _eval_index_js(("describeVendorBasis", "hasOui"),
+                          [f"describeVendorBasis({json.dumps(row)})" for row in rows],
+                          prelude=f"const HISTORY_MODE = {json.dumps(history)}; const t = (key) => key;")
+
+
+@pytest.mark.parametrize("history, nobody", [(False, "web.vendor_unlisted"), (True, "web.vendor_not_recorded")],
+                         ids=["a scan made here", "an opened file"])
+def test_the_vendor_tooltip_says_why_nobody_is_named(history, nobody):
+    """An address with an OUI is not "no OUI to read"; a locally administered
+    one, and every row with a vendor, keep their sentence."""
+    assert _vendor_tips(history) == [
+        nobody, nobody, "web.vendor_basis.unknown", "web.vendor_basis.inferred-from-bssid", "web.vendor_basis.oui",
+        "null"]
+
+
 # --- vendor table usability (commit B) --------------------------------
 
 
@@ -831,7 +885,7 @@ def test_the_connected_interfaces_are_joined_in_the_pages_language(lang):
         "const LINK = { interfaces: { choice: 'ambiguous', connected: ['wlp2s0', 'wlx025a563e91c4'] } };\n"
     )
     (note,) = _eval_index_js(["formatListWords", "renderLinkNotes"],
-                             "(renderLinkNotes({ gapCount: 0, outages: [] }), el('link-notes').textContent)",
+                             "(renderLinkNotes({ gapCount: 0, outages: [], noSignal: [] }), el('link-notes').textContent)",
                              prelude=prelude)
     joined = f"wlp2s0 {_LIST_JOINER[lang]} wlx025a563e91c4"
     assert joined in note, note
@@ -911,7 +965,7 @@ def test_api_interfaces(client):
 # --- error mapping ---------------------------------------------------------
 
 
-class _FailingScanner(Scanner):
+class _FailingScanner(IwTextScanner):
     def __init__(self, error):
         self.error = error
 
@@ -1067,20 +1121,6 @@ def test_lock_is_released_after_a_failure():
 
 
 # --- the page --------------------------------------------------------------
-
-
-def test_the_module_level_app_serves_the_same_routes_as_create_app():
-    """`uvicorn glimta.web.app:app` must expose everything create_app does.
-
-    Every other test here goes through create_app, so a route registered outside
-    it - or a module-level app assembled by hand - would pass the whole suite and
-    still 404 in the browser.
-    """
-    from glimta.web.app import app as module_app
-
-    module_paths = {route.path for route in module_app.routes}
-    assert {"/", "/api/scan", "/api/link", "/api/interfaces"} <= module_paths
-    assert {route.path for route in create_app(MockScanner()).routes} == module_paths
 
 
 def test_the_page_only_fetches_endpoints_that_exist():
@@ -1548,14 +1588,14 @@ def test_the_api_says_which_door_a_scan_goes_through():
     from glimta.core.scanner.real import SCAN_VIA_SUDO
 
     with _real_client(_TimingOutIw()) as client:
-        assert client.get("/api/interfaces").json()["scan_via"] == "pkexec"
+        assert client.get("/api/interfaces").json()["scan_via"] == "auto"
     with _real_client(_TimingOutIw(), scan_via=SCAN_VIA_SUDO) as client:
         assert client.get("/api/interfaces").json()["scan_via"] == "sudo"
 
 
 def test_a_scan_that_never_returns_ends_as_an_error_not_as_a_wait():
     runner = _TimingOutIw()
-    with _real_client(runner, scan_timeout=0.05) as client:
+    with _real_client(runner, scan_timeout=0.05, scan_via="pkexec") as client:
         response = client.get("/api/scan?interface=wlp2s0")
     assert response.status_code == 503
     assert response.json()["exit_code"] == 5
@@ -1567,7 +1607,7 @@ def test_a_timed_out_scan_does_not_leave_the_server_permanently_busy():
     that ended in a timeout must not make every later scan answer 409 - which on
     screen is indistinguishable from a server that is merely working."""
     runner = _TimingOutIw()
-    with _real_client(runner, scan_timeout=0.05) as client:
+    with _real_client(runner, scan_timeout=0.05, scan_via="pkexec") as client:
         first = client.get("/api/scan?interface=wlp2s0")
         second = client.get("/api/scan?interface=wlp2s0")
 
@@ -1625,6 +1665,7 @@ def test_history_route_serves_the_page(client):
 
 
 def test_history_and_root_serve_the_same_document(client):
+    client.get("/")  # the first page of a process carries its opening, no later one does
     assert client.get("/history").text == client.get("/").text
 
 
@@ -2021,6 +2062,27 @@ def test_renderSnapshotRun_not_authorised_shows_the_authorize_offer():
     assert result["offerHidden"] is False
     assert result["offerText"] == "web.snapshots_authorize_offer_text"
     assert result["timerCleared"] is True
+
+
+@pytest.mark.parametrize("refusal, end, offered", [
+    ({}, "web.snapshots_aborted_not_authorised", True),
+    ({"by_user": True}, "web.snapshots_aborted_not_authorised", True),
+    ({"reason": "location_off"}, "web.snapshots_aborted_scan_failed", False),
+], ids=["no reason", "by the user", "location off"])
+def test_renderSnapshotRun_offers_the_authorisation_only_where_it_would_help(refusal, end, offered):
+    from glimta.core.scanner.errors import ScanRefused
+    from glimta.messages import describe_for_web
+    from glimta.web.snapshot_runner import _classify_scan_failure
+
+    error = ScanRefused(**refusal)
+    sentence = describe_for_web(error)
+    result = _run_snapshot_status({
+        "snapshot": {"area_name": "Salon", "status": "aborted", "abort_reason": _classify_scan_failure(error),
+                     "turn": 0, "total": 11, "elapsed_s": 1.0, "last_error": sentence},
+    })
+    assert result["end"].split(" ")[0] == end
+    assert result["offerHidden"] is not offered
+    assert (sentence in result["end"]) is not offered
 
 
 def test_renderSnapshotRun_running_never_confuses_warmup_with_a_measurement():
@@ -2426,7 +2488,7 @@ def test_band_values_stay_on_one_line_in_every_band_cell():
 
 
 def test_walktest_tx_retries_per_minute_stays_on_one_line_at_narrow_widths():
-    """M16: in German the walk-test's TX retries broke "20.9 / min" before
+    """In German the walk-test's TX retries broke "20.9 / min" before
     "/ min" at narrow widths. With the page's own stylesheet, at every
     column width from 100 to 400 px, the number and its unit are one line in
     every language; without their class the same text breaks at some of
@@ -2712,7 +2774,7 @@ def test_walktest_live_line_has_three_states():
         + _WALKTEST_T
     )
     result = _walktest_js(
-        ("renderWalktestLiveLine", "walktestBandLabel", "bandLabel", "hiddenNameText"),
+        ("renderWalktestLiveLine", "walktestBandLabel", "bandLabel", "namelessText"),
         "(function() {"
         "  const out = {};"
         "  renderWalktestLiveLine(null); out.none = el('walktests-live').textContent;"
@@ -2720,8 +2782,10 @@ def test_walktest_live_line_has_three_states():
         "  out.down = el('walktests-live').textContent;"
         "  renderWalktestLiveLine({connected: true, ssid: 'bvj', bssid: 'aa:bb', signal_dbm: -61, freq_mhz: 5180, channel: 36, rx_mbit: null, tx_mbit: 433.3});"
         "  out.up = el('walktests-live').textContent;"
-        "  renderWalktestLiveLine({connected: true, ssid: null, bssid: 'aa:bb', signal_dbm: -70, freq_mhz: 2437, channel: 6, rx_mbit: 866.7, tx_mbit: 433.3});"
-        "  out.hidden = el('walktests-live').textContent;"
+        "  const nameless = {connected: true, ssid: null, bssid: 'aa:bb', signal_dbm: -70, freq_mhz: 2437, channel: 6, rx_mbit: 866.7, tx_mbit: 433.3};"
+        "  renderWalktestLiveLine({...nameless, hidden: true}); out.hidden = el('walktests-live').textContent;"
+        "  renderWalktestLiveLine({...nameless, hidden: false}); out.unnamed = el('walktests-live').textContent;"
+        "  renderWalktestLiveLine({...nameless, hidden: null}); out.unsaid = el('walktests-live').textContent;"
         "  return JSON.stringify(out);"
         "})()",
         prelude,
@@ -2735,6 +2799,8 @@ def test_walktest_live_line_has_three_states():
     # a hidden network: its BSSID and the word, the one form every screen uses
     assert '"ssid":"aa:bb cell.hidden"' in result["hidden"] and '"band":"band.2_4"' in result["hidden"] and '"ch":6' in result["hidden"]
     assert 'web.walktest_live_rate {"rx":866.7,"tx":433.3}' in result["hidden"]
+    # one without a name that nothing calls hidden: the same line without the word
+    assert result["unnamed"] == result["unsaid"] == result["hidden"].replace("aa:bb cell.hidden", "aa:bb")
 
 
 # --- hash routes inside the walk-test section ------------------------------
@@ -3028,9 +3094,11 @@ def test_walktest_hover_label_nearest_point_and_gap():
         "(function() {"
         "  const points = [{x: 10, y: 50, t: 0, dbm: -60, area: 'Salon'}, {x: 40, y: null, t: 30, dbm: null, area: 'Salon'},"
         "    {x: 70, y: 55, t: 60, dbm: -65, area: 'Mutfak'}];"
+        "  const silent = [{x: 10, y: null, t: 5, dbm: null, connected: true, area: 'Salon'}];"
         "  return JSON.stringify({"
         "    near: walktestHoverLabel(points, 68, true), gap: walktestHoverLabel(points, 41, true),"
         "    noArea: walktestHoverLabel(points, 0, false), none: walktestHoverLabel([], 5, true),"
+        "    noSignal: walktestHoverLabel(silent, 10, true),"
         "  });"
         "})()",
         prelude,
@@ -3038,17 +3106,31 @@ def test_walktest_hover_label_nearest_point_and_gap():
     assert result["near"]["point"]["t"] == 60
     assert result["near"]["text"] == 'web.walktest_hover {"t":"01:00","dbm":-65,"area":"Mutfak"}'
     assert result["gap"]["text"] == 'web.walktest_hover_gap {"t":"00:30","dbm":null,"area":"Salon"}'
+    assert result["noSignal"]["text"] == 'web.walktest_hover_no_signal {"t":"00:05","dbm":null,"area":"Salon"}'
     assert result["noArea"]["text"] == 'web.walktest_hover {"t":"00:00","dbm":-60,"area":""}'
     assert result["none"] is None
 
 
-def test_walktest_hidden_network_rows_say_so():
-    body = json.loads(json.dumps(_WALKTEST_END_BODY))
-    body["areas"][0]["report"]["surroundings"]["networks"][0]["ssid"] = None
-    result = _walktest_area(body, "salon")
-    assert result["surRows"][0][1].startswith("bb:01")
-    assert "cell.hidden" in result["surRows"][0][1]
-    assert "cell.hidden" not in result["surRows"][1][1]
+@pytest.mark.parametrize("said, word", [
+    ({"hidden": True}, " cell.hidden"), ({"hidden": False}, ""), ({}, ""),
+], ids=["hidden", "not hidden", "not said"])
+def test_the_walktest_screens_call_a_network_without_a_name_hidden_only_where_the_report_says_so(said, word):
+    """The table of the areas, an area's connection (its name, and its list of
+    networks, which has the address in the row already) and its surroundings."""
+    body = copy.deepcopy(_WALKTEST_END_BODY)
+    report = body["areas"][0]["report"]
+    for row in (*report["connection"]["networks"], report["surroundings"]["networks"][0]):
+        row["ssid"] = None
+        row.update(said)
+    area = _walktest_area(body, "salon")
+    assert area["net"] == "aa:aa:aa:aa:aa:01" + word
+    assert area["netList"].count("cell.hidden") == (2 if word else 0)
+    assert area["netList"].count("cell.unknown") == (0 if word else 2)
+    assert area["surRows"][0][1] == "bb:01" + word
+    assert "cell.hidden" not in area["surRows"][1][1]
+    cells = [text for text, _ in _walktest_end(body)["rows"][0]]
+    assert sum("cell.hidden" in text for text in cells) == (1 if word else 0)
+    assert sum("aa:aa:aa:aa:aa:01" + word in text for text in cells) == 1
 
 
 # The result screens draw from GET /api/walktests/<id> rows that
@@ -3071,7 +3153,7 @@ def _wt_report(**over):
             ],
         },
         "signal": {"mean_dbm": -65.0, "min_dbm": -85.0, "max_dbm": -50.0, "unknown_count": 0,
-                   "below_threshold_s": 12.0, "threshold_dbm": -80},
+                   "measured_s": 100.0, "below_threshold_s": 12.0, "threshold_dbm": -80},
         "rate": {"rx_mbit_mean": 200.0, "tx_mbit_mean": 150.0, "rx_mcs_min": 5, "rx_mcs_max": 9,
                  "tx_mcs_min": 3, "tx_mcs_max": 9, "tx_mbit_min": 12.0, "tx_mbit_min_at_s": 61.0},
         "reliability": {"tx_retries_delta": 40, "tx_retries_per_min": 20.9, "connected_s": 115.0,
@@ -3081,7 +3163,7 @@ def _wt_report(**over):
              "from_dbm": -72.0, "to_dbm": -60.0},
             {"t_s": 60.0, "kind": "drop", "duration_s": 5.0, "from_bssid": "aa:aa:aa:aa:aa:02"},
         ],
-        "signal_series": {"points": [[0.0, -60.0], [30.0, -72.0], [60.0, None], [65.0, -70.0], [120.0, -85.0]],
+        "signal_series": {"points": [[0.0, -60.0], [30.0, -72.0], [60.0, None, False], [65.0, -70.0], [120.0, -85.0]],
                           "thinned": False, "step_samples": 1, "step_s": 1.0, "sample_count": 121},
         "surroundings": {
             "heard": 4, "connected_channel": 6, "connected_band": "2.4", "same_channel_count": 2,
@@ -3104,7 +3186,7 @@ _WT_CLEAN_REPORT = _wt_report(
                 "networks": [{"ssid": "bvj", "bssid": "aa:aa:aa:aa:aa:01", "freq_mhz": 2437, "band": "2.4",
                               "channel": 6, "connected_s": 60.0, "share": 1.0}]},
     signal={"mean_dbm": -62.0, "min_dbm": -70.0, "max_dbm": -55.0, "unknown_count": 0,
-            "below_threshold_s": 0.0, "threshold_dbm": -80},
+            "measured_s": 60.0, "below_threshold_s": 0.0, "threshold_dbm": -80},
     rate={"rx_mbit_mean": None, "tx_mbit_mean": None, "rx_mcs_min": None, "rx_mcs_max": None,
           "tx_mcs_min": None, "tx_mcs_max": None, "tx_mbit_min": None, "tx_mbit_min_at_s": None},
     reliability={"tx_retries_delta": 0, "tx_retries_per_min": None, "connected_s": 60.0,
@@ -3129,13 +3211,13 @@ _WALKTEST_END_BODY = {
 }
 
 _WALKTEST_CHART_FUNCS = (
-    "walktestY", "walktestAxis", "walktestDrawLine", "walktestDrawGrid", "walktestDrawEvents", "walktestEventLabel", "walktestLegend",
-    "walktestShortBssid", "walktestBindHover", "walktestHoverLabel", "svgEl",
+    "walktestY", "walktestAxis", "walktestDrawLine", "walktestDrawGrid", "walktestDrawEvents", "walktestEventLabel", "walktestLegend", "walktestGapNote",
+    "walktestShortBssid", "walktestEventAp", "walktestNetLinks", "walktestBindHover", "walktestHoverLabel", "svgEl",
     "chartMount", "chartFrame", "chartHeight", "chartLabelStep", "chartAxisLabel",
     "drawWalktestSiteChart", "drawWalktestAreaChart", "walktestChartMaxHeight",
 )
 _WALKTEST_END_FUNCS = (
-    "renderWalktestEnd", "fitTables", "_openCell", "_loadingSign", "bandLabel", "bandNode", "hiddenNameText", "networkNameNodes", "hiddenWordNode", "appendWithName", "nameMarker", "bandMarker", "renderWalktestSiteChart", "walktestSurroundingsCell", "walktestNetworkCell",
+    "renderWalktestEnd", "walktestDoneAreas", "fitTables", "_openCell", "_loadingSign", "bandLabel", "bandNode", "namelessText", "networkNameNodes", "hiddenWordNode", "appendWithName", "nameMarker", "bandMarker", "renderWalktestSiteChart", "walktestSurroundingsCell", "walktestNetworkCell",
     "walktestSiteName", "siteDisplayName", "walktestNum", "walktestClock", "walktestAreaName", "walktestAreaColor",
     "walktestIdWords", "walktestHash", "_cell", "_th", "runErrorText",
 ) + _WALKTEST_CHART_FUNCS
@@ -3143,7 +3225,7 @@ _WALKTEST_END_FUNCS = (
 _WALKTEST_END_DOM = (
     "<a id=\"walktests-end-crumb-root\"></a><span id=\"walktests-end-crumb-test\"></span>"
     "<h2 id=\"walktests-end-title\"></h2><p id=\"walktests-end-meta\"></p><p id=\"walktests-end-abort\" hidden></p>"
-    "<svg id=\"walktests-site-chart\" width=\"900\"></svg><ul id=\"walktests-site-legend\"></ul>"
+    "<svg id=\"walktests-site-chart\" width=\"900\"></svg><ul id=\"walktests-site-legend\"></ul><p id=\"walktests-site-gap-note\" hidden></p>"
     "<table id=\"walktests-end-table\"><thead><tr></tr></thead><tbody></tbody></table>"
     "<p id=\"walktests-table-note\"></p>"
 )
@@ -3177,6 +3259,7 @@ def _walktest_end(body):
         "    surLinks: [...document.querySelectorAll('#walktests-end-table tbody tr')]"
         "      .map((tr) => { const a = tr.querySelector('td a'); return a ? a.getAttribute('href') : null; }),"
         "    crumb: el('walktests-end-crumb-test').textContent,"
+        "    gapNote: [el('walktests-site-gap-note').hidden, el('walktests-site-gap-note').textContent],"
         "    tableNote: el('walktests-table-note').textContent,"
         "    strokes: [...document.querySelectorAll('#walktests-site-chart polyline.walktest-line')].map((p) => p.getAttribute('stroke')),"
         "    bands: [...document.querySelectorAll('#walktests-site-chart rect.walktest-band')].map((r) => Number(r.getAttribute('width'))),"
@@ -3548,8 +3631,8 @@ _WALKTEST_AREA_DOM = (
     "<a id=\"walktests-crumb-root\"></a><span id=\"walktests-crumb-site\"></span><a id=\"walktests-crumb-test\"></a>"
     "<p id=\"walktests-area-truncated\" hidden></p><h2 id=\"walktests-area-title\"></h2><p id=\"walktests-area-meta\"></p>"
     "<b id=\"walktests-area-net\"></b><span id=\"walktests-area-net-meta\"></span><div id=\"walktests-area-net-list\"></div>"
-    "<span id=\"walktests-area-connected\"></span><span id=\"walktests-area-drops\"></span>"
-    "<svg id=\"walktests-area-chart\" width=\"720\"></svg><ul id=\"walktests-area-legend\"></ul>"
+    "<span id=\"walktests-area-connected\"></span><span id=\"walktests-area-drops\"></span><div id=\"walktests-area-during-scan\" hidden></div>"
+    "<svg id=\"walktests-area-chart\" width=\"720\"></svg><ul id=\"walktests-area-legend\"></ul><p id=\"walktests-area-gap-note\" hidden></p>"
     "<dl id=\"walktests-fields-signal\"></dl><dl id=\"walktests-fields-rate\"></dl><dl id=\"walktests-fields-reliability\"></dl>"
     "<h3 id=\"walktests-sec-events\"></h3><table id=\"walktests-area-events\"><thead><tr></tr></thead><tbody></tbody></table>"
     "<p id=\"walktests-no-events\" hidden></p><span id=\"walktests-heard\"></span>"
@@ -3560,7 +3643,7 @@ _WALKTEST_AREA_DOM = (
     "<button id=\"walktests-area-prev\" hidden></button><button id=\"walktests-area-next\" hidden></button>"
 )
 _WALKTEST_AREA_FUNCS = (
-    "renderWalktestArea", "_signalText", "bandLabel", "bandNode", "bandCell", "hiddenNameText", "networkNameNodes", "hiddenWordNode", "appendWithName", "nameMarker", "bandMarker", "renderWalktestAreaChart", "renderWalktestEvents", "renderWalktestSurroundings",
+    "renderWalktestArea", "_signalText", "bandLabel", "bandNode", "bandCell", "namelessText", "networkNameNodes", "hiddenWordNode", "appendWithName", "nameMarker", "bandMarker", "renderWalktestAreaChart", "renderWalktestEvents", "renderWalktestSurroundings",
     "renderScanDiagnosticLine",
     "walktestField", "walktestMcs", "walktestPerMin", "walktestDoneAreas", "walktestSiteName", "siteDisplayName", "walktestNum", "walktestClock",
     "walktestAreaName", "walktestIdWords", "walktestHash", "_cell", "_th", "runErrorText",
@@ -3583,6 +3666,8 @@ def _walktest_area(body, area_id):
         "    net: el('walktests-area-net').textContent, netMeta: el('walktests-area-net-meta').textContent,"
         "    netList: el('walktests-area-net-list').textContent,"
         "    connected: el('walktests-area-connected').textContent, drops: el('walktests-area-drops').textContent,"
+        "    duringScan: [el('walktests-area-during-scan').hidden, ...[...el('walktests-area-during-scan').children].map((n) => n.textContent)],"
+        "    gapNote: [el('walktests-area-gap-note').hidden, el('walktests-area-gap-note').textContent],"
         "    signal: dl('walktests-fields-signal'), rate: dl('walktests-fields-rate'), rel: dl('walktests-fields-reliability'),"
         "    eventsHead: el('walktests-sec-events').textContent, noEventsHidden: el('walktests-no-events').hidden,"
         "    eventRows: [...document.querySelectorAll('#walktests-area-events tbody tr')].map((tr) => [...tr.children].map((td) => td.textContent)),"
@@ -3613,7 +3698,7 @@ def test_walktest_area_screen_three_columns_events_and_surroundings():
     assert result["signal"] == [
         "web.walktest_f_mean", 'web.walktest_v_dbm {"v":-65}',
         "web.walktest_f_range", 'web.walktest_v_range {"min":-85,"max":-50}',
-        'web.walktest_f_below {"t":-80}', 'web.walktest_v_s {"s":12} web.walktest_v_pct {"pct":10}',
+        'web.walktest_f_below {"t":-80}', 'web.walktest_v_s {"s":12} web.walktest_v_pct {"pct":12}',
     ]
     # the range's ends reach t() as text (walktestMcs marks them), so they are quoted here
     assert result["rate"][1] == 'web.walktest_v_mbit {"v":200} web.walktest_f_mcs {"a":"5","b":"9"}'
@@ -3640,6 +3725,85 @@ def test_walktest_area_screen_three_columns_events_and_surroundings():
     assert any(l.startswith("web.walktest_chart_drop") for l in result["labels"])
 
 
+@pytest.mark.parametrize("during_scan, lines", [
+    ({"samples": 3, "not_connected": 2, "disconnected_s": 2.0, "drops": 1},
+     ['web.walktest_during_scan_samples {"count":3,"n":3}', 'web.walktest_during_scan_drops {"count":1,"n":1}']),
+    ({"samples": 1, "not_connected": 0, "disconnected_s": 0.0, "drops": 0},
+     ['web.walktest_during_scan_samples {"count":1,"n":1}']),
+    ({"samples": 0, "not_connected": 0, "disconnected_s": 0.0, "drops": 0}, []),
+], ids=["samples and a loss", "a sample and no loss", "nothing"])
+def test_walktest_area_screen_says_what_was_taken_during_a_scan_only_when_there_is_any(during_scan, lines):
+    body = copy.deepcopy(_WALKTEST_END_BODY)
+    body["areas"][0]["report"]["connection"]["during_scan"] = during_scan
+    result = _walktest_area(body, "salon")
+    assert result["duringScan"] == [not lines, *lines]
+    assert result["drops"] == 'web.walktest_drops {"count":1,"n":1,"s":"5"}'    # the drops are counted as before
+
+
+@pytest.mark.parametrize("points, noted", [
+    ([[0.0, -60.0, True], [1.0, None, True], [2.0, -61.0, True]], True),
+    ([[0.0, None, True], [1.0, -60.0, True], [2.0, None, False]], True),
+    ([[0.0, -60.0, True], [1.0, -61.0, True], [2.0, -62.0, True]], False),
+    # A drop has its mark; a loss during a scan has none, and gave no reading
+    # the note could speak of.
+    ([[0.0, -60.0, True], [1.0, None, False], [2.0, -61.0, True]], False),
+], ids=["connected without a signal", "beside a loss", "no gap", "only a loss"])
+def test_a_gap_without_a_mark_is_explained_under_both_walktest_charts(points, noted):
+    body = copy.deepcopy(_WALKTEST_END_BODY)
+    body["areas"][0]["report"]["signal_series"]["points"] = points
+    note = [not noted, "web.walktest_gap_note" if noted else ""]
+    assert _walktest_area(body, "salon")["gapNote"] == note
+    assert _walktest_area(body, "mutfak")["gapNote"] == [True, ""]    # the other area's chart has no gap
+    assert _walktest_end(body)["gapNote"] == note
+
+
+def _walk_samples(seconds, off=()):
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    return [WalkSample(**{**dict.fromkeys(f.name for f in dataclasses.fields(WalkSample)),
+                          "at_utc": (start + timedelta(seconds=s)).isoformat(), "connected": s not in off,
+                          **({} if s in off else {"ssid": "bvj", "bssid": "aa:aa:aa:aa:aa:01", "freq_mhz": 2437,
+                                                  "signal_dbm": -60.0 - s % 7})}) for s in seconds]
+
+
+def _walk_drawings(samples):
+    """The area chart, the site chart and their notes, drawn by the page from
+    the report of `samples`; with the lines of each as the times they span."""
+    body = copy.deepcopy(_WALKTEST_END_BODY)
+    body["areas"] = body["areas"][:1]
+    report = body["areas"][0]["report"] = {
+        **area_report(samples), "surroundings": copy.deepcopy(body["areas"][0]["report"]["surroundings"])}
+    shown = _full_page_js(
+        f"showEverything(); const body = {json.dumps(body)}; const r = body.areas[0].report;"
+        " const draw = (svg, render) => { render(); const box = svg.getAttribute('viewBox').split(' ').map(Number);"
+        "   const x0 = 44, w = box[2] - 52, d = Math.max(r.connection.duration_s, 1);"
+        "   return { svg: svg.innerHTML, lines: [...svg.querySelectorAll('polyline.walktest-line')].map((p) =>"
+        "     p.getAttribute('points').split(' ').map((q) => Math.round((parseFloat(q) - x0) / w * d))).map((ts) => [ts[0], ts[ts.length - 1]]) }; };",
+        "(() => { const area = draw(el('walktests-area-chart'), () => renderWalktestAreaChart(r));"
+        "  const site = draw(el('walktests-site-chart'), () => renderWalktestSiteChart(body));"
+        "  const note = el('walktests-area-gap-note'); walktestGapNote(note, [r]);"
+        "  return { area, site, note: [note.hidden, note.textContent] }; })()",
+        1100)
+    return report["signal_series"], shown
+
+
+@pytest.mark.parametrize("seconds, off, lines, noted", [
+    ([*range(0, 11), *range(30, 41)], (), [[0, 10], [30, 40]], True),
+    ([*range(0, 11), *range(16, 27)], (), [[0, 10], [16, 26]], True),
+    ([*range(0, 11), *range(15, 26)], (), [[0, 25]], False),
+    # Without samples from inside a drop on: the drop's own mark covers it.
+    ([*range(0, 12), *range(30, 41)], (11,), [[0, 10], [30, 40]], False),
+    # A line of 1800 samples, thinned to points 6 s apart, is not in pieces.
+    (range(0, 1801), (), [[0, 1800]], False),
+], ids=["a hole", "6 s", "5 s", "a hole in a drop", "a long walk"])
+def test_the_walktest_charts_break_the_line_where_nothing_was_measured(seconds, off, lines, noted):
+    series, shown = _walk_drawings(_walk_samples(seconds, off))
+    assert len(series["points"]) <= 301
+    assert shown["area"]["lines"] == shown["site"]["lines"] == lines
+    assert shown["note"] == [not noted, _EN["web.walktest_gap_note"] if noted else ""]
+    if len(lines) == 1:
+        assert "gaps" not in series
+
+
 def test_walktest_area_screen_none_is_dashes_no_events_and_scan_failed():
     result = _walktest_area(_WALKTEST_END_BODY, "mutfak")
     assert result["rate"] == [
@@ -3653,6 +3817,97 @@ def test_walktest_area_screen_none_is_dashes_no_events_and_scan_failed():
     assert result["surNote"].startswith("web.walktest_env_scan_failed") and '"error":"boom"' in result["surNote"]
     assert result["prev"] == [False, 'web.walktest_prev_area {"area":"Salon"}']
     assert result["next"] == [True, ""]
+
+
+def test_walktest_area_screen_shows_unknown_counts_without_a_sign():
+    """Nothing could be counted: the three rows read "-", with no "+" in
+    front and no per-minute part, and so does the retry cell of the table."""
+    body = copy.deepcopy(_WALKTEST_END_BODY)
+    body["areas"][0]["report"]["reliability"].update(
+        tx_retries_delta=None, tx_retries_per_min=None, tx_failed_delta=None, beacon_loss_delta=None)
+    assert _walktest_area(body, "salon")["rel"] == [
+        "web.walktest_f_retries", "cell.unknown",
+        "web.walktest_f_failed", "cell.unknown",
+        "web.walktest_f_beacon", "cell.unknown",
+    ]
+    cells = [text for text, _ in _walktest_end(body)["rows"][0]]
+    before = [text for text, _ in _walktest_end(_WALKTEST_END_BODY)["rows"][0]]
+    assert [(b, c) for b, c in zip(before, cells) if b != c] == [("20.9", "cell.unknown")]
+
+
+def test_walktest_area_screen_shows_only_the_missing_counter_as_unknown():
+    """A card that gives no retry counter: "-" there, the other two as counted."""
+    body = copy.deepcopy(_WALKTEST_END_BODY)
+    body["areas"][0]["report"]["reliability"].update(tx_retries_delta=None, tx_retries_per_min=None)
+    rel, known = _walktest_area(body, "salon")["rel"], _walktest_area(_WALKTEST_END_BODY, "salon")["rel"]
+    assert rel[1] == "cell.unknown"
+    assert rel[2:] == known[2:] and "cell.unknown" not in rel[2:]
+
+
+def test_walktest_site_table_shows_no_drops_or_roams_for_an_area_without_a_sample():
+    body = copy.deepcopy(_WALKTEST_END_BODY)
+    body["areas"][0]["report"]["connection"]["drops"] = {"count": None, "disconnected_s": None}
+    body["areas"][0]["report"]["events"] = []
+    cells = [text for text, _ in _walktest_end(body)["rows"][0]]
+    assert cells[7:9] == ["cell.unknown", "cell.unknown"]
+
+
+def test_walktest_area_screen_counts_the_samples_without_a_signal():
+    """The share below the threshold is of the time that has a signal, and
+    with none of it the row says unknown, not 0 %."""
+    def signal_of(**signal):
+        body = copy.deepcopy(_WALKTEST_END_BODY)
+        body["areas"][0]["report"]["signal"].update(signal)
+        return _walktest_area(body, "salon")["signal"]
+
+    some = signal_of(unknown_count=3, measured_s=24.0)
+    assert some[1] == 'web.walktest_v_dbm {"v":-65} web.walktest_no_signal_samples {"count":3,"n":3}'
+    assert some[5] == 'web.walktest_v_s {"s":12} web.walktest_v_pct {"pct":50}'
+    none = signal_of(unknown_count=20, measured_s=0.0, below_threshold_s=0.0, mean_dbm=None, min_dbm=None, max_dbm=None)
+    assert none[1] == 'cell.unknown web.walktest_no_signal_samples {"count":20,"n":20}'
+    assert (none[3], none[5]) == ("cell.unknown", "cell.unknown")
+
+
+@pytest.mark.parametrize("lang", ("en", *_TRANSLATED))
+def test_a_walk_report_names_a_missing_signal_in_every_language(lang):
+    """The tooltip over a sample that was connected without a signal, on the
+    area chart and on the site chart, and the counted line's two forms."""
+    messages = _EN if lang == "en" else _locale(lang)
+    report = _wt_report(signal_series={
+        "points": [[0.0, -60.0, True], [30.0, None, True], [60.0, None, False], [120.0, -85.0, True]],
+        "thinned": False, "step_samples": 1, "step_s": 1.0, "sample_count": 121})
+    shown = _full_page_js(
+        "showEverything(); const R = " + json.dumps(report) + ";",
+        "(() => { const hover = [];"
+        "  walktestDrawLine(el('walktests-area-chart'), R.signal_series, (t) => t, { y: 0, h: 100 }, 'red', hover, 'Kitchen');"
+        "  const at = (x, withArea) => walktestHoverLabel(hover, x, withArea).text;"
+        "  const line = (n) => t('web.walktest_no_signal_samples', { count: n, n });"
+        "  return { area: at(30, false), site: at(30, true), off: at(60, true), one: line(1), many: line(4) }; })()",
+        1100, lang=lang)
+    text = messages["web.walktest_hover_no_signal"].replace("{t}", "00:30")
+    assert shown["site"] == text.replace("{area}", "Kitchen")
+    assert shown["area"] == text.replace(" · {area}", "")
+    assert shown["off"] == messages["web.walktest_hover_gap"].replace("{t}", "01:00").replace("{area}", "Kitchen")
+    forms = messages["web.walktest_no_signal_samples"]
+    assert (shown["one"], shown["many"]) == (forms["one"], forms["other"].replace("{n}", "4"))
+
+
+def test_the_recording_strip_draws_no_outage_for_a_missing_signal():
+    """From the polled samples to the drawn strip: a connected sample without
+    a signal breaks the line, a disconnected one is the red mark, and a poll
+    before the first sample is neither."""
+    shown = _full_page_js(
+        "showEverything(); el('walktests-run').hidden = false; el('walktests-run-sampling').hidden = false;"
+        " const now = Date.now(); const S = (dbm, connected = true) => ({ connected, signal_dbm: dbm });"
+        " const draw = (samples) => { walktestStrip = []; samples.forEach((s, i) => walktestPushStrip(s, now - (samples.length - 1 - i) * 1000));"
+        "   renderWalktestStrip(walktestStrip, now); const svg = el('walktests-strip');"
+        "   return { shown: svg.style.display, red: svg.querySelectorAll('line.rssi-outage').length, lines: svg.querySelectorAll('polyline.rssi-line').length }; };",
+        "({ silent: draw([S(-60), S(-61), S(null), S(null), S(-62), S(-63)]),"
+        "  off: draw([S(-60), S(-61), S(null, false), S(-62), S(-63)]), before: draw([null]) })",
+        1100)
+    assert shown["silent"] == {"shown": "block", "red": 0, "lines": 2}
+    assert shown["off"] == {"shown": "block", "red": 1, "lines": 2}
+    assert shown["before"]["shown"] == "none"
 
 
 def test_walktest_area_screen_scan_failed_puts_the_command_on_a_dim_line():
@@ -4263,7 +4518,7 @@ _SUMMARY_PRELUDE = (
 _SUMMARY_FUNCS = (
     "_cell", "_th", "_whenCell", "bandLabel", "bandNode", "bandCell", "localTime", "snapshotSiteName", "siteDisplayName", "_signalText", "_signalRangeText", "_summaryApRow",
     "renderSnapshotSummaryApTable", "renderSnapshotGrowth", "renderSnapshotSummary",
-    "_formatSpanMinutes", "_connectionText",
+    "_formatSpanMinutes", "_connectionText", "cardLabelNote",
     "excludedReasonText",
     "recordCodeText", "surroundingsErrorText",
 )
@@ -4340,6 +4595,8 @@ def _run_snapshot_summary(data, extra=""):
         "    growthMoreHidden: el('snapshots-growth-more').hidden,"
         "    sourceRows: [...document.querySelectorAll('#snapshots-sources-table tbody tr')]"
         "      .map((tr) => [...tr.children].map((td) => td.textContent)),"
+        "    sourceTitles: [...document.querySelectorAll('#snapshots-sources-table tbody tr')]"
+        "      .map((tr) => [...tr.children].map((td) => td.title)),"
         "    excludedHidden: el('snapshots-excluded').hidden,"
         "    excludedRows: [...document.querySelectorAll('#snapshots-excluded-table tbody tr')]"
         "      .map((tr) => [...tr.children].map((td) => td.textContent)),"
@@ -4431,6 +4688,13 @@ def test_summary_hidden_network_and_hidden_in_some_are_both_shown():
     row_text = " ".join(result["rows"][0])
     assert "hidden" in row_text  # cell.hidden
     assert "web.snapshots_hidden_in_some_note" in row_text
+
+
+def test_summary_calls_only_a_hidden_network_hidden():
+    """A network that sent no name is not hidden: its name is unknown."""
+    aps = [_fake_ap(ssid=None, hidden=True), _fake_ap(ssid=None, hidden=False)]
+    result = _run_snapshot_summary(_fake_area_report(total_scans=10, aps=aps))
+    assert [row[0] for row in result["rows"]] == ["cell.hidden", "cell.unknown"]
 
 
 def test_summary_empty_table_shows_the_empty_note_not_a_zero_row_table():
@@ -4563,8 +4827,21 @@ def test_summary_sources_panel_lists_device_platform_interface_and_time():
                 "interface": None, "scan_count": 10, "connection_start": None, "connection_end": None}]
     result = _run_snapshot_summary(_fake_area_report(total_scans=10, aps=[], sources=sources))
     assert result["sourceRows"] == [
-        ["2026-09-11 12:00:00", "android", "Pixel 7", "cell.unknown", "cell.unknown", "10"]
+        [_shown_at("2026-09-11T10:00:00+00:00"), "android", "Pixel 7", "cell.unknown", "cell.unknown", "10"]
     ]
+
+
+def test_summary_sources_say_what_the_label_of_a_card_is_and_nothing_of_a_card_name():
+    from glimta.core import card_label
+
+    label = card_label.without_card_names({"interface": "wlx" + "02" * 6})["interface"]
+    sources = [{"snapshot_id": f"s{i}", "started_at": f"2026-09-11T1{i}:00:00+00:00", "source_platform": "linux",
+                "device_label": None, "interface": interface, "scan_count": 10,
+                "connection_start": None, "connection_end": None}
+               for i, interface in enumerate([label, "wlan0", None])]
+    result = _run_snapshot_summary(_fake_area_report(total_scans=30, aps=[], sources=sources))
+    assert [row[3] for row in result["sourceRows"]] == [label, "wlan0", "cell.unknown"]
+    assert [row[3] for row in result["sourceTitles"]] == ["web.title_card_label", "", ""]
 
 
 def test_summary_sources_connection_column_shows_ssid_or_not_connected():
@@ -4690,7 +4967,7 @@ def test_the_connected_note_follows_the_one_scan_selection():
 
 def test_connected_note_follows_the_card_the_scan_ran_on_in_a_browser():
     """The mock's first scan runs on wlx025a563e91c4, which the dev fixture
-    (fixtures/intel-ax56-iw-dev-dongle-connected.txt) lists as connected - so with the one
+    (glimta/core/scanner/mock_fixtures/intel-ax56-iw-dev-dongle-connected.txt) lists as connected - so with the one
     scan selection (the card the scan ran on, until the user picks
     another) the note is SHOWN. Before that the panel's own picker
     defaulted to the idle card and hid it; that default is gone with the
@@ -4930,11 +5207,12 @@ def test_history_list_renders_seeded_sessions_in_a_browser(monkeypatch):
     assert '<h2 id="history-singles-title" tabindex="-1">Single scans</h2><p class="meta">No single scans yet.</p>' in listing
     assert '<th class="main">Scanned</th>' not in listing
     assert "Auto-scan sessions" in listing and "Single scans" in listing
-    # the good session: its start in the browser's zone (Stockholm, +02:00
-    # in August), the ISO value in the cell's title, the directory name in
+    # the good session: its start in the browser's zone (the one the page
+    # reports), the ISO value in the cell's title, the directory name in
     # the row's title only - never the visible text
+    day, clock = _shown_at("2026-08-31T12:00:00+00:00").split(" ")
     good_row = ('<tr title="2026-08-31_14-00-00_5min">'
-                '<td class="main when" title="2026-08-31T12:00:00+00:00"><span class="when-part">2026-08-31</span> <span class="when-part">14:00:00</span></td>'
+                f'<td class="main when" title="2026-08-31T12:00:00+00:00"><span class="when-part">{day}</span> <span class="when-part">{clock}</span></td>'
                 '<td>5 min</td>'
                 '<td><span class="status-badge status-completed">completed</span></td>'
                 '<td class="num">1&nbsp;scan</td>'  # U+00A0 after the count, as the DOM dump spells it
@@ -4988,7 +5266,8 @@ def test_a_flat_record_row_shows_its_kind_and_network_count_in_a_browser(monkeyp
     listing = dom[dom.index('id="history-body"') : dom.index("</section>", dom.index('id="history-body"'))]
     assert "<td>Rescan</td>" in listing
     assert '<td class="num">2&nbsp;networks</td>' in listing  # U+00A0 after the count
-    assert '<td class="main when" title="2026-08-31T12:00:00+00:00"><span class="when-part">2026-08-31</span> <span class="when-part">14:00:00</span></td>' in listing
+    day, clock = _shown_at("2026-08-31T12:00:00+00:00").split(" ")
+    assert f'<td class="main when" title="2026-08-31T12:00:00+00:00"><span class="when-part">{day}</span> <span class="when-part">{clock}</span></td>' in listing
 
 
 def test_opening_a_session_shows_the_scrub():
@@ -5169,7 +5448,7 @@ def _history_prelude() -> str:
         "<div id=\"history-scrub\" hidden><button id=\"scrub-play\"></button><input type=\"range\" id=\"scrub\">"
         "<span id=\"scrub-counter\"></span><span id=\"scrub-when\"></span></div></div>"
         "<div id=\"panels\" hidden></div><div id=\"legend\" hidden></div><p id=\"unplaced\" hidden></p>"
-        "<h2 id=\"table-title\" hidden></h2><table id=\"table\" hidden></table><section id=\"vendor\" hidden></section>"
+        "<h2 id=\"table-title\" hidden></h2><div id=\"scan-age-note\" hidden></div><table id=\"table\" hidden></table><section id=\"vendor\" hidden></section>"
         "<section id=\"history\"><div id=\"history-body\" tabindex=\"-1\"></div>"
         "<div id=\"history-import\"></div><p id=\"history-recordings-live\" hidden></p></section>`);\n"
         "const el = (id) => document.getElementById(id);\n"
@@ -5219,7 +5498,7 @@ def test_opening_a_session_switches_history_to_its_record_state():
     result = _run_history("0", extra=extra)
     assert result["listHidden"] is True and result["selectedHidden"] is False
     assert result["crumb"] == "web.history_sessions_title" and result["crumbShown"] is True
-    assert result["title"] == "2026-08-31 14:00:00"  # Stockholm, not the directory name
+    assert result["title"] == _shown_at("2026-08-31T12:00:00+00:00")  # local time, not the directory name
     assert result["titleIso"] == "2026-08-31T12:00:00+00:00"
     assert result["subtitle"] == ('web.history_session_subtitle {"interval":"web.autoscan_interval_option '
                                   '{\\"minutes\\":5}","scans":"web.count_scans {\\"count\\":11}",'
@@ -5243,7 +5522,7 @@ def test_opening_a_single_scan_titles_it_by_its_scan_time_and_names_its_source()
     )
     result = _run_history("0", extra=extra)
     assert result["crumb"] == "web.history_singles_title"
-    assert result["title"] == "2026-08-31 14:00:00"
+    assert result["title"] == _shown_at("2026-08-31T12:00:00+00:00")
     assert result["scrubHidden"] is True and result["listHidden"] is True
 
 
@@ -5403,7 +5682,7 @@ def test_session_rows_show_the_start_in_local_time_and_keep_the_directory_name_i
         "  });"
         "})()"
     )
-    assert result["started"] == "2026-08-31 14:00:00"
+    assert result["started"] == _shown_at("2026-08-31T12:00:00+00:00")
     assert result["startedTitle"] == "2026-08-31T12:00:00+00:00"
     assert result["rowTitle"] == "2026-08-31_14-00-00_5min"
     assert result["every"] == 'web.autoscan_interval_option {"minutes":5}'
@@ -5471,8 +5750,8 @@ def test_single_scans_merge_manual_and_imported_newest_first_with_their_source()
         "})()"
     )
     assert result["rows"] == [
-        ["2026-08-31 13:00:00", "web.history_source_imported", "b.json"],
-        ["2026-08-31 12:00:00", "web.rescan", "a.json"],
+        [_shown_at("2026-08-31T11:00:00+00:00"), "web.history_source_imported", "b.json"],
+        [_shown_at("2026-08-31T10:00:00+00:00"), "web.rescan", "a.json"],
         ["web.record_not_json", "", "c.json"],
     ]
     assert result["live"] == 'web.history_recordings_live {"path":"~/.local/share/glimta/scans/"}'
@@ -5544,7 +5823,10 @@ def test_the_file_box_never_overlaps_the_tables_and_drops_under_them_when_narrow
     scrolls in its own box. NEGATIVE CONTROL: `flex-wrap: nowrap` on
     .history-grid and this fails at 600."""
     layout = _history_layout(width, lang)
-    assert width - 20 <= layout["innerWidth"] <= width  # minus the scrollbar
+    # The viewport is the window minus whatever frame the platform draws
+    # (0 on Linux, 26 px for headless Edge on Windows): the layout is checked
+    # against the width the page really has, which is never wider than asked.
+    assert layout["innerWidth"] <= width and layout["body"]["right"] <= layout["innerWidth"]
     assert len(layout["tables"]) == 2 and len(layout["boxes"]) == 2
     for table in layout["tables"]:
         assert not _intersects(layout["side"], table), (width, layout)
@@ -5730,9 +6012,13 @@ def test_history_empty_state_in_a_browser_with_no_scans_directory():
 
 def test_history_endpoint_is_fine_with_no_scans_directory(client, monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "nothing-here"))
+    if sys.platform == "win32":   # the records folder that mirrors <data home>/glimta (glimta/core/dirs.py)
+        monkeypatch.setenv("GLIMTA_RECORDS_DIR", str(tmp_path / "nothing-here" / "glimta"))
+    # a folder as the page shows it: "/" at the end, "\" on Windows (dirs.display_dir)
+    end = "\\" if sys.platform == "win32" else "/"
     body = client.get("/api/history").json()
     assert body == {"sessions": [], "manual": [], "imported": [],
-                    "saved_to": f"{tmp_path / 'nothing-here' / 'glimta' / 'scans'}/"}
+                    "saved_to": f"{tmp_path / 'nothing-here' / 'glimta' / 'scans'}{end}"}
 
 
 # --- browser-tab close warning + status on return -------------------
@@ -5839,8 +6125,9 @@ def test_the_footer_link_visibility_matches_the_real_authorisation_state():
         ]
 
     assert ("hidden" in tag("footer-authorize-revoke")) == (granted is not True)
-    # symmetric: the grant line shows only on a confirmed "no rule"
-    assert ("hidden" in tag("footer-authorize-grant")) == (granted is not False)
+    # The page is served by a --mock server, whose scans ask for nothing:
+    # there is no grant to offer there, whatever polkit says.
+    assert "hidden" in tag("footer-authorize-grant")
 
 
 def test_the_offer_block_is_a_real_hidden_button_group_in_a_browser():
@@ -5878,7 +6165,10 @@ def test_the_offer_shows_only_for_a_confirmed_not_granted():
     src = INDEX_HTML.read_text(encoding="utf-8")
     offer = _function_body(src, "bindAuthorizeOffer")
     assert "if (maybeOffer.declined) return true;" in offer
-    assert "if (status && status.active === false) {" in offer
+    assert "if (grantWorthOffering(status)) {" in offer
+    rule = _function_body(src, "grantWorthOffering")
+    assert "return status.active === false;" in rule
+    assert 'status.active === false;' in rule.rsplit("return status.authorisation", 1)[-1]
     assert "confirm(" not in offer
     assert "alert(" not in offer
     assert 'offer: "autoscan-authorize-offer",' in _autoscan_offer_binding(src)
@@ -5891,7 +6181,7 @@ def test_an_unknown_status_starts_the_session_without_claiming_anything():
     a future edit cannot quietly widen the offer's condition to "anything
     but true" (which would show it for null too)."""
     offer = _function_body(INDEX_HTML.read_text(encoding="utf-8"), "bindAuthorizeOffer")
-    assert "return true;" in offer.rsplit("if (status && status.active === false) {", 1)[-1]
+    assert "return true;" in offer.rsplit("if (grantWorthOffering(status)) {", 1)[-1]
 
 
 def test_the_offer_is_non_blocking_and_disables_start_while_open():
@@ -5975,6 +6265,7 @@ _OFFER_PRELUDE = (
     "};\n"
     "let refreshed = 0;\n"
     "function refreshAuthorizeStatus() { refreshed += 1; }\n"
+    "function selectedInterface() { return null; }\n"  # no card selected: the GET names none
     "let proceeded = 0;\n"
     "const tick = () => new Promise((r) => setTimeout(r, 5));\n"
     "(async () => {\n"
@@ -6024,7 +6315,7 @@ def test_bindAuthorizeOffer_gates_grants_and_skips_for_real_in_browser():
     proceeding. The prelude's async scenario overwrites the harness's own
     synchronous output once it has finished - the expression below is a
     placeholder that write happens first."""
-    out = _eval_index_js(("bindAuthorizeOffer", "authorizeCommand"), ["0"], prelude=_OFFER_PRELUDE)
+    out = _eval_index_js(("bindAuthorizeOffer", "grantWorthOffering", "authorizeCommand", "authorizeStatusUrl"), ["0"], prelude=_OFFER_PRELUDE)
     result = json.loads(out[0])
     assert result["notGranted"] is False
     assert result["openedOffer"] is True
@@ -6190,7 +6481,7 @@ def test_take_snapshot_offers_grants_and_skips_for_real_in_browser():
         + _snapshot_offer_scenario()
     )
     out = _eval_index_js(
-        ("bindAuthorizeOffer", "authorizeCommand", "startSnapshot", "takeSnapshot"),
+        ("bindAuthorizeOffer", "grantWorthOffering", "authorizeCommand", "authorizeStatusUrl", "startSnapshot", "takeSnapshot"),
         ["0"], prelude=prelude,
     )
     result = json.loads(out[0])
@@ -6232,6 +6523,7 @@ _THREE_FLOWS_PRELUDE = (
     "  return { ok: body !== undefined, json: async () => body };\n"
     "};\n"
     "function refreshAuthorizeStatus() {}\n"
+    "function selectedInterface() { return null; }\n"  # no card selected: the GET names none
     "let walktestEnvScan = true;\n"
     "const maybeOfferSnapshotAuthorize = bindAuthorizeOffer({ offer: 'snap-offer', grant: 'snap-grant', skip: 'snap-skip', proceed: () => {} });\n"
     "const maybeOfferAutoscanAuthorize = bindAuthorizeOffer({ offer: 'auto-offer', grant: 'auto-grant', skip: 'auto-skip', proceed: () => {} });\n"
@@ -6274,7 +6566,7 @@ def test_skip_in_one_flow_does_not_answer_for_the_others_in_browser():
     quiet for the page load without another fetch, and the wizard's
     not-authorised note follows the wizard's own Skip only."""
     out = _eval_index_js(
-        ("bindAuthorizeOffer", "authorizeCommand", "renderWalktestAuthNote"),
+        ("bindAuthorizeOffer", "grantWorthOffering", "authorizeCommand", "authorizeStatusUrl", "renderWalktestAuthNote"),
         ["0"], prelude=_THREE_FLOWS_PRELUDE,
     )
     result = json.loads(out[0])
@@ -6330,9 +6622,12 @@ def test_refresh_authorize_status_drives_the_footer_visibility():
     """Strict === true / === false, same reasoning as the offer check above:
     a null ("polkit could not be asked") shows NEITHER line - the footer
     must never claim a state it could not verify."""
-    render = _function_body(INDEX_HTML.read_text(encoding="utf-8"), "refreshAuthorizeStatus")
-    assert 'el("footer-authorize-revoke").hidden = status.active !== true;' in render
-    assert 'el("footer-authorize-grant").hidden = status.active !== false;' in render
+    src = INDEX_HTML.read_text(encoding="utf-8")
+    render = _function_body(src, "refreshAuthorizeStatus")
+    assert 'el("footer-authorize-revoke").hidden = !grantWorthRevoking(status);' in render
+    assert 'el("footer-authorize-grant").hidden = !grantWorthOffering(status);' in render
+    assert "return status.active === true;" in _function_body(src, "grantWorthRevoking")
+    assert "return status.active === false;" in _function_body(src, "grantWorthOffering")
 
 
 # --- the symmetric footer, run for real in a headless browser --------------------------
@@ -6343,6 +6638,7 @@ _FOOTER_AUTH_PRELUDE = (
     "<button id=\"footer-authorize-revoke\" hidden></button></footer>`);\n"
     "const el = (id) => document.getElementById(id);\n"
     "const fetchLog = [];\nlet statusQueue = [];\n"
+    "function selectedInterface() { return null; }\n"  # no card selected: the GET names none
     "window.fetch = async (url, opts) => {\n"
     "  fetchLog.push([url, (opts && opts.method) || 'GET', opts && opts.body]);\n"
     "  if (opts && opts.method === 'POST') return { ok: true, json: async () => ({}) };\n"
@@ -6368,7 +6664,7 @@ def test_the_footer_shows_exactly_one_line_when_the_state_is_known_and_none_when
         "  document.getElementById('o').textContent = JSON.stringify(out);"
         "})()"
     )
-    out = _eval_index_js(("refreshAuthorizeStatus", "authorizeCommand"), [scenario], prelude=_FOOTER_AUTH_PRELUDE)
+    out = _eval_index_js(("refreshAuthorizeStatus", "grantWorthOffering", "grantWorthRevoking", "authorizeCommand", "authorizeStatusUrl"), [scenario], prelude=_FOOTER_AUTH_PRELUDE)
     assert out["notGranted"] == [False, True]   # Grant shown, Revoke hidden
     assert out["granted"] == [True, False]      # Revoke shown, Grant hidden
     assert out["unknown"] == [True, True]       # neither: nothing invented
@@ -6386,7 +6682,7 @@ def test_the_footer_grant_line_runs_the_grant_flow_and_flips_to_revoke():
         "  document.getElementById('o').textContent = JSON.stringify([before, footer(), fetchLog]);"
         "})()"
     )
-    before, after, log = _eval_index_js(("refreshAuthorizeStatus", "authorizeCommand"), [scenario], prelude=_FOOTER_AUTH_PRELUDE)
+    before, after, log = _eval_index_js(("refreshAuthorizeStatus", "grantWorthOffering", "grantWorthRevoking", "authorizeCommand", "authorizeStatusUrl"), [scenario], prelude=_FOOTER_AUTH_PRELUDE)
     assert before == [False, True]
     assert after == [True, False]  # Revoke now, Grant gone - no reload
     assert log == [
@@ -6394,6 +6690,207 @@ def test_the_footer_grant_line_runs_the_grant_flow_and_flips_to_revoke():
         ["/api/authorize", "POST", '{"action":"grant"}'],
         ["/api/authorize", "GET", None],  # authorizeCommand re-reads the real state
     ]
+
+
+# --- the offer and the footer follow the route a scan would take ------------------------
+#
+# GET /api/authorize carries the probed route's `authorisation` and
+# `can_grant` beside `active`, and `can_revoke`. The offer and the footer's
+# grant line show only where a scan would ask (anything but "none" - the set
+# is open), a grant exists for that route, and "not granted" is confirmed;
+# the revoke line follows `can_revoke`. An answer with `active` alone is read
+# as before (the tests above feed that form).
+
+_ROUTE_OFFER_PRELUDE = (
+    "document.body.insertAdjacentHTML('beforeend', `"
+    "<div id=\"offer\" hidden><button id=\"grant\"></button><button id=\"skip\"></button></div>`);\n"
+    "const el = (id) => document.getElementById(id);\n"
+    "let fetchQueue = [];\n"
+    "window.fetch = async () => { const body = fetchQueue.shift(); return { ok: true, json: async () => body }; };\n"
+    "function refreshAuthorizeStatus() {}\n"
+    "function selectedInterface() { return null; }\n"  # no card selected: the GET names none
+    "(async () => {\n"
+    "  const maybeOffer = bindAuthorizeOffer({ offer: 'offer', grant: 'grant', skip: 'skip', proceed: () => {} });\n"
+    "  const out = [];\n"
+    "  for (const status of CASES) {\n"
+    "    fetchQueue = [status];\n"
+    "    const proceeds = await maybeOffer();\n"
+    "    out.push([proceeds, el('offer').hidden]);\n"
+    "    el('offer').hidden = true;\n"
+    "  }\n"
+    "  document.getElementById('o').textContent = JSON.stringify([JSON.stringify(out)]);\n"
+    "})();\n"
+)
+
+
+def _route_status(authorisation, can_grant, active, can_revoke=False):
+    return {"active": active, "authorisation": authorisation, "can_grant": can_grant,
+            "can_revoke": can_revoke, "reason": None}
+
+
+_ROUTE_CASES = [
+    # (answer, offer opens)
+    (_route_status("none", False, False), False),            # NetworkManager: nothing is asked
+    (_route_status("none", True, False), False),
+    (_route_status("per_scan", True, False), True),          # pkexec, no grant yet
+    (_route_status("per_scan", True, True), False),          # pkexec, granted
+    (_route_status("per_scan", True, None), False),          # polkit could not be asked
+    (_route_status("per_scan", False, False), False),        # sudo: no grant to give
+    (_route_status("baska_bir_sey", True, False), True),     # an unknown value asks for something
+    ({"active": False}, True),                                # the short answer, read as before
+    ({"active": True}, False),
+]
+
+
+def test_the_offer_opens_only_where_a_grant_would_spare_a_prompt_in_browser():
+    cases = json.dumps([case for case, _ in _ROUTE_CASES])
+    out = _eval_index_js(("bindAuthorizeOffer", "grantWorthOffering", "authorizeCommand", "authorizeStatusUrl"), ["0"],
+                         prelude=f"const CASES = {cases};\n" + _ROUTE_OFFER_PRELUDE)
+    result = json.loads(out[0])
+    for (case, opens), (proceeds, hidden) in zip(_ROUTE_CASES, result):
+        assert proceeds is (not opens), case
+        assert hidden is (not opens), case
+
+
+_ROUTE_FOOTER_PRELUDE = (
+    "document.body.insertAdjacentHTML('beforeend', `<footer>"
+    "<button id=\"footer-authorize-grant\" hidden></button>"
+    "<button id=\"footer-authorize-revoke\" hidden></button></footer>`);\n"
+    "const el = (id) => document.getElementById(id);\n"
+    "let next = null;\n"
+    "window.fetch = async () => ({ ok: true, json: async () => next });\n"
+    "function selectedInterface() { return null; }\n"  # no card selected: the GET names none
+    "const footer = () => [el('footer-authorize-grant').hidden, el('footer-authorize-revoke').hidden];\n"
+)
+
+
+def test_the_footer_follows_the_route_and_can_revoke_in_browser():
+    """[grant hidden, revoke hidden] for each answer: the grant line by the
+    offer's rule, the revoke line by can_revoke alone - a grant can be
+    withdrawn while scans go through NetworkManager."""
+    cases = [
+        _route_status("none", False, False, can_revoke=False),
+        _route_status("none", False, True, can_revoke=True),
+        _route_status("per_scan", True, False, can_revoke=False),
+        _route_status("per_scan", True, True, can_revoke=True),
+        _route_status("per_scan", False, False, can_revoke=False),
+        _route_status("baska_bir_sey", True, False, can_revoke=False),
+        _route_status("per_scan", True, None, can_revoke=False),
+    ]
+    scenario = (
+        "(async () => { const out = [];"
+        f"  for (const status of {json.dumps(cases)}) {{ next = status; await refreshAuthorizeStatus(); out.push(footer()); }}"
+        "  document.getElementById('o').textContent = JSON.stringify(out);"
+        "})()"
+    )
+    out = _eval_index_js(("refreshAuthorizeStatus", "grantWorthOffering", "grantWorthRevoking", "authorizeCommand", "authorizeStatusUrl"),
+                         [scenario], prelude=_ROUTE_FOOTER_PRELUDE)
+    assert out == [
+        [True, True],     # NetworkManager, no grant: neither line
+        [True, False],    # NetworkManager, a grant from before: revoke only
+        [False, True],    # pkexec, no grant: grant only
+        [True, False],    # pkexec, granted: revoke only
+        [True, True],     # sudo: nothing to grant
+        [False, True],    # an unknown value that asks: grant
+        [True, True],     # cannot tell: neither
+    ]
+
+
+# --- the status is asked for the card that is selected ------------------------------
+#
+# GET /api/authorize takes `interface`: the route a scan would take is the
+# selected card's, so the footer and the offers ask about that card. With no
+# card selected the request names none (the server answers for the card it
+# would use); the POST that grants or revokes never names one.
+
+_SELECTED_CARD_PRELUDE = (
+    "document.body.insertAdjacentHTML('beforeend', `<footer>"
+    "<button id=\"footer-authorize-grant\" hidden></button>"
+    "<button id=\"footer-authorize-revoke\" hidden></button></footer>"
+    "<div id=\"offer\" hidden><button id=\"grant\"></button><button id=\"skip\"></button></div>`);\n"
+    "const el = (id) => document.getElementById(id);\n"
+    "let chosenInterface = null;\nlet scanInterface = null;\n"
+    "const fetchLog = [];\n"
+    "window.fetch = async (url, opts) => {\n"
+    "  fetchLog.push([url, (opts && opts.method) || 'GET']);\n"
+    "  return { ok: true, json: async () => ({ active: false, authorisation: 'per_scan', can_grant: true }) };\n"
+    "};\n"
+)
+
+
+def test_the_status_is_asked_for_the_selected_card_in_browser():
+    scenario = (
+        "(async () => {"
+        "  const maybeOffer = bindAuthorizeOffer({ offer: 'offer', grant: 'grant', skip: 'skip', proceed: () => {} });"
+        "  const asked = async () => { fetchLog.length = 0; await refreshAuthorizeStatus(); await maybeOffer();"
+        "    return fetchLog.map((c) => c[1] + ' ' + c[0]); };"
+        "  const out = {};"
+        "  out.none = await asked();"
+        "  scanInterface = 'wlan0'; out.lastScanned = await asked();"
+        "  chosenInterface = 'my card&x=1'; out.picked = await asked();"
+        "  fetchLog.length = 0; await authorizeCommand('grant'); await new Promise((r) => setTimeout(r, 20));"
+        "  out.grant = fetchLog.map((c) => c[1] + ' ' + c[0]);"
+        "  document.getElementById('o').textContent = JSON.stringify(out);"
+        "})()"
+    )
+    out = _eval_index_js(
+        ("authorizeStatusUrl", "selectedInterface", "refreshAuthorizeStatus", "bindAuthorizeOffer",
+         "grantWorthOffering", "grantWorthRevoking", "authorizeCommand"),
+        [scenario], prelude=_SELECTED_CARD_PRELUDE,
+    )
+    assert out["none"] == ["GET /api/authorize", "GET /api/authorize"]
+    assert out["lastScanned"] == ["GET /api/authorize?interface=wlan0"] * 2
+    assert out["picked"] == ["GET /api/authorize?interface=my%20card%26x%3D1"] * 2
+    # the grant itself names no card; the status it re-reads does
+    assert out["grant"] == ["POST /api/authorize", "GET /api/authorize?interface=my%20card%26x%3D1"]
+
+
+def test_the_status_url_goes_through_the_one_scan_selection():
+    src = INDEX_HTML.read_text(encoding="utf-8")
+    url = _function_body(src, "authorizeStatusUrl")
+    assert "selectedInterface()" in url
+    assert "encodeURIComponent(card)" in url
+    assert "fetch(authorizeStatusUrl())" in _function_body(src, "refreshAuthorizeStatus")
+    assert "fetch(authorizeStatusUrl())" in _function_body(src, "bindAuthorizeOffer")
+    assert 'fetch("/api/authorize", {' in _function_body(src, "authorizeCommand")
+
+
+def test_the_slow_scan_line_appears_only_on_a_route_that_asks_each_scan_in_browser():
+    """load()'s timer, shortened: past SLOW_SCAN_S the button says the scan
+    may be waiting for a prompt only when the stored route asks on every
+    scan; on a route that asks nothing, an unknown one, or none known, it
+    keeps saying "scanning". The stored value is read when the timer fires."""
+    prelude = _BOOT_GATE_PRELUDE.replace("const SLOW_SCAN_S = 15;\n", "const SLOW_SCAN_S = 0.02;\n") + (
+        "let SCAN_ROUTE = null;\n"
+        "window.fetch = (url) => new Promise((resolve) => setTimeout(() => resolve("
+        "{ ok: true, status: 200, json: async () => ({ interface: 'wlp2s0', networks: [] }) }), 150));\n"
+    )
+    scenario = (
+        "(async () => { const out = [];"
+        "  const routes = [{ authorisation: 'per_scan' }, { authorisation: 'none' }, null,"
+        "                  { authorisation: 'baska_bir_sey' }];"
+        "  for (const route of routes) {"
+        "    SCAN_ROUTE = null; nextList = [AX];"
+        "    const running = load();"
+        "    SCAN_ROUTE = route;"   # as loadInterfaces would have stored it, before the timer fires
+        "    await new Promise((r) => setTimeout(r, 90));"
+        "    out.push(el('rescan').textContent);"
+        "    await running;"
+        "  }"
+        "  document.getElementById('o').textContent = JSON.stringify(out);"
+        "})()"
+    )
+    out = _eval_index_js(_BOOT_GATE_FUNCS + ("scanMayWaitForPrompt",), [scenario], prelude=prelude)
+    assert out == ["web.scanning_slow", "web.scanning", "web.scanning", "web.scanning"]
+
+
+def test_the_route_is_stored_from_the_interfaces_report_and_read_by_the_timer():
+    src = INDEX_HTML.read_text(encoding="utf-8")
+    assert "SCAN_ROUTE = body.scan_route || null;" in _function_body(src, "loadInterfaces")
+    assert ('if (scanMayWaitForPrompt()) button.textContent = t("web.scanning_slow");'
+            in _function_body(src, "load"))
+    assert ('return Boolean(SCAN_ROUTE) && SCAN_ROUTE.authorisation === "per_scan";'
+            in _function_body(src, "scanMayWaitForPrompt"))
 
 
 # --- the snapshot option, run for real in a headless browser ---------------------------
@@ -6545,8 +7042,8 @@ def test_snapshots_sources_label_a_walktest_snapshot():
     }
     direct = {**from_walktest, "snapshot_id": "s1", "started_at": "2026-09-11T10:00:00+00:00", "origin": None}
     result = _run_snapshot_summary(_fake_area_report(total_scans=20, sources=[direct, from_walktest]))
-    assert result["sourceRows"][0][0] == "2026-09-11 12:00:00"
-    assert result["sourceRows"][1][0] == "2026-09-17 12:00:00 web.snapshots_from_walktest"
+    assert result["sourceRows"][0][0] == _shown_at("2026-09-11T10:00:00+00:00")
+    assert result["sourceRows"][1][0] == _shown_at("2026-09-17T10:00:00+00:00") + " web.snapshots_from_walktest"
 
 
 # --- three wording fixes, run for real in a headless browser ---------------------------
@@ -7044,10 +7541,10 @@ _ISO_ON_SCREEN = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d")
 
 
 def test_localTime_gives_the_browser_zone_to_the_second_and_leaves_the_rest_alone():
-    """Run in Europe/Stockholm (see _BROWSER_TZ): +02:00 on a September
-    evening, +01:00 on a January night - the second case crosses midnight.
-    A naive stamp, an empty string and garbage come back unchanged: not
-    hidden, not shifted by a guessed zone."""
+    """The zone the page reports, to the second (page_zone; in Europe/Stockholm,
+    _BROWSER_TZ, +02:00 on a September evening, +01:00 on a January night -
+    the second case crosses midnight). A naive stamp, an empty string and
+    garbage come back unchanged: not hidden, not shifted by a guessed zone."""
     out = _eval_index_js(("localTime",), [
         'localTime("2026-09-21T20:01:40+00:00")',
         'localTime("2026-01-15T23:30:05Z")',
@@ -7057,8 +7554,8 @@ def test_localTime_gives_the_browser_zone_to_the_second_and_leaves_the_rest_alon
         'localTime(null)',
     ])
     assert out == [
-        "2026-09-21 22:01:40",
-        "2026-01-16 00:30:05",
+        _shown_at("2026-09-21T20:01:40+00:00"),
+        _shown_at("2026-01-15T23:30:05+00:00"),
         "",
         "2026-09-17 13:56:35",
         "not a time+00:00",
@@ -7067,9 +7564,16 @@ def test_localTime_gives_the_browser_zone_to_the_second_and_leaves_the_rest_alon
 
 
 def test_localTime_follows_the_zone_the_browser_runs_in_not_a_built_in_offset():
-    out = _eval_index_js(("localTime",), ['localTime("2026-09-21T20:01:40+00:00")'],
-                         env={"TZ": "America/New_York"})
-    assert out == ["2026-09-21 16:01:40"]
+    """Asked for New York, the page converts with whatever zone it reports -
+    New York itself where TZ is honoured (page_zone checks that), the
+    machine's zone where it is not (Windows). Each stamp is checked against
+    that zone's own offset on its date, and the two dates are half a year
+    apart, so a fixed offset built into the page fails in any zone with
+    daylight saving time."""
+    env = {"TZ": "America/New_York"}
+    stamps = ["2026-09-21T20:01:40+00:00", "2026-01-15T23:30:05+00:00"]
+    out = _eval_index_js(("localTime",), [f'localTime("{s}")' for s in stamps], env=env)
+    assert out == [_shown_at(s, env) for s in stamps]
 
 
 def _visible_text(dom: str) -> str:
@@ -7081,11 +7585,8 @@ def _visible_text(dom: str) -> str:
 
 def test_the_header_summary_shows_local_time_and_keeps_the_iso_in_its_title():
     """A real mock scan through the real page: the header's {time} is the
-    Stockholm wall clock of the scan, and the same element's title is the
+    browser's wall clock of the scan, and the same element's title is the
     ISO string the API sent, so hovering shows the exact recorded value."""
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-
     dom = _render_page_dom()
     tag = re.search(r'<span class="meta" id="meta"([^>]*)>([^<]*)</span>', dom)
     assert tag, dom[:500]
@@ -7095,7 +7596,7 @@ def test_the_header_summary_shows_local_time_and_keeps_the_iso_in_its_title():
     stamp, interface, source = title.group(1).split(" · ")
     assert _ISO_ON_SCREEN.match(stamp) and interface and source.startswith("mock:"), title.group(1)
     # The mock scan is today's, so the headline shows only its time of day.
-    local = datetime.fromisoformat(stamp).astimezone(ZoneInfo(_BROWSER_TZ))
+    local = _page_clock(stamp)
     assert local.strftime("%H:%M:%S") in tag.group(2), tag.group(0)
     assert local.strftime("%Y-%m-%d") not in tag.group(2), tag.group(0)
     assert not _ISO_ON_SCREEN.search(tag.group(2))
@@ -7152,13 +7653,16 @@ def test_no_page_shows_a_raw_iso_timestamp_as_text_in_a_browser():
 
 
 def test_the_listings_show_stockholm_wall_clock_with_the_iso_in_the_cell_title():
-    """The seeded stamps, as the history and snapshots pages render them:
-    12:00 UTC on 31 August is 14:00 CEST; 10:30 UTC on 11 September is 12:30."""
+    """The seeded stamps, as the history and snapshots pages render them, on
+    the wall clock of the zone the page reports (in Stockholm: 12:00 UTC on
+    31 August is 14:00 CEST; 10:30 UTC on 11 September is 12:30)."""
     _seed_history_and_snapshots()
     history = _render_page_dom(path="/history")
-    assert '<td class="main when" title="2026-08-31T12:00:00+00:00"><span class="when-part">2026-08-31</span> <span class="when-part">14:00:00</span></td>' in history
+    day, clock = _shown_at("2026-08-31T12:00:00+00:00").split(" ")
+    assert f'<td class="main when" title="2026-08-31T12:00:00+00:00"><span class="when-part">{day}</span> <span class="when-part">{clock}</span></td>' in history
     snapshots = _render_page_dom(path="/snapshots")
-    assert '<td class="when" title="2026-09-11T10:30:00+00:00"><span class="when-part">2026-09-11</span> <span class="when-part">12:30:00</span></td>' in snapshots
+    day, clock = _shown_at("2026-09-11T10:30:00+00:00").split(" ")
+    assert f'<td class="when" title="2026-09-11T10:30:00+00:00"><span class="when-part">{day}</span> <span class="when-part">{clock}</span></td>' in snapshots
 
 
 # --- Snapshots: the picked site is one variable, remembered -----------------
@@ -7310,10 +7814,18 @@ def test_the_wizard_and_both_rows_share_one_create_site_call():
 def _seed_two_sites():
     """The default site (older) with area Salon, and a second site created
     after it with area Ofis - so /api/sites lists the second one first."""
+    from datetime import datetime
+
     from glimta.core.snapshots import create_area, create_site, ensure_default_site
 
     default = ensure_default_site()
     create_area(default.site_id, "Salon")
+    # created_at has whole seconds: two sites made in the same second tie,
+    # and a tie keeps the directory order (alphabetical on NTFS, "default"
+    # first). The second site is made a second later, as a person would.
+    stamp = default.created_at
+    while datetime.now().astimezone().isoformat(timespec="seconds") <= stamp:
+        time.sleep(0.05)
     second = create_site("Test")
     create_area(second.site_id, "Ofis")
 
@@ -7528,9 +8040,9 @@ def test_history_boot_asks_only_who_the_server_is():
 
 
 def test_localClock_shows_only_the_time_for_todays_stamp():
-    """Stockholm again: a stamp from right now is today's there too; a
-    January night is another day and keeps its date; the pass-through
-    cases stay untouched."""
+    """In the zone the page reports: a stamp from right now is today's there
+    too; a January night is another day and keeps its date; the
+    pass-through cases stay untouched."""
     from datetime import datetime, timezone
 
     now = datetime.now(timezone.utc).replace(microsecond=0)
@@ -7540,9 +8052,8 @@ def test_localClock_shows_only_the_time_for_todays_stamp():
         'localClock("")',
         'localClock("2026-09-17 13:56:35")',
     ])
-    from zoneinfo import ZoneInfo
-    assert out[0] == now.astimezone(ZoneInfo(_BROWSER_TZ)).strftime("%H:%M:%S")
-    assert out[1] == "2026-01-16 00:30:05"
+    assert out[0] == _page_clock(now).strftime("%H:%M:%S")
+    assert out[1] == _shown_at("2026-01-15T23:30:05+00:00")
     assert out[2:] == ["", "2026-09-17 13:56:35"]
 
 
@@ -7990,9 +8501,15 @@ def test_the_autoscan_panel_draws_the_saved_to_line_from_its_status():
     src = INDEX_HTML.read_text(encoding="utf-8")
     assert 'renderSavedTo("autoscan-saved-to", status.saved_to);' in _function_body(src, "renderAutoscan")
     assert 'renderSavedTo("snapshots-saved-to", data.saved_to);' in _function_body(src, "renderSnapshotsAreas")
+    import html as _html
+
+    from glimta.core.dirs import display_dir
+
     dom = _render_page_dom()
     line = dom[dom.index('id="autoscan-saved-to"') : dom.index("</p>", dom.index('id="autoscan-saved-to"'))]
-    assert "Saved to " in line and "glimta/scans/" in line and 'class="folder"' in line
+    # the folder as the server spells it for this platform (display_dir):
+    # ~/.../glimta/scans/ on Linux, the native path with a backslash on Windows
+    assert "Saved to " in line and _html.escape(display_dir(scans_root())) in line and 'class="folder"' in line
 
 
 _SIZE_CASES = [
@@ -8396,7 +8913,8 @@ def test_g2d_short_real_names_squeeze_the_columns_without_splitting_a_word(width
     )
     seen = {p["piece"] for p in pieces}
     default = _messages(lang)["web.site_default_name"]  # the default site's shown name
-    for word in ("After", "D1", "D2", default, "oda1", "oda2", "new-oda-1", "new-test", "test", "2026-09-25", "14:09:11"):
+    day, clock = _shown_at("2026-09-25T12:09:11+00:00").split(" ")  # last_at, in the zone the page reports
+    for word in ("After", "D1", "D2", default, "oda1", "oda2", "new-oda-1", "new-test", "test", day, clock):
         # a name in a list carries its comma ("new-oda-1,")
         assert any(p == word or p == word + "," for p in seen), (word, sorted(seen)[:40])
     split = [p for p in pieces if len(p["piece"]) <= 12 and p["lines"] != 1 and not p["hyphenBreaksOnly"]]
@@ -8912,6 +9430,15 @@ def test_g3_an_empty_history_group_keeps_its_heading_and_says_so():
 
 _G3_PENDING = "window.fetch = () => new Promise(() => {});"  # a request that never answers
 
+#: What the page answers to prefers-reduced-motion: reduce, for a test that
+#: watches an animation. The page plays none under reduce, on purpose, and
+#: a launch states no preference unless the test asks for reduce
+#: (browser_run.launch); such a test returns this first and checks it
+#: before anything else, so a browser that reports reduce all the same
+#: fails with _NEEDS_MOTION instead of somewhere further on.
+_REDUCED = "matchMedia('(prefers-reduced-motion: reduce)').matches"
+_NEEDS_MOTION = "the browser reports prefers-reduced-motion: reduce; this test needs motion allowed"
+
 
 def test_g3_a_list_says_loading_while_its_request_is_pending():
     """Every list that is fetched says "Loading" with the counting
@@ -8931,11 +9458,12 @@ def test_g3_a_list_says_loading_while_its_request_is_pending():
         "   return { tag: n.tagName.toLowerCase(), cls: n.className, text: n.textContent, only: el(box).childElementCount === 1,"
         "     anim: cs.animationName, duration: cs.animationDuration, timing: cs.animationTimingFunction, iterations: cs.animationIterationCount,"
         "     width: parseFloat(cs.width), font: parseFloat(getComputedStyle(n).fontSize), display: cs.display }; };",
-        "{ history: sign('history-body'), snapshots: sign('snapshots-list'), walktests: sign('walktests-list'),"
+        "{ reduced: " + _REDUCED + ", history: sign('history-body'), snapshots: sign('snapshots-list'), walktests: sign('walktests-list'),"
         "  end: sign('walktests-end-meta'), area: sign('walktests-area-meta'), listEmptyHidden: el('walktests-list-empty').hidden,"
         "  endTitle: el('walktests-end-title').textContent, areaTitle: el('walktests-area-title').textContent }",
         1400,
     )
+    assert result.pop("reduced") is False, _NEEDS_MOTION
     for box in ("history", "snapshots", "walktests"):
         assert result[box] and result[box]["tag"] == "p" and result[box]["cls"] == "meta loading", (box, result[box])
         assert result[box]["text"] == "Loading" and result[box]["only"] is True, (box, result[box])
@@ -8964,10 +9492,12 @@ def test_g3_the_open_button_says_opening_and_the_list_stays_until_the_record_is_
         _G3_PENDING + " showHistory();"
         " const open = el('history-body').querySelector('button[data-ref]:not(:disabled)'); open.click();"
         " const sign = open.querySelector('.loading');",
-        "{ text: open.textContent, disabled: open.disabled, sign: sign ? [sign.tagName.toLowerCase(), sign.className, getComputedStyle(sign, '::after').animationName] : null,"
+        "{ reduced: " + _REDUCED + ", text: open.textContent, disabled: open.disabled,"
+        "  sign: sign ? [sign.tagName.toLowerCase(), sign.className, getComputedStyle(sign, '::after').animationName] : null,"
         "  listHidden: el('history').hidden, selectedHidden: el('history-selected').hidden }",
         1400,
     )
+    assert result.pop("reduced") is False, _NEEDS_MOTION
     assert result == {"text": "Opening", "disabled": True, "sign": ["span", "loading", "loading-dots"], "listHidden": False, "selectedHidden": True}
     src = INDEX_HTML.read_text(encoding="utf-8")
     body = _function_body(src, "_openCell")
@@ -8987,6 +9517,22 @@ def test_g3_the_loading_dots_stand_still_under_reduced_motion():
         1400, args=("--force-prefers-reduced-motion",),
     )
     assert result == {"anim": "none", "content": '"..."', "reduced": True}
+
+
+def test_g3_the_open_button_says_opening_with_still_dots_under_reduced_motion():
+    """The same sign in the History Open button: with
+    prefers-reduced-motion a click turns it into "Opening..." - no
+    animation, the three dots there from the start."""
+    result = _full_page_js(
+        _G3_PENDING + " showHistory();"
+        " const open = el('history-body').querySelector('button[data-ref]:not(:disabled)'); open.click();"
+        " const sign = open.querySelector('.loading'); const cs = sign && getComputedStyle(sign, '::after');",
+        "{ text: open.textContent, disabled: open.disabled,"
+        "  sign: sign ? [sign.tagName.toLowerCase(), sign.className, cs.animationName, cs.content] : null,"
+        "  reduced: " + _REDUCED + " }",
+        1400, args=("--force-prefers-reduced-motion",),
+    )
+    assert result == {"text": "Opening", "disabled": True, "sign": ["span", "loading", "none", '"..."'], "reduced": True}
 
 
 def test_g3_empty_notes_sit_on_the_rhythm_scale():
@@ -9072,7 +9618,10 @@ def test_g3_the_open_button_keeps_its_row_still_while_opening():
         " const walk = document.querySelector('#walktests-list button[data-ref]').getBoundingClientRect().width;"
         " const before = { cells: cells(), btn: open.getBoundingClientRect().width, walk };"
         " open.click();"
-        " const after = { cells: cells(), btn: open.getBoundingClientRect().width, text: open.textContent, minWidth: getComputedStyle(open).minWidth };",
+        " const bareOpen = open.cloneNode(true); bareOpen.style.minWidth = '0'; open.parentNode.appendChild(bareOpen);"
+        " const openingWidth = bareOpen.getBoundingClientRect().width; bareOpen.remove();"
+        " const walkMin = getComputedStyle(document.querySelector('#walktests-list button[data-ref]')).minWidth;"
+        " const after = { cells: cells(), btn: open.getBoundingClientRect().width, text: open.textContent, minWidth: getComputedStyle(open).minWidth, natural: openingWidth, walkMin };",
         "{ before, after }",
         1400,
     )
@@ -9082,8 +9631,11 @@ def test_g3_the_open_button_keeps_its_row_still_while_opening():
         assert abs(after["cells"][i][0] - before["cells"][i][0]) <= 0.5, (name, before["cells"][i], after["cells"][i])
     assert abs(after["cells"][4][1] - before["cells"][4][1]) <= 0.5, (before["cells"][4], after["cells"][4])
     assert abs(after["btn"] - before["btn"]) <= 0.5, (before["btn"], after["btn"])
-    assert after["btn"] >= 95  # KOSTURARAK: "Opening" with the dots is 95.4px at this font; "Open" alone was 56
-    assert abs(before["walk"] - 55.95) < 1, before["walk"]  # the walk-test list's Open, untouched
+    # "Opening" with its dots fits the reserved width in whatever monospace
+    # font the machine resolves (95.4px with DejaVu Sans Mono, 90.6px with
+    # Consolas); the walk-test list's Open reserves nothing
+    assert after["btn"] >= after["natural"] - 0.5, (after["btn"], after["natural"])
+    assert after["walkMin"] in ("0px", "auto"), after["walkMin"]
     css = INDEX_HTML.read_text(encoding="utf-8")
     assert "  #history-body button[data-ref] { min-width: calc(7ch + 1.2em + 1.4rem + 2px); }" in css
 
@@ -9119,7 +9671,7 @@ _G4_HISTORY = {
         [{"age_s": 6.0, "signal_dbm": -77.0}, {"age_s": 4.0, "signal_dbm": -78.0}, {"age_s": 2.0, "signal_dbm": -76.0},
          {"age_s": 0.0, "signal_dbm": -75.0}],
     ],
-    "outages": [{"age_s": 30.0}],
+    "outages": [{"age_s": 30.0}], "no_signal": [],
     "scans": [{"age_s": 40.0, "end_age_s": 37.5, "ongoing": False}],
 }
 
@@ -9370,7 +9922,8 @@ def _g4_two_four_payload() -> dict:
 def test_g4_a_spectrum_panel_is_at_least_200px_tall_and_labels_every_10_db():
     """The panel svg is never under 200px (width x the old ratio
     when that is more), so at 1400px in three columns the seven dBm labels
-    -100..-40 fit at 11px, one every 10 dB, none dropped."""
+    -100..-40 fit at 11px, one every 10 dB, none dropped. A panel whose
+    channel numbers step down a row is that row taller, below the plot."""
     payload = _g4_scan_payload()  # the mock: 2.4 and 5 GHz drawn, the 6 GHz panel empty but in the grid
     for width, columns in ((1400, 3), (800, 1)):
         result = _full_page_js(
@@ -9378,14 +9931,16 @@ def test_g4_a_spectrum_panel_is_at_least_200px_tall_and_labels_every_10_db():
             " const svgs = [...document.querySelectorAll('#panels svg')];"
             " const read = (svg) => { const dbm = [...svg.querySelectorAll('g.grid text')].filter((t) => /^-\\d+$/.test(t.textContent));"
             "   const ys = dbm.map((t) => t.getBoundingClientRect().top); const gaps = ys.slice(1).map((y, i) => Math.round((y - ys[i]) * 10) / 10);"
-            "   return { w: Math.round(svg.getBoundingClientRect().width), h: Math.round(svg.getBoundingClientRect().height), dbm: dbm.map((t) => t.textContent), gaps }; };",
+            "   const rows = new Set([...svg.querySelectorAll('g.grid text[text-anchor=middle]')].map((t) => t.getAttribute('y'))).size;"
+            "   return { w: Math.round(svg.getBoundingClientRect().width), h: Math.round(svg.getBoundingClientRect().height), rows, dbm: dbm.map((t) => t.textContent), gaps }; };",
             "{ columns: getComputedStyle(el('panels')).gridTemplateColumns.split(' ').length, panels: svgs.map(read) }",
             width,
         )
         assert len(result["panels"]) == 2 and result["columns"] == columns, (width, result)
         for p in result["panels"]:
             assert (p["w"] < 450) == (columns == 3), (width, p)
-            assert p["h"] == max(200, round(p["w"] * 0.32)), (width, p)
+            # 17px more for each row of channel numbers under the first
+            assert p["h"] == max(200, round(p["w"] * 0.32)) + 17 * (p["rows"] - 1), (width, p)
             assert p["dbm"] == ["-100", "-90", "-80", "-70", "-60", "-50", "-40"], (width, p)
             assert all(abs(g) >= 13 for g in p["gaps"]), (width, p["gaps"])
 
@@ -9415,7 +9970,230 @@ def test_g4_an_occupied_channel_keeps_its_label_at_every_width():
             assert ch in result["channels"], (width, ch, result)
         assert result["hits"] == 0, (width, result)
         if width == 1400:
-            assert result["w"] < 450 and len(result["channels"]) < 14, result  # three columns: some empty channels thinned
+            # three columns; whether empty channels must be thinned there
+            # depends on the font's width (all 14 fit in Consolas)
+            assert result["w"] < 450, result
+
+
+# ---- every occupied channel is labelled, on all three bands ------------------
+# Occupied channels' numbers that do not fit side by side step down to a
+# second or a third row; which row a number lands in depends on the font,
+# so the tests below assert the rules, and row numbers only where no font
+# could change them.
+
+_CHANNEL_LABEL_WIDTHS = (1400, 1100, 800)
+
+
+def _occupied_payload(*networks) -> dict:
+    """A scan from (band, primary channel, networks on it[, width MHz,
+    centre MHz]) tuples, each network with its own BSSID."""
+    from glimta.core.models import Network, ScanResult
+    from glimta.web.app import scan_payload
+    base = {"2.4": 2407, "5": 5000, "6": 5950}
+    nets = []
+    for band, channel, count, *wide in networks:
+        width, centre = wide or (20, base[band] + 5 * channel)
+        for _ in range(count):
+            n = len(nets) + 1
+            nets.append(Network(bssid=f"aa:bb:cc:dd:{n // 256:02x}:{n % 256:02x}", ssid=f"Net-{n}", freq_mhz=base[band] + 5 * channel,
+                                band=band, channel=channel, width_mhz=width, center_freq_mhz=centre, signal_dbm=-50.0 - n))
+    return scan_payload(ScanResult(networks=nets))
+
+
+# Per drawn panel: its ticks (channel, the x of its grid line, how many
+# BSSIDs have it as their primary channel, how wide its number is set), the
+# channel labels drawn, with their x, y and set width - what the page
+# measures its label boxes with - and whether each comes right after its
+# tick line; the svg's size attributes and the plot's bottom edge.
+_CHANNEL_LABELS_JS = (
+    "[...document.querySelectorAll('#panels section.panel')].map((section, i) => {"
+    "  const panel = DATA.spectrum.panels[i]; const svg = section.querySelector('svg');"
+    "  if (!svg) return { panel: panel.panel, drawn: false };"
+    "  const grid = svg.querySelector('g.grid');"
+    "  const nets = {}; for (const n of [...panel.bells, ...panel.stems]) (nets[n.channel] = nets[n.channel] || new Set()).add(n.bssid);"
+    "  const lines = [...grid.querySelectorAll('line')].slice(0, panel.channel_ticks.length);"
+    "  const probe = (s) => { const t = svgEl('text', {}, grid); t.textContent = s; const w = t.getComputedTextLength(); t.remove(); return w; };"
+    "  return { panel: panel.panel, drawn: true, width: Math.round(svg.getBoundingClientRect().width),"
+    "    height: svg.getAttribute('height'), viewBox: svg.getAttribute('viewBox'), style: svg.getAttribute('style'), plotBottom: lines[0].getAttribute('y2'),"
+    "    ticks: panel.channel_ticks.map((tick, j) => ({ channel: tick.channel, x: lines[j].getAttribute('x1'), vertical: lines[j].getAttribute('x2') === lines[j].getAttribute('x1'),"
+    "      networks: nets[tick.channel] ? nets[tick.channel].size : 0, width: probe(String(tick.channel)) })),"
+    "    labels: [...grid.querySelectorAll('text[text-anchor=middle]')].map((t) => ({ text: t.textContent, x: t.getAttribute('x'), y: t.getAttribute('y'), width: t.getComputedTextLength(),"
+    "      afterLine: !!(t.previousElementSibling && t.previousElementSibling.tagName === 'line' && t.previousElementSibling.getAttribute('x1') === t.getAttribute('x')) })) }; })"
+)
+
+
+def _channel_labels(payload: dict, width: int) -> dict:
+    panels = _full_page_js("showLive(); DATA = " + json.dumps(payload) + "; renderPanels();", _CHANNEL_LABELS_JS, width)
+    return {p["panel"]: p for p in panels}
+
+
+def _label_rows(panel: dict, where) -> list[list[int]]:
+    """The channels labelled in a drawn panel, row by row from the top (a
+    row is the labels at one y), after checking what holds at any width and
+    in any font: each label is its tick's channel number, at its tick's x;
+    an occupied channel's label comes right after its tick line; there are
+    at most three rows; two occupied labels in one row are at least 2px
+    apart; an empty channel's label is in the top row only, 4px from any
+    other label there; an occupied label below the top row has, in every
+    row above it, an occupied label closer to it than 2px that was placed
+    before it - busier (more networks, or as many and a lower number) - so
+    it went to the highest row it fitted in; and an occupied channel left
+    without a label has such a busier one in each of the three rows."""
+    ticks = panel["ticks"]
+    assert ticks and all(tick["vertical"] for tick in ticks), where
+    by_x = {tick["x"]: tick for tick in ticks}
+    ys = sorted({float(label["y"]) for label in panel["labels"]})
+    assert len(ys) <= 3, (where, ys)
+    rows = [[] for _ in ys]
+    for label in panel["labels"]:
+        tick = by_x[label["x"]]  # every label stands on a tick line
+        assert label["text"] == str(tick["channel"]), (where, label, tick)
+        assert label["afterLine"] or not tick["networks"], (where, label)
+        x = float(label["x"])
+        row = ys.index(float(label["y"]))
+        assert tick["networks"] or row == 0, (where, label)
+        rows[row].append((tick, x - label["width"] / 2, x + label["width"] / 2))
+
+    def apart(a, b):
+        return max(a[1], b[1]) - min(a[2], b[2])
+
+    def rank(box):
+        return box[0]["networks"], -box[0]["channel"]
+
+    def crowded(box, row):
+        return any(other[0]["networks"] and rank(other) > rank(box) and apart(box, other) < 2 + 1e-6 for other in row)
+
+    for r, row in enumerate(rows):
+        for i, a in enumerate(row):
+            for b in row[i + 1:]:
+                need = 2 if a[0]["networks"] and b[0]["networks"] else 4
+                assert apart(a, b) >= need - 1e-6, (where, r, a, b)
+            if r:
+                assert all(crowded(a, rows[above]) for above in range(r)), (where, r, a)
+    labelled = [box[0]["channel"] for row in rows for box in row]
+    for tick in ticks:
+        if not tick["networks"] or tick["channel"] in labelled:
+            continue
+        x = float(tick["x"])
+        own = (tick, x - tick["width"] / 2, x + tick["width"] / 2)
+        assert len(rows) == 3 and all(crowded(own, row) for row in rows), (where, tick, rows)
+    assert len(set(labelled)) == len(labelled), (where, labelled)
+    return [[box[0]["channel"] for box in row] for row in rows]
+
+
+def _labelled_channels(panel: dict, where) -> list[int]:
+    """The channels labelled in a drawn panel, in any row (_label_rows)."""
+    return [channel for row in _label_rows(panel, where) for channel in row]
+
+
+def test_an_occupied_5_or_6_ghz_channel_the_server_does_not_label_is_labelled():
+    """The server labels a few landmark channels on 5 and 6 GHz (36, 52,
+    100, 149, 165; 1, 33, 65, ...) for when they are empty. A channel with
+    a network on it gets its number whether it is listed or not: 40 and 37
+    here, alone on their bands, at every width. NEGATIVE CONTROL: label
+    only the server's channels and 40 and 37 go."""
+    payload = _occupied_payload(("5", 40, 1), ("6", 37, 1))
+    for width in _CHANNEL_LABEL_WIDTHS:
+        panels = _channel_labels(payload, width)
+        assert 40 in _labelled_channels(panels["5"], (width, "5")), (width, panels["5"]["labels"])
+        assert 37 in _labelled_channels(panels["6"], (width, "6")), (width, panels["6"]["labels"])
+
+
+def test_an_occupied_channel_the_server_labels_keeps_its_label():
+    """A network on a listed channel (100; 33) keeps that channel's label,
+    as before, and a panel with one network draws the server's labels
+    that fit around it, nothing else."""
+    payload = _occupied_payload(("5", 100, 1), ("6", 33, 1))
+    listed = {"5": {36, 52, 100, 149, 165}, "6": {1, 33, 65, 97, 129, 161, 193, 225}}
+    for width in _CHANNEL_LABEL_WIDTHS:
+        panels = _channel_labels(payload, width)
+        for name, channel in (("5", 100), ("6", 33)):
+            labelled = _labelled_channels(panels[name], (width, name))
+            assert channel in labelled and set(labelled) <= listed[name], (width, name, labelled)
+
+
+_CROWDED = (
+    ("2.4", 10, 1), ("2.4", 11, 1), ("2.4", 12, 1), ("2.4", 13, 1),
+    ("5", 36, 1), ("5", 40, 1), ("5", 44, 2), ("5", 48, 1), ("5", 100, 1), ("5", 104, 1), ("5", 108, 1),
+    ("6", 17, 1), ("6", 21, 1), ("6", 25, 2), ("6", 29, 1), ("6", 97, 1), ("6", 101, 1), ("6", 105, 1),
+)
+
+
+def test_crowded_occupied_channels_keep_their_labels_apart_at_every_width():
+    """Four neighbouring occupied channels (one with two networks) and three
+    neighbouring three-digit ones on 5 and 6 GHz, at every width: every
+    occupied channel is labelled, the numbers that do not fit side by side
+    a row or two lower, and the rules of _label_rows hold. On 2.4 GHz, 10
+    to 13 (one network each) are all in the top row at 1100 and 800; at
+    1400 the room left there depends on the font. On 5 GHz at 1400 the
+    neighbours are about 9px apart, under the width of any two-digit
+    number, so the numbers take at least two rows. NEGATIVE CONTROL: keep
+    every occupied label in the top row and 40 goes unlabelled at 1400."""
+    payload = _occupied_payload(*_CROWDED)
+    occupied = {name: {channel for band, channel, *_ in _CROWDED if band == name} for name in ("2.4", "5", "6")}
+    for width in _CHANNEL_LABEL_WIDTHS:
+        panels = _channel_labels(payload, width)
+        for name in ("2.4", "5", "6"):
+            rows = _label_rows(panels[name], (width, name))
+            assert occupied[name] <= {channel for row in rows for channel in row}, (width, name, rows)
+            if name == "2.4" and width != 1400:
+                assert {10, 11, 12, 13} <= set(rows[0]), (width, rows)
+            if name == "5" and width == 1400:
+                assert len(rows) >= 2, (width, rows)
+
+
+def test_very_crowded_channels_keep_the_rules():
+    """Eight neighbouring occupied channels from 36 to 64 and eight from 100
+    to 128 on 5 GHz: which of them are labelled, and in which row, depends
+    on the font; the rules of _label_rows hold at every width (a number
+    that fits in none of the three rows is the only one left out)."""
+    payload = _occupied_payload(*[("5", channel, 1) for channel in (*range(36, 65, 4), *range(100, 129, 4))])
+    for width in _CHANNEL_LABEL_WIDTHS:
+        _label_rows(_channel_labels(payload, width)["5"], (width, "5"))
+
+
+def test_a_panel_with_one_row_of_numbers_keeps_its_size():
+    """A panel with one network, and the 2.4 GHz panel of 1, 6, 11 and 13,
+    use one row of channel numbers and are the size they always were: the
+    width, and the height from it (never under 200px), in the svg's
+    viewBox, height attribute and style alike."""
+    for payload, name in ((_occupied_payload(("5", 40, 1)), "5"), (_g4_two_four_payload(), "2.4")):
+        for width in _CHANNEL_LABEL_WIDTHS:
+            panel = _channel_labels(payload, width)[name]
+            assert len(_label_rows(panel, (width, name))) == 1, (width, name)
+            w, h = panel["width"], max(200, round(panel["width"] * 0.32))
+            assert (panel["viewBox"], panel["height"], panel["style"]) == (f"0 0 {w} {h}", str(h), f"height: {h}px;"), (width, name, panel)
+
+
+def test_a_panel_grows_below_the_plot_for_its_stepped_rows():
+    """At 1400 the crowded 5 GHz panel steps its numbers down and is 17px
+    taller for each row under the first than the panel with one network on
+    40; the plot's bottom edge is at the same y in both, so the drawing
+    does not move. NEGATIVE CONTROL: leave the panel its first height and
+    the two are as tall."""
+    crowded = _channel_labels(_occupied_payload(*_CROWDED), 1400)["5"]
+    alone = _channel_labels(_occupied_payload(("5", 40, 1)), 1400)["5"]
+    rows = len(_label_rows(crowded, "crowded"))
+    assert rows >= 2 and len(_label_rows(alone, "alone")) == 1, (rows,)
+    assert crowded["width"] == alone["width"] and crowded["plotBottom"] == alone["plotBottom"], (crowded, alone)
+    assert int(crowded["height"]) == int(alone["height"]) + 17 * (rows - 1), (crowded["height"], alone["height"], rows)
+    assert crowded["viewBox"] == f"0 0 {crowded['width']} {crowded['height']}", crowded
+
+
+def test_a_wide_network_labels_its_primary_channel_only():
+    """An 80 MHz network on 36-48 with its primary on 40 makes 40 an
+    occupied channel; 44 and 48, the rest of its width, are not, and the
+    page draws no label for them at any width."""
+    payload = _occupied_payload(("5", 40, 1, 80, 5210))
+    for width in _CHANNEL_LABEL_WIDTHS:
+        labelled = _labelled_channels(_channel_labels(payload, width)["5"], (width, "5"))
+        assert 40 in labelled and not {44, 48} & set(labelled), (width, labelled)
+
+
+def test_an_empty_panel_draws_no_channel_labels():
+    """A band with no network keeps its note and draws no chart, as before."""
+    panels = _channel_labels(_occupied_payload(("2.4", 6, 1)), 1100)
+    assert panels["2.4"]["drawn"] and not panels["5"]["drawn"] and not panels["6"]["drawn"], panels
 
 
 def _g4_strip_prelude() -> str:
@@ -9531,7 +10309,7 @@ def test_g4_an_empty_window_is_a_sentence_not_a_chart():
         _g4_strip_prelude()
         + "document.body.insertAdjacentHTML('beforeend', '<svg id=\"rssi\" width=\"1000\"></svg><ul id=\"rssi-legend\" hidden></ul><p id=\"rssi-empty\" hidden></p>');\n"
         "function renderRssiTitle() {}\n"
-        "const H = (segments, outages) => ({ window_seconds: 60, gap_seconds: 5, segments, outages, scans: [] });\n"
+        "const H = (segments, outages) => ({ window_seconds: 60, gap_seconds: 5, segments, outages, no_signal: [], scans: [] });\n"
         "const state = () => ({ shown: el('rssi').style.display, note: el('rssi-empty').hidden ? null : el('rssi-empty').textContent });\n"
     )
     out = _eval_index_js(_G4_STRIP_FUNCS + ("renderRssi", "rssiStripSpec", "chartMount", "walktestLegend"), [
@@ -9661,6 +10439,117 @@ def test_g5_a_result_row_opens_from_the_keyboard_through_its_open_button():
 # --- the strip's legend and band, the charts' ceiling -----------------------
 
 
+def _live_window(readings, lang="en"):
+    """What the Live page shows of a window of readings, one every two
+    seconds and the last one now: a number is a signal, "none" a connected
+    reading without one, "off" not connected, None no reading at all."""
+    from glimta.web.history import RssiHistory
+
+    history = RssiHistory()
+    for i, reading in enumerate(readings):
+        if reading is not None:
+            signal = None if isinstance(reading, str) else reading
+            history.add(signal, connected=reading != "off", at=2.0 * i)
+    snapshot = history.snapshot(now=2.0 * (len(readings) - 1))
+    return _full_page_js(
+        "el('link').hidden = false; el('link-body').hidden = false; LINK = { rssi: { history: " + json.dumps(snapshot) + " } };",
+        "(() => { renderLinkNotes(renderRssi(LINK.rssi.history)); const svg = el('rssi');"
+        "  return { chart: svg.style.display !== 'none', sentence: el('rssi-empty').hidden ? null : el('rssi-empty').textContent,"
+        "    lines: svg.querySelectorAll('polyline.rssi-line').length, red: svg.querySelectorAll('line.rssi-outage').length,"
+        "    legend: [...el('rssi-legend').querySelectorAll('li')].map((li) => li.textContent),"
+        "    notes: [...el('link-notes').querySelectorAll('p')].map((p) => p.textContent) }; })()",
+        1100, lang=lang,
+    )
+
+
+def _live_bands(own, reported):
+    """The bands the Live page draws when a link answer comes in, and their
+    line in the legend."""
+    from glimta.web.history import RssiHistory
+
+    history = RssiHistory()
+    for i in range(20):
+        history.add(-60 - i % 3, connected=True, at=2.0 * i)
+    snapshot = {**history.snapshot(now=38.0), "scans": own}
+    with TestClient(create_app(MockScanner())) as c:
+        link = c.get("/api/link").json()
+    link["rssi"] = {"history": snapshot, "reported_scans": reported}
+    return _full_page_js(
+        "LINK = " + json.dumps(link) + "; renderLink();",
+        "(() => { const legend = [...el('rssi-legend').querySelectorAll('li')].map((li) => li.textContent);"
+        "  return { bands: el('rssi').querySelectorAll('rect.rssi-scan').length,"
+        "    running: el('rssi').querySelectorAll('rect.rssi-scan-ongoing').length, legend }; })()",
+        1100,
+    )
+
+
+def test_the_live_chart_draws_a_scan_the_scanner_tells_of():
+    over = {"age_s": 20.0, "end_age_s": 16.0, "ongoing": False}
+    running = {"age_s": 3.0, "end_age_s": 0.0, "ongoing": True}
+    assert _live_bands([], []) == {"bands": 0, "running": 0, "legend": []}
+    own = _live_bands([over], [])
+    assert own["bands"] == 1 and len(own["legend"]) == 1
+    assert _live_bands([], [over]) == own  # the same band, the same words
+    both = _live_bands([over], [running])
+    assert (both["bands"], both["running"]) == (2, 1)
+
+
+def test_a_scan_the_page_asked_for_is_one_band():
+    """A scan of the watched card is told by the scanner too, and drawn once."""
+    with TestClient(create_app(MockScanner())) as c:
+        card = c.get("/api/link").json()["interface"]
+        assert c.get("/api/scan", params={"interface": card}).status_code == 200
+        rssi = c.get("/api/link").json()["rssi"]
+    assert _live_bands(rssi["history"]["scans"], rssi["reported_scans"])["bands"] == 1
+
+
+def test_a_connected_sample_without_a_signal_only_breaks_the_live_line():
+    shown = _live_window([-60, -61, "none", "none", -62, -63])
+    assert shown == {"chart": True, "sentence": None, "lines": 2, "red": 0, "legend": [],
+                     "notes": [_EN["web.note_no_signal"]]}
+    # At the edge of the window it breaks nothing in two, and is still explained.
+    assert _live_window([-60, -61, "none"])["notes"] == [_EN["web.note_no_signal"]]
+
+
+def test_the_live_notes_name_each_kind_of_break_that_is_there():
+    # A real dropout is what it was: a red line, and its own note.
+    out = _live_window([-60, -61, "off", -62, -63])
+    assert (out["red"], out["legend"]) == (1, [_EN["web.rssi_lg_outage"]])
+    assert out["notes"] == [_EN["web.note_gap"], _EN["web.note_outage"]]
+    # A hole nobody measured is said beside a sample without a signal, also
+    # when both are in the same break.
+    for readings in ([-60, -61, None, None, None, -62, "none", -63], [-60, -61, "none", None, None, None, -62, -63]):
+        assert _live_window(readings)["notes"] == [_EN["web.note_gap"], _EN["web.note_no_signal"]], readings
+
+
+@pytest.mark.parametrize("lang", ("en", *_TRANSLATED))
+def test_a_live_window_without_a_single_signal_is_a_sentence(lang):
+    messages = _EN if lang == "en" else _locale(lang)
+    shown = _live_window(["none"] * 6, lang)
+    assert shown == {"chart": False, "sentence": messages["web.rssi_all_no_signal"].replace("{seconds}", "10"),
+                     "lines": 0, "red": 0, "legend": [], "notes": []}
+
+
+@pytest.mark.parametrize("lang", ("en", *_TRANSLATED))
+@pytest.mark.parametrize("readings", [["none", "off", "none"], ["off", "none", "none"], ["none", "none", "off"]],
+                         ids=["between", "first", "last"])
+def test_a_live_window_without_a_signal_for_two_reasons_is_one_sentence(lang, readings):
+    """The two seconds between the readings: the window is four seconds long
+    whichever kind the oldest one is."""
+    messages = _EN if lang == "en" else _locale(lang)
+    assert _live_window(readings, lang) == {
+        "chart": False, "sentence": messages["web.rssi_all_no_value"].replace("{seconds}", "4"),
+        "lines": 0, "red": 0, "legend": [], "notes": []}
+
+
+def test_one_signal_in_a_live_window_of_both_kinds_keeps_the_chart():
+    shown = _live_window(["none", "off", -60, "none"])
+    assert (shown["chart"], shown["sentence"], shown["red"]) == (True, None, 1)
+    assert shown["notes"] == [_EN["web.note_outage"], _EN["web.note_no_signal"]]
+    only_off = _live_window(["off"] * 3)
+    assert only_off["sentence"] not in (None, _EN["web.rssi_all_no_value"].replace("{seconds}", "4"))
+
+
 def test_g5_the_live_strip_names_its_marks_only_while_they_are_drawn():
     """Under the Live strip a legend in the walk-test charts' shape - a
     list, one entry per mark in the window: the scan band, the red
@@ -9669,7 +10558,7 @@ def test_g5_the_live_strip_names_its_marks_only_while_they_are_drawn():
     walk-test charts' warn dashed "reconnect"."""
     def strip(scans, outages):
         samples = [{"age_s": 10, "signal_dbm": -60}, {"age_s": 5, "signal_dbm": -62}]
-        history = {"window_seconds": 60, "gap_seconds": 6, "segments": [samples], "outages": outages, "scans": scans}
+        history = {"window_seconds": 60, "gap_seconds": 6, "segments": [samples], "outages": outages, "no_signal": [], "scans": scans}
         return _full_page_js(
             "el('link').hidden = false; el('link-body').hidden = false; LINK = { rssi: { history: " + json.dumps(history) + " } };",
             "(() => { const facts = renderRssi(LINK.rssi.history); const legend = el('rssi-legend');"

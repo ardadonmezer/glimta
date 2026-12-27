@@ -25,8 +25,9 @@ from pathlib import Path
 from glimta import i18n
 from glimta.i18n import t
 from glimta.core.license import EDITIONS, license_for
-from glimta.core.scanner.mock import DEFAULT_SCAN_FIXTURE, MockScanner
-from glimta.core.scanner.real import DEFAULT_SCAN_VIA, SCAN_VIA, RealScanner
+from glimta.core.scanner.choice import ScannerSettings, build_scanner, mock_default_fixture, scan_via_options
+from glimta.core.scanner.errors import NoScannerForPlatform, ScannerError
+from glimta.version import version
 
 #: The command's own name, not text.
 PROG = "glimta"
@@ -74,7 +75,8 @@ def watch_and_restart(paths: list[str], watch=None) -> None:
     as it was typed.
 
     The listening socket is close-on-exec (PEP 446), so it is released before
-    the new process rebinds; SO_REUSEADDR covers the moment in between.
+    the new process rebinds; on Linux SO_REUSEADDR covers the moment in
+    between (bind() says what Windows does instead).
 
     `watch` is passed in by main(), which has already established that there is
     one - it decides before it announces anything. The fallback stays for direct
@@ -107,9 +109,20 @@ def bind(host: str, port: int, backlog: int = 128) -> socket.socket:
         host, port, type=socket.SOCK_STREAM
     )[0]
     sock = socket.socket(family, kind, proto)
-    # Without SO_REUSEADDR a restart within TIME_WAIT of the previous one fails,
-    # which reads as "port in use" while nothing is actually listening.
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    if sys.platform == "win32":
+        # Windows' SO_REUSEADDR is not the POSIX one: it lets a second
+        # process bind a port that is already LISTENING, so a second glimta
+        # would start beside the first instead of being told it runs. The
+        # exclusive bind refuses that with EADDRINUSE (10048), the error the
+        # "already running" / "port in use" path below expects, and a
+        # restart right after a stop binds again without SO_REUSEADDR
+        # (measured on Windows 11).
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    else:
+        # Without SO_REUSEADDR a restart within TIME_WAIT of the previous one
+        # fails, which reads as "port in use" while nothing is actually
+        # listening.
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         sock.bind(address)
     except OSError as exc:
@@ -276,10 +289,11 @@ def build_parser() -> argparse.ArgumentParser:
         prog=PROG,
         description=t("cli.serve.description"),
     )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {version()}")
     parser.add_argument(
         "--mock",
         action="store_true",
-        help=t("cli.help.mock", default=DEFAULT_SCAN_FIXTURE),
+        help=t("cli.help.mock", default=mock_default_fixture()),
     )
     parser.add_argument("--fixture", metavar="FILE", help=t("cli.help.fixture"))
     parser.add_argument(
@@ -303,12 +317,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--no-browser", action="store_true", help=t("cli.help.no_browser")
     )
-    parser.add_argument(
-        "--scan-via",
-        choices=SCAN_VIA,
-        default=DEFAULT_SCAN_VIA,
-        help=t("cli.help.scan_via", default=DEFAULT_SCAN_VIA),
-    )
+    # The scan routes of this platform's scanner, and its default.
+    routes = scan_via_options()
+    if routes is not None:
+        parser.add_argument(
+            "--scan-via",
+            choices=routes.choices,
+            default=routes.default,
+            help=t("cli.help.scan_via", default=routes.default),
+        )
     # A developer preview only, so hidden from --help: the edition a user runs
     # is their activation (glimta.web.license_service). Given here or in
     # GLIMTA_EDITION, it overrides that with a fixed tier and no network calls.
@@ -371,11 +388,26 @@ def main(argv: list[str] | None = None) -> int:
     if edition is not None and edition not in EDITIONS:
         parser.error(t("cli.bad_edition", value=edition))
 
-    scanner = (
-        MockScanner(scan_fixture=args.fixture, link_fixture=args.link_fixture)
-        if args.mock
-        else RealScanner(scan_via=args.scan_via)
-    )
+    try:
+        scanner = build_scanner(
+            ScannerSettings(scan_fixture=args.fixture, link_fixture=args.link_fixture,
+                            scan_via=getattr(args, "scan_via", None)),
+            mock=args.mock,
+        )
+    except NoScannerForPlatform as exc:
+        # No scanner for this platform: said at start-up, and nothing after
+        # it happens - no application, no socket, no banner, no server
+        # answering every scan with an error. The sentence alone on stderr,
+        # like this command's other start-up failures, and for a menu
+        # launch the notification they give when the reason is on stderr.
+        # The message layer is imported here, on this path only, so that
+        # importing this module loads nothing more than before.
+        from glimta import messages
+
+        print(messages.describe(exc), file=sys.stderr)
+        if args.detached:
+            notify(t("notify.start_failed"))
+        return exc.exit_code
 
     # Imported here rather than at the top, for the same reason `import uvicorn`
     # below is: it drags in the whole web stack, and not every caller of this
@@ -452,10 +484,17 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
     else:
-        # Said out loud at startup, and again in /api/interfaces. There is no
-        # fallback path, so this is not a report of what happened to work - it
-        # is the setting, printed where the person who chose it can check it.
-        print(t("serve.scan_via_note", how=args.scan_via), file=sys.stderr)
+        # Said out loud at startup, and again in /api/interfaces: the
+        # setting, printed where the person who chose it can check it. For
+        # "auto", which decides per scan between NetworkManager and pkexec
+        # by written rules, the route a scan would take now as well - asked
+        # of the scanner, without scanning (Scanner.setting_with_route).
+        # No card that can be chosen yet: the setting alone.
+        try:
+            card = scanner.resolve_interface(args.interface)
+        except ScannerError:
+            card = None
+        print(t("serve.scan_via_note", how=scanner.setting_with_route(card)), file=sys.stderr)
     print(t("serve.banner", url=url), file=sys.stderr)
 
     if not args.no_browser and not open_browser(url):
@@ -502,6 +541,16 @@ def main(argv: list[str] | None = None) -> int:
         handle_exit(sig, frame)
 
     server.handle_exit = record_and_handle_exit
+    # Windows: Ctrl-Break is the console's other stop key, and the one a
+    # process group can be sent. uvicorn catches it like SIGINT, shuts down,
+    # and then raises it again once its own handler is gone; with Python's
+    # default handler for SIGBREAK that ends the process with code 3. Given
+    # SIGINT's handler instead, the raise becomes the KeyboardInterrupt
+    # below: the same quiet stop, 130. Linux has no SIGBREAK.
+    sigbreak = getattr(signal, "SIGBREAK", None)
+    previous_break = None
+    if sigbreak is not None and threading.current_thread() is threading.main_thread():
+        previous_break = signal.signal(sigbreak, signal.default_int_handler)
     try:
         server.run(sockets=[sock])
     except KeyboardInterrupt:
@@ -514,11 +563,14 @@ def main(argv: list[str] | None = None) -> int:
         # SIGTERM is not touched - uvicorn re-raises it after shutdown and
         # the process ends by it, as the desktop window's terminate() expects.
         return 130
+    finally:
+        if previous_break is not None:
+            signal.signal(sigbreak, previous_break)
     # An older uvicorn - 0.27.1, what Ubuntu 24.04 ships - hands nothing
     # back: run() returns after the shutdown whichever signal asked for it.
     # Ctrl-C still ends with 130 there; SIGTERM keeps returning 0, as it
     # always has on that version.
-    if signal.SIGINT in received:
+    if signal.SIGINT in received or (sigbreak is not None and sigbreak in received):
         return 130
     return 0
 

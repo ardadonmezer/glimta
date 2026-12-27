@@ -55,35 +55,29 @@ the JSON and CSV exports as prose that no consumer can read programmatically.
 from __future__ import annotations
 
 from glimta.core.models.frequency import BAND_2_4
+from glimta.core.models.vocabulary import (
+    GENERATIONS,
+    GENERATION_IES,
+    GENERATION_IGNORED,
+    IE_EHT,
+    IE_HE,
+    IE_HT,
+    IE_VHT,
+    LEGACY_RATES,
+    NO_GENERATION_IE,
+    VHT_BAND_UNKNOWN,
+    VHT_ON_2_4,
+)
 
 # 6 GHz + HE is not labelled "WiFi 6E": 6E is a band label, not a generation.
 # The band is already carried in Network.band.
 
 
-# Values of basis["ie"]: the element the answer rests on, NO_GENERATION_IE when
-# none of them was there at all, or None when one of them was read and then
-# disbelieved (in which case basis["ignored"] holds the reason). Values of
-# basis["ignored"]: an element that was present and deliberately not believed,
-# or None.
-#
-# Codes rather than sentences, like everything else in core: the wording is the
-# presentation layer's, and a fixed English string here would travel into the
-# JSON and CSV exports as prose no consumer can read programmatically.
-VHT_ON_2_4 = "vht-on-2.4"
-VHT_BAND_UNKNOWN = "vht-band-unknown"
-NO_GENERATION_IE = "no-generation-ie"
-# None of the four, but legacy Supported rates were advertised: an 802.11a/b/g
-# BSS. The generation stays None - there is no WiFi number to give it - but the
-# basis now says which of the two empty shapes this is.
-LEGACY_RATES = "legacy-rates"
-#: The elements an answer can rest on, and the closed sets of basis["ie"] and
-#: basis["ignored"] values (None aside).
-IE_EHT = "eht"
-IE_HE = "he"
-IE_VHT = "vht"
-IE_HT = "ht"
-GENERATION_IES = (IE_EHT, IE_HE, IE_VHT, IE_HT, LEGACY_RATES, NO_GENERATION_IE)
-GENERATION_IGNORED = (VHT_ON_2_4, VHT_BAND_UNKNOWN)
+# The numbers infer_generation answers with are GENERATIONS (4 to 7).
+# The values of basis["ie"] and basis["ignored"] - codes, not sentences - and
+# their closed sets GENERATION_IES and GENERATION_IGNORED live with the models,
+# in glimta.core.models.vocabulary; they are imported above and stay reachable
+# here.
 
 
 def _basis(ie: str | None, ignored: str | None = None) -> dict:

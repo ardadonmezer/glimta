@@ -124,6 +124,12 @@ LEADING_BEFORE = _HEADER + (
 )
 
 
+def _with_age_s(before: str) -> str:
+    """The same file with the column added at the end since; neither scan has an age."""
+    header, rows = before.split("\r\n", 1)
+    return header + ",age_s\r\n" + rows.replace("\r\n", ",\r\n")
+
+
 def _by_function(result: ScanResult, tmp_path, monkeypatch) -> bytes:
     return scan_to_csv(result.to_dict()).encode("utf-8")
 
@@ -156,12 +162,12 @@ def _rows(text: str) -> list[list[str]]:
 
 @WAYS
 def test_a_scan_with_no_such_text_is_written_byte_for_byte_as_before(written, tmp_path, monkeypatch):
-    assert written(PLAIN, tmp_path, monkeypatch) == PLAIN_BEFORE.encode("utf-8")
+    assert written(PLAIN, tmp_path, monkeypatch) == _with_age_s(PLAIN_BEFORE).encode("utf-8")
 
 
 @WAYS
 def test_only_the_named_cells_differ_and_by_one_apostrophe(written, tmp_path, monkeypatch):
-    before, after = _rows(LEADING_BEFORE), _rows(written(LEADING, tmp_path, monkeypatch).decode("utf-8"))
+    before, after = _rows(_with_age_s(LEADING_BEFORE)), _rows(written(LEADING, tmp_path, monkeypatch).decode("utf-8"))
     assert [len(row) for row in after] == [len(row) for row in before] == [len(CSV_COLUMNS)] * 12
     differ = {(r, CSV_COLUMNS[c]) for r, row in enumerate(before) for c, cell in enumerate(row)
               if after[r][c] != cell}

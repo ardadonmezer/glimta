@@ -9,14 +9,19 @@ endpoint itself."""
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from glimta.core import capability
 from glimta.core.capability import (
+    BLOCKED_BY_DEFAULT,
+    BLOCKED_BY_REASONS,
     MAX_SERIES_S,
     PAST_SCAN_SUPPORTS,
     REASON_CODES,
@@ -25,9 +30,11 @@ from glimta.core.capability import (
     card_tokens,
     failed_capabilities,
 )
-from glimta.core.scanner.iface import WirelessInterface
+from glimta.core.models.interface import WirelessInterface
+from glimta.core.models.phy import PhyBands, PhyChannel
+from glimta.core.scanner.base import ScanRoute
+from glimta.core.scanner.errors import IwFailed, ScanTimedOut
 from glimta.core.scanner.mock import MockScanner
-from glimta.core.scanner.phy_parser import PhyBands, PhyChannel
 from glimta.core.scanner.real import SCAN_VIA_DIRECT, RealScanner
 from glimta.web.app import create_app
 
@@ -52,9 +59,9 @@ DONGLE = card("wlx025a563e91c4", 5, "phy#1")
 
 def build(**over):
     inputs = dict(
-        interfaces=[DONGLE, INTERNAL], scan_interface="wlp2s0", phys={0: PHY0},
-        radio=lambda name: "on", authorised=True, scan_via="pkexec",
-        running_as_root=False, activity=None, has_records=True,
+        interfaces=[DONGLE, INTERNAL], scan_interface="wlp2s0", card_bands={INTERNAL.name: PHY0},
+        radio=lambda name: "on", authorised=True, blocked_by=None,
+        activity=None, has_records=True,
     )
     inputs.update(over)
     return build_capabilities(**inputs)
@@ -79,7 +86,7 @@ def test_the_object_for_a_two_card_machine():
                      "5": {"allowed": [36, 52], "radar": [52], "no_ir": [52]}},
     }
     assert second["in_use"] is False and second["connected"] is False
-    assert second["channels"] is None  # no phy data for phy#1: unknown, not borrowed
+    assert second["channels"] is None  # no bands for the dongle: unknown, not borrowed
     assert measurement(obj) == {"available": True, "reason": None, "retry_after_s": None,
                                 "needs_authorisation": False, "series": True, "max_series_s": 3600}
     assert obj["tools"]["past_scan"] == {"available": True, "reason": None,
@@ -88,7 +95,7 @@ def test_the_object_for_a_two_card_machine():
 
 def test_order_falls_back_to_the_name_without_an_ifindex():
     a, b = card("wlb", None), card("wla", None)
-    obj = build(interfaces=[a, b], scan_interface="wla", phys={})
+    obj = build(interfaces=[a, b], scan_interface="wla", card_bands={})
     assert [x["in_use"] for x in obj["adapters"]] == [True, False]
 
 
@@ -104,8 +111,9 @@ def test_order_falls_back_to_the_name_without_an_ifindex():
     (dict(scan_interface=None, radio=lambda n: "off_soft" if n == "wlp2s0" else "on"), None),
     (dict(activity="autoscan"), "device_busy"),
     (dict(activity="walktest"), "device_busy"),
-    (dict(scan_via="direct", running_as_root=False), "permission_insufficient"),
-    (dict(scan_via="direct", running_as_root=True), None),
+    (dict(blocked_by="needs_root"), "permission_insufficient"),  # direct, not root
+    (dict(blocked_by="synth_blocked"), "permission_insufficient"),  # a code with no row
+    (dict(blocked_by=None), None),
     (dict(radio=lambda n: "unknown"), None),  # unknown is not off
 ])
 def test_new_measurement_reason(over, reason):
@@ -117,9 +125,110 @@ def test_new_measurement_reason(over, reason):
 
 def test_precedence_no_adapter_then_wifi_off_then_busy_then_permission():
     off = lambda n: "off_soft"  # noqa: E731
-    assert measurement(build(interfaces=[], activity="snapshot", scan_via="direct"))["reason"] == "no_adapter"
-    assert measurement(build(radio=off, activity="snapshot", scan_via="direct"))["reason"] == "wifi_off"
-    assert measurement(build(activity="snapshot", scan_via="direct"))["reason"] == "device_busy"
+    assert measurement(build(interfaces=[], activity="snapshot", blocked_by="needs_root"))["reason"] == "no_adapter"
+    assert measurement(build(radio=off, activity="snapshot", blocked_by="needs_root"))["reason"] == "wifi_off"
+    assert measurement(build(activity="snapshot", blocked_by="needs_root"))["reason"] == "device_busy"
+
+
+# --- what blocks a scan (blocked_by) and its table --------------------------------------
+
+
+@pytest.mark.parametrize("blocked_by", ["needs_root", "synth_blocked"])
+def test_no_adapter_wins_over_a_blocked_route(blocked_by):
+    assert measurement(build(interfaces=[], blocked_by=blocked_by))["reason"] == "no_adapter"
+
+
+@pytest.mark.parametrize("blocked_by", ["needs_root", "synth_blocked"])
+def test_wifi_off_wins_over_a_blocked_route(blocked_by):
+    assert measurement(build(radio=lambda n: "off_hard", blocked_by=blocked_by))["reason"] == "wifi_off"
+
+
+@pytest.mark.parametrize("blocked_by", ["needs_root", "synth_blocked"])
+def test_device_busy_wins_over_a_blocked_route(blocked_by):
+    assert measurement(build(activity="autoscan", blocked_by=blocked_by))["reason"] == "device_busy"
+
+
+@pytest.mark.parametrize("blocked_by", ["needs_root", "synth_blocked"])
+def test_a_blocked_route_is_permission_insufficient_below_device_busy(blocked_by):
+    """Below device_busy, where scan_via "direct" without root stood."""
+    m = measurement(build(blocked_by=blocked_by))
+    assert m["reason"] == "permission_insufficient" and m["available"] is False
+    assert m["needs_authorisation"] is False   # the authorisation answer is another input
+
+
+def test_needs_root_has_no_row_in_the_table_and_is_the_default_permission_insufficient():
+    """Empty of this platform's codes: its "needs_root" has no row, so it is
+    the default, the code a direct scan without root has always given."""
+    assert "needs_root" not in BLOCKED_BY_REASONS
+    assert BLOCKED_BY_DEFAULT == "permission_insufficient"
+    assert measurement(build(blocked_by="needs_root"))["reason"] == "permission_insufficient"
+
+
+def test_location_off_is_the_one_row_of_the_table():
+    """The platform's location permission is off: a reason of its own."""
+    assert BLOCKED_BY_REASONS == {"location_off": "location_off"}
+    assert "location_off" in REASON_CODES
+
+
+@pytest.mark.parametrize("code, reason", [
+    ("location_off", "location_off"),
+    ("location_of", "permission_insufficient"),  # not a word of the table
+    ("LOCATION_OFF", "permission_insufficient"),
+], ids=["the word", "misspelled", "upper case"])
+def test_a_route_blocked_by_location_off_says_so_and_no_other_word_does(code, reason):
+    """The route carries the word as given, and the endpoint gives its reason."""
+    scanner = _SaysBlocked(code)
+    assert scanner.probe_route().blocked_by == code
+    m = measurement(TestClient(create_app(scanner)).get("/api/capabilities").json())
+    assert m["reason"] == reason and m["available"] is False
+
+
+def test_every_reason_the_table_can_give_is_a_closed_reason_code():
+    assert BLOCKED_BY_DEFAULT in REASON_CODES
+    assert set(BLOCKED_BY_REASONS.values()) <= set(REASON_CODES)
+    assert all(isinstance(code, str) for code in BLOCKED_BY_REASONS)
+
+
+def test_a_row_gives_its_code_and_a_code_without_one_the_default(monkeypatch):
+    """A synthetic row, added to a copy of the table: the module's own table
+    is left as it is."""
+    original = capability.BLOCKED_BY_REASONS
+    monkeypatch.setattr(capability, "BLOCKED_BY_REASONS", {**original, "synth_blocked": "location_off"})
+    assert measurement(build(blocked_by="synth_blocked"))["reason"] == "location_off"
+    assert measurement(build(blocked_by="synth_other"))["reason"] == "permission_insufficient"
+    assert measurement(build(blocked_by="needs_root"))["reason"] == "permission_insufficient"
+    assert original == {"location_off": "location_off"}
+
+
+@pytest.mark.parametrize("root, reason", [(False, "permission_insufficient"), (True, None)],
+                         ids=["not-root", "root"])
+def test_the_endpoint_follows_the_direct_probe(root, reason):
+    scanner = RealScanner(runner=_TwoCardIw(), scan_via=SCAN_VIA_DIRECT, exists=lambda _p: True,
+                          sysfs_net="/nonexistent/glimta-sysfs", running_as_root=lambda: root)
+    obj = TestClient(create_app(scanner)).get("/api/capabilities").json()
+    assert measurement(obj)["reason"] == reason
+    assert measurement(obj)["available"] is (reason is None)
+
+
+class _SaysBlocked(MockScanner):
+    """The mock, its probe saying what blocks the route (or nothing)."""
+
+    def __init__(self, blocked_by):
+        super().__init__()
+        self._blocked_by = blocked_by
+
+    def probe_route(self, interface=None):
+        return ScanRoute("synth_route", blocked_by=self._blocked_by)
+
+
+@pytest.mark.parametrize("euid", [0, 1000], ids=["root", "not-root"])
+@pytest.mark.parametrize("blocked_by, reason", [(None, None), ("synth_blocked", "permission_insufficient")])
+def test_the_endpoint_reads_the_probe_and_not_the_processs_user(monkeypatch, euid, blocked_by, reason):
+    """Root-ness is the scanner's to read: whatever this process's user,
+    the capability object says what the probe says."""
+    monkeypatch.setattr(os, "geteuid", lambda: euid, raising=False)
+    obj = TestClient(create_app(_SaysBlocked(blocked_by))).get("/api/capabilities").json()
+    assert measurement(obj)["reason"] == reason
 
 
 @pytest.mark.parametrize("authorised, needs", [(True, False), (False, True), (None, None)])
@@ -220,7 +329,7 @@ def test_the_endpoint_leaks_nothing(make, names, ssids):
 
 def test_the_endpoint_on_the_recorded_two_card_machine(monkeypatch):
     # Not root, decided here: a package build can run the suite as root.
-    monkeypatch.setattr(os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(os, "geteuid", lambda: 1000, raising=False)  # none on Windows
     obj = TestClient(two_card_app()).get("/api/capabilities").json()
     assert [a["card"] for a in obj["adapters"]] == ["card_1", "card_2"]
     assert all(a["channels"] is not None for a in obj["adapters"])  # both phys recorded
@@ -233,7 +342,7 @@ def test_the_endpoint_on_the_recorded_two_card_machine(monkeypatch):
 def test_the_endpoint_running_as_root_scans_directly(monkeypatch):
     """The same machine with the server running as root (uid 0): direct
     scanning needs no permission it lacks, so a new measurement is there."""
-    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
     obj = TestClient(two_card_app()).get("/api/capabilities").json()
     assert measurement(obj)["reason"] is None
     assert measurement(obj)["available"] is True
@@ -271,6 +380,9 @@ def test_the_authorisation_answer_is_cached(monkeypatch):
 
     class PkexecMock(MockScanner):
         scan_via = "pkexec"
+
+        def probe_route(self, interface=None):
+            return ScanRoute("pkexec", None, "per_scan", True)
 
     client = TestClient(create_app(PkexecMock()))
     for _ in range(3):
@@ -325,3 +437,189 @@ def test_card_tokens_number_the_cards_as_the_object_does():
     obj = build()
     names = {"card_1": "wlp2s0", "card_2": "wlx025a563e91c4"}
     assert [names[a["card"]] for a in obj["adapters"] if a["in_use"]] == ["wlp2s0"]
+
+
+# --- what one gathering writes to the log ---------------------------------------
+#
+# A scanner failure (glimta.core.scanner.errors.ScannerError and its
+# subclasses) is expected: the gathering's own record is one WARNING line
+# naming the class and its fields, without a traceback. Anything else is
+# unexpected and keeps its traceback. The gathering's own logger is pinned
+# case by case; the scanner layer's records (parsed() in
+# glimta.core.scanner.iwtext) once, for an unreadable phy listing.
+
+APP_LOG = "glimta.web.app"
+GATHER = "capability inputs could not be gathered"
+
+#: `iw dev` for one card; no address line, nothing here needs one.
+_ONE_CARD = "phy#0\n\tInterface wlan0\n\t\tifindex 3\n\t\twdev 0x1\n\t\ttype managed\n"
+_ONE_PHY = "Wiphy phy0\n\tBand 1:\n\t\tFrequencies:\n\t\t\t* 2412.0 MHz [1] (20.0 dBm)\n"
+
+
+class _Iw:
+    """iw with one card; `dev` and `phy` answer as each case plants."""
+
+    def __init__(self, dev=None, phy=None):
+        self.dev, self.phy = dev, phy
+
+    def __call__(self, argv, timeout=None):
+        for name, planted, text in (("dev", self.dev, _ONE_CARD), ("phy", self.phy, _ONE_PHY)):
+            if argv[1:] == [name]:
+                if isinstance(planted, BaseException):
+                    raise planted
+                if isinstance(planted, tuple):
+                    return planted
+                return 0, text, ""
+        return 1, "", "unexpected command"
+
+
+def _timeout(argv=("iw",)):
+    return subprocess.TimeoutExpired(list(argv), 15.0)
+
+
+def _real(**iw):
+    return RealScanner(iw_path="/test/iw", runner=_Iw(**iw), scan_via=SCAN_VIA_DIRECT,
+                       exists=lambda _p: True, sysfs_net="/nonexistent/glimta-sysfs")
+
+
+class _Raising(MockScanner):
+    """The default mock, with list_interfaces() or raw_phy() raising."""
+
+    def __init__(self, list_error=None, phy_error=None):
+        super().__init__()
+        self._list_error, self._phy_error = list_error, phy_error
+
+    def list_interfaces(self):
+        if self._list_error is not None:
+            raise self._list_error
+        return super().list_interfaces()
+
+    def raw_phy(self):
+        if self._phy_error is not None:
+            raise self._phy_error
+        return super().raw_phy()
+
+
+def _break(monkeypatch, *targets):
+    import glimta.core.scanner.iwtext as iwtext
+    import glimta.core.scanner.phy_parser as phy_parser
+    import glimta.core.scanner.real as real
+
+    def broken(text):
+        raise ValueError("planted parser failure")
+
+    modules = {"iwtext": iwtext, "phy_parser": phy_parser, "real": real}
+    for where, name in targets:
+        monkeypatch.setattr(modules[where], name, broken)
+
+
+def _gather_log(caplog, scanner):
+    caplog.set_level(logging.DEBUG)
+    client = TestClient(create_app(scanner))
+    caplog.clear()
+    reason = client.get("/api/capabilities").json()["tools"]["new_measurement"]["reason"]
+    return reason, [r for r in caplog.records if r.name == APP_LOG]
+
+
+def test_log_ordinary_gathering_writes_nothing(caplog):
+    reason, records = _gather_log(caplog, _real())
+    assert reason != "failed" and records == []
+    assert [r for r in caplog.records if r.name.startswith("glimta")] == []
+
+
+@pytest.mark.parametrize("dev", [(1, "", "nl80211 not found.\n"), (0, "", "")],
+                         ids=["no-nl80211", "no-card-listed"])
+def test_log_no_hardware_writes_nothing(caplog, dev):
+    reason, records = _gather_log(caplog, _real(dev=dev))
+    assert reason == "no_adapter" and records == []
+    assert [r for r in caplog.records if r.name.startswith("glimta")] == []
+
+
+def test_log_a_phy_timeout_at_the_iw_scanner_writes_nothing(caplog):
+    """RealScanner.raw_phy() answers None for any ScannerError: no record,
+    the bands are unknown and the object is not "failed"."""
+    reason, records = _gather_log(caplog, _real(phy=_timeout()))
+    assert reason != "failed" and records == []
+    assert [r for r in caplog.records if r.name.startswith("glimta")] == []
+
+
+@pytest.mark.parametrize("make, cls", [
+    (lambda: _real(dev=FileNotFoundError("iw")), "IwNotFound"),
+    (lambda: _real(dev=_timeout()), "ScanTimedOut"),
+    (lambda: _real(dev=(1, "", "command failed: Operation not supported (-95)\n")), "IwFailed"),
+    (lambda: _Raising(phy_error=ScanTimedOut(command="iw phy", timeout_s=15.0)), "ScanTimedOut"),
+], ids=["iw-not-found", "card-list-timeout", "card-list-iw-error", "phy-timeout-raised"])
+def test_log_an_expected_failure_is_one_line_without_a_traceback(caplog, make, cls):
+    reason, records = _gather_log(caplog, make())
+    assert reason == "failed"
+    assert len(records) == 1
+    (record,) = records
+    assert record.levelno == logging.WARNING
+    assert not record.exc_info
+    assert record.getMessage().startswith(f"{GATHER}: {cls}(")
+    assert "\n" not in record.getMessage()
+    # Nothing else in the application logged for it either.
+    assert [r for r in caplog.records if r.name.startswith("glimta")] == records
+
+
+@pytest.mark.parametrize("breaks, cls_source", [
+    ((("iwtext", "parse_iw_phy"), ("phy_parser", "parse_iw_phy")), "'iw phy'"),
+    ((("real", "parse_iw_dev"),), "'/test/iw dev'"),
+], ids=["phy-listing-unreadable", "card-list-unreadable"])
+def test_log_unreadable_output_is_one_line_from_the_gathering(caplog, monkeypatch, breaks, cls_source):
+    """The gathering's own record only: the scanner layer's own records
+    (parsed(), glimta.core.scanner.iwtext) are that layer's, not pinned here."""
+    _break(monkeypatch, *breaks)
+    reason, records = _gather_log(caplog, _real())
+    assert reason == "failed"
+    (record,) = records
+    assert record.levelno == logging.WARNING and not record.exc_info
+    assert record.getMessage().startswith(f"{GATHER}: IwOutputUnreadable(command={cls_source}")
+
+
+def test_log_an_unreadable_phy_listing_is_one_scanner_line_and_the_gatherings(caplog, monkeypatch):
+    """Of the two readers of the phy listing, interfaces()' join swallows
+    the failure (bands unknown) and writes its ERROR line; card_bands()
+    raises without one, and the gathering writes its WARNING."""
+    _break(monkeypatch, ("iwtext", "parse_iw_phy"), ("phy_parser", "parse_iw_phy"))
+    reason, _ = _gather_log(caplog, _real())
+    assert reason == "failed"
+    records = [r for r in caplog.records if r.name.startswith("glimta")]
+    assert [(r.name, r.levelno) for r in records] == [
+        ("glimta.core.scanner.iwtext", logging.ERROR), (APP_LOG, logging.WARNING)]
+    assert not any(r.exc_info for r in records)
+
+
+@pytest.mark.parametrize("make", [
+    lambda: _Raising(list_error=RuntimeError("planted")),
+    lambda: _Raising(phy_error=RuntimeError("planted")),
+], ids=["card-list", "phy-listing"])
+def test_log_an_unexpected_exception_keeps_its_traceback(caplog, make):
+    reason, records = _gather_log(caplog, make())
+    assert reason == "failed"
+    (record,) = records
+    assert record.levelno == logging.WARNING
+    assert record.exc_info and record.exc_info[0] is RuntimeError
+    assert record.getMessage() == GATHER
+
+
+def test_log_the_gatherings_line_is_the_errors_str_cut_at_200(caplog):
+    """The line's helper (glimta.core.logline.one_line) folds line breaks
+    before it cuts; a scanner error's str() repr's its fields and holds no
+    raw break, so the line for an iw answer full of breaks is str() cut at
+    200 characters with "..." - the same line as without the fold."""
+    detail = "synthetic first line\r\n" + "synthetic next line\n" * 30
+    _, records = _gather_log(caplog, _real(dev=(1, "", detail)))
+    (record,) = records
+    text = str(IwFailed(command="/test/iw dev", detail=detail.strip(), exit_code_from_iw=1))
+    assert len(text) > 200 and "\n" not in text and "\r" not in text
+    assert record.getMessage() == f"{GATHER}: {text[:200]}..."
+
+
+def test_log_a_multi_line_iw_answer_stays_on_one_short_line(caplog):
+    detail = "command failed: first line\n" + "second line\n" * 40
+    _, records = _gather_log(caplog, _real(dev=(1, "", detail)))
+    (record,) = records
+    message = record.getMessage()
+    assert "\n" not in message and not record.exc_info
+    assert message.endswith("...") and len(message) <= len(GATHER) + 2 + 200 + 3

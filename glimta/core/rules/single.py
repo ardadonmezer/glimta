@@ -15,15 +15,16 @@ from __future__ import annotations
 from glimta.core.anonymise import utilisation_pct
 from glimta.core.models import BAND_2_4, BAND_5, BAND_6, Network, channel_for_freq
 from glimta.core.rules import constants as c
-from glimta.core.scanner.generation import LEGACY_RATES
+from glimta.core.models.vocabulary import LEGACY_RATES
 from glimta.core.rules.geometry import occupied, parts20
 from glimta.core.rules.model import (
     BASIS_ADAPTER,
+    FIELD_NOT_RECORDED,
     GENERATION_UNKNOWN,
     NO_BSS_LOAD,
+    CONNECTED_LINK_UNKNOWN,
     NO_CONNECTED_BSS,
     NO_OWN_NETWORK,
-    OWN_NETWORK_HIDDEN,
     SIGNAL_UNKNOWN,
     WIDTH_UNKNOWN,
     WRONG_BAND,
@@ -33,7 +34,7 @@ from glimta.core.rules.model import (
     not_applicable,
     unknown,
 )
-from glimta.core.scanner.phy_parser import PhyBands
+from glimta.core.models.phy import PhyBands
 
 BANDS = (BAND_2_4, BAND_5, BAND_6)
 HIGH_BANDS = (BAND_5, BAND_6)
@@ -107,6 +108,8 @@ def link_width_vs_advertised(s: Subject) -> Result:
     direction below it is not enough to say narrower."""
     if not s.connected:
         return unknown(NO_CONNECTED_BSS)
+    if s.link_unknown:
+        return unknown(CONNECTED_LINK_UNKNOWN)
     bss_width = s.bss.width_mhz if s.bss is not None else None
     rx, tx = s.link.rx.width_mhz, s.link.tx.width_mhz
     if bss_width is None or (rx is None and tx is None):
@@ -122,13 +125,13 @@ def link_width_vs_advertised(s: Subject) -> Result:
 
 def band_better_option(s: Subject) -> Result:
     if not s.connected or s.band is None:
-        return unknown(NO_CONNECTED_BSS)
+        return unknown(s.no_bss_reason)
     if s.band != BAND_2_4:
         return not_applicable(WRONG_BAND)
-    if s.own_hidden:
-        return unknown(OWN_NETWORK_HIDDEN)
+    if s.own_nameless:
+        return unknown(s.own_nameless)
     options = [
-        _ap(n) for n in s.own
+        _ap(n) for n in s.alternatives
         if n.band in HIGH_BANDS and n.signal_dbm is not None and n.signal_dbm >= c.ALT_BAND_DBM
     ]
     return computed({"options": options}, "available" if options else "none")
@@ -136,15 +139,15 @@ def band_better_option(s: Subject) -> Result:
 
 def band_weak_high_band_tradeoff(s: Subject) -> Result:
     if not s.connected or s.band is None:
-        return unknown(NO_CONNECTED_BSS)
+        return unknown(s.no_bss_reason)
     if s.band not in HIGH_BANDS:
         return not_applicable(WRONG_BAND)
-    if s.own_hidden:
-        return unknown(OWN_NETWORK_HIDDEN)
+    if s.own_nameless:
+        return unknown(s.own_nameless)
     if s.bss is None or s.bss.signal_dbm is None:
         return unknown(SIGNAL_UNKNOWN)
     here = s.bss.signal_dbm
-    best = _strongest(n for n in s.own if n.band == BAND_2_4)
+    best = _strongest(n for n in s.alternatives if n.band == BAND_2_4)
     delta = best.signal_dbm - here if best is not None else None
     applies = (
         here < c.WEAK_HIGH_BAND_DBM and delta is not None and delta >= c.OWN_BETTER_DB
@@ -159,7 +162,7 @@ def band_weak_high_band_tradeoff(s: Subject) -> Result:
 
 def width_narrow_high_band(s: Subject) -> Result:
     if not s.connected or s.band is None:
-        return unknown(NO_CONNECTED_BSS)
+        return unknown(s.no_bss_reason)
     if s.band not in HIGH_BANDS:
         return not_applicable(WRONG_BAND)
     width = s.bss.width_mhz if s.bss is not None else None
@@ -186,6 +189,8 @@ def _legacy_rates(n: Network) -> bool:
 def generation_connected(s: Subject, networks: list[Network]) -> Result:
     if not s.connected:
         return unknown(NO_CONNECTED_BSS)
+    if s.link_unknown:
+        return unknown(CONNECTED_LINK_UNKNOWN)
     bss = s.bss
     legacy = bss is not None and _legacy_rates(bss)
     generation = bss.generation if bss is not None else None
@@ -203,8 +208,8 @@ def generation_connected(s: Subject, networks: list[Network]) -> Result:
 
 
 def _own_or_reason(s: Subject) -> str | None:
-    if s.own_hidden:
-        return OWN_NETWORK_HIDDEN
+    if s.own_nameless:
+        return s.own_nameless
     if not s.own:
         return NO_OWN_NETWORK
     return None
@@ -242,8 +247,10 @@ def _subject_scan_signal(s: Subject) -> tuple[float | None, str | None]:
     """The subject's scan signal, or the reason there is none."""
     if not s.connected:
         return None, NO_CONNECTED_BSS
-    if s.own_hidden:
-        return None, OWN_NETWORK_HIDDEN
+    if s.own_nameless:
+        return None, s.own_nameless
+    if s.link_unknown:
+        return None, CONNECTED_LINK_UNKNOWN
     if s.bss is None or s.bss.signal_dbm is None:
         return None, SIGNAL_UNKNOWN
     return s.bss.signal_dbm, None
@@ -253,7 +260,7 @@ def own_stronger_same_band(s: Subject) -> Result:
     here, reason = _subject_scan_signal(s)
     if reason:
         return unknown(reason)
-    best = _strongest(n for n in s.own if n is not s.bss and n.band == s.bss.band)
+    best = _strongest(n for n in s.alternatives if n.band == s.bss.band)
     if best is None:
         return computed({"best": None, "delta_db": None}, "no")
     delta = best.signal_dbm - here
@@ -266,7 +273,7 @@ def own_stronger_other_band(s: Subject) -> Result:
     here, reason = _subject_scan_signal(s)
     if reason:
         return unknown(reason)
-    best = _strongest(n for n in s.own if n.band is not None and n.band != s.bss.band)
+    best = _strongest(n for n in s.alternatives if n.band is not None and n.band != s.bss.band)
     if best is None or best.signal_dbm <= here:
         return computed({"best": None, "delta_db": None}, "no")
     return computed({"best": _ap(best), "delta_db": best.signal_dbm - here}, "note")
@@ -299,10 +306,12 @@ def load_class(pct: int) -> str:
 
 def load_connected(s: Subject) -> Result:
     if not s.connected or s.bss is None:
-        return unknown(NO_CONNECTED_BSS)
+        return unknown(s.no_bss_reason)
     pct = utilisation_pct(s.bss.channel_utilisation)
     if pct is None:
-        return unknown(NO_BSS_LOAD)
+        # A record that says nothing about the element does not say that the
+        # access point leaves it out.
+        return unknown(FIELD_NOT_RECORDED if "channel_utilisation" in s.bss.unsaid else NO_BSS_LOAD)
     value = {"channel_utilisation_pct": pct, "station_count": s.bss.station_count}
     return computed(value, load_class(pct))
 

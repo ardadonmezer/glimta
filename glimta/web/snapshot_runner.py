@@ -22,14 +22,16 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Callable
 
 from glimta import messages
 from glimta.core.recording import FORMATS
 from glimta.core.scanner.errors import (
-    ScanDeviceBusy,
+    ScanBusy,
     ScannerError,
-    ScanNotAuthorised,
+    ScanRefused,
     ScanTimedOut,
+    ScanUnanswered,
 )
 from glimta.core.snapshot_capture import (
     MAX_ATTEMPTS,
@@ -90,10 +92,10 @@ WARMUP_SCANS = 1
 #: are unchanged (a measurement script reads them from here).
 
 #: Transient and structural failures are told apart in a snapshot:
-#: the DEFAULT failures run_snapshot_capture retries. A busy radio or a
-#: timeout can clear on their own; everything else - an authorisation
-#: refusal above all - cannot be fixed by trying again, so retrying it would
-#: only spend MAX_ATTEMPTS * RETRY_DELAY_SECONDS to reach the same outcome.
+#: the DEFAULT failures run_snapshot_capture retries (a walk test's closing
+#: scans too). A busy radio, a timeout or a card that did not answer can clear
+#: on their own; everything else - an authorisation refusal above all -
+#: cannot be fixed by trying again, so retrying it would only spend MAX_ATTEMPTS * RETRY_DELAY_SECONDS to reach the same outcome.
 #: Single source of truth for "is this worth retrying, by default" - see
 #: also _classify_scan_failure below for "what abort_reason does it earn",
 #: the other half of the same decision.
@@ -111,17 +113,17 @@ WARMUP_SCANS = 1
 #: its own SKIPPED case, never through that tuple. Both paths end up
 #: treating it as recoverable; they just aren't the same mechanism, and
 #: that is not something to "fix" into matching - see the two call sites.
-TRANSIENT_SCAN_ERRORS = (ScanDeviceBusy, ScanTimedOut)
+TRANSIENT_SCAN_ERRORS = (ScanBusy, ScanTimedOut, ScanUnanswered)
 
 #: The "status: running | done | aborted" vocabulary -
 #: see also glimta/core/snapshots.py SNAPSHOT_STATUSES, which this must agree
 #: with (both were realigned to "done" in the same commit as this module).
 ABORT_REASON_USER_STOP = "user_stop"
 ABORT_REASON_SCAN_FAILED = "scan_failed"
-#: A structural refusal, not a scan failure. Kept apart from scan_failed
-#: because the panel needs to branch on it (offer the same "Authorise" flow
-#: auto-scan already has) - branching on last_error's free text would be
-#: fragile.
+#: A refusal an authorisation can end, not a scan failure. Kept apart from
+#: scan_failed because the panel needs to branch on it (offer the same
+#: "Authorise" flow auto-scan already has) - branching on last_error's free
+#: text would be fragile.
 ABORT_REASON_NOT_AUTHORISED = "not_authorised"
 
 
@@ -133,8 +135,12 @@ def _classify_scan_failure(exc: Exception) -> str:
     whether to retry at all, this decides what to call the result once
     retrying is over. Both read the same small set of exception classes so
     the two questions cannot drift into disagreeing about one exception.
+
+    A refusal whose reason is that location access is off is a failure like
+    any other: an authorisation would not end it, so the panel must not offer
+    one, and its own sentence (last_error) says what does.
     """
-    if isinstance(exc, ScanNotAuthorised):
+    if isinstance(exc, ScanRefused) and exc.reason_id != "location_off":
         return ABORT_REASON_NOT_AUTHORISED
     return ABORT_REASON_SCAN_FAILED
 
@@ -329,11 +335,12 @@ class SnapshotSession:
             # retrying, transient retries exhausted (both raised by
             # run_snapshot_capture), or a write itself failing - ends the
             # session. _classify_scan_failure picks not_authorised for
-            # ScanNotAuthorised and scan_failed for everything else - the
-            # write-failure case included, since it is not an authorisation
-            # problem either. _last_error may already be set (a scan failure
-            # sets it before re-raising); keep that more specific message
-            # rather than overwrite it with this exception's own.
+            # a refusal (ScanRefused) an authorisation can end and scan_failed
+            # for everything else - the write-failure case included, since it
+            # is not an authorisation problem either. _last_error may already
+            # be set (a scan failure sets it before re-raising); keep that
+            # more specific message rather than overwrite it with this
+            # exception's own.
             log_run_error(log, f"snapshot {self._meta.snapshot_id} failed", exc)
             if self._last_error_code is None:
                 err = run_error(exc)
@@ -465,7 +472,12 @@ class SnapshotController:
         retry_delay_s: float = RETRY_DELAY_SECONDS,
         transient_errors: tuple[type[Exception], ...] = TRANSIENT_SCAN_ERRORS,
         connection_reader=None,
+        platform: Callable[[], str],
     ) -> None:
+        #: The scanner's platform word (Scanner.platform), asked when a
+        #: snapshot starts: its meta is written before the first scan, so
+        #: the word cannot come from a result.
+        self._platform = platform
         self._scan_factory = scan_factory
         self._root = root
         self._activity = activity
@@ -562,7 +574,7 @@ class SnapshotController:
                     scan_count=0,
                     formats=formats,
                     interface=resolved,
-                    source_platform="linux",
+                    source_platform=self._platform(),
                     device_label=None,
                     connection_start=_safe_connection(self._connection_reader, resolved),
                 )

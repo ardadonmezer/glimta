@@ -22,6 +22,33 @@ import re
 from glimta.core import bounds
 from glimta.core.models import Network, band_for_freq, channel_for_freq
 from glimta.core.models.frequency import BAND_2_4, BAND_5, BAND_6
+from glimta.core.models.vocabulary import (
+    CENTER_SOURCE_EHT_6GHZ,
+    CENTER_SOURCE_HE_6GHZ,
+    CENTER_SOURCE_HE_6GHZ_INFERRED,
+    CENTER_SOURCE_HT,
+    CENTER_SOURCE_PRIMARY,
+    CENTER_SOURCE_VHT,
+    CENTER_SOURCES,
+    CHANNEL_SOURCE_DS,
+    CHANNEL_SOURCE_FREQ,
+    CHANNEL_SOURCE_HT,
+    CHANNEL_SOURCES,
+    MFP_CAPABLE,
+    MFP_NONE,
+    MFP_REQUIRED,
+    MFP_VALUES,
+    NO_RSN,
+    RSN_LABELS,
+    SECURITY_LABELS,
+    SECURITY_OPEN,
+    SECURITY_OWE,
+    SECURITY_WPA,
+    SECURITY_WPA2,
+    SECURITY_WPA2_ENTERPRISE,
+    SECURITY_WPA2_WPA3,
+    SECURITY_WPA3,
+)
 from glimta.core.scanner import numbers, suites
 from glimta.core.scanner.generation import infer_generation
 from glimta.core.scanner.ssid import parse_ssid
@@ -174,6 +201,10 @@ def _parse_ssid(entries) -> tuple[str | None, bool]:
     """
     found = _first(entries, "SSID")
     if found is None:
+        # iw prints no line for a BSS without the element, and this parser
+        # knows no element list to tell that from a line that was lost: it
+        # says hidden, as it always has. Where the octets are at hand
+        # (ssid.ssid_of) such a network is not hidden, its name is unknown.
         return None, True
     return parse_ssid(found[0])
 
@@ -191,9 +222,9 @@ def _parse_last_seen_boottime(entries) -> float | None:
 
     A BSS block carries two "last seen" lines: this one, an absolute CLOCK_BOOTTIME
     reading, and "last seen: 4 ms ago", an age relative to when iw printed the
-    output. Only the first is read - it is what lets consecutive scans tell an AP
-    that was actually heard this sweep from one served cold out of the kernel's
-    BSS table. The "ms ago" line is NOT read: a
+    output. Only the first is read: the platform's last update of the entry,
+    which lets consecutive scans tell an AP whose entry was updated since the
+    scan before from one served unchanged out of the kernel's BSS table. The "ms ago" line is NOT read: a
     sweep visits channels in turn and takes seconds, so an AP on an early channel
     is already seconds stale by the time the output exists, and a time threshold
     would systematically miss the start of the sweep - 6 GHz worst of all.
@@ -321,18 +352,10 @@ def _vht_geometry(entries, band: str | None):
 # prose nor invention.
 #
 # The decoded lines are still read - as a cross-check, never as the source.
-#: Where a channel number came from: the closed set of channel_source values.
-CHANNEL_SOURCE_DS = "ds"
-CHANNEL_SOURCE_HT = "ht"
-CHANNEL_SOURCE_FREQ = "freq"
-CHANNEL_SOURCES = (CHANNEL_SOURCE_DS, CHANNEL_SOURCE_HT, CHANNEL_SOURCE_FREQ)
-
-#: Where a centre frequency came from; CENTER_SOURCES below is the closed set.
-CENTER_SOURCE_HT = "ht"
-CENTER_SOURCE_VHT = "vht"
-CENTER_SOURCE_PRIMARY = "primary"
-CENTER_SOURCE_HE_6GHZ = "he-6ghz"
-CENTER_SOURCE_HE_6GHZ_INFERRED = "he-6ghz-inferred"
+# Where a channel number and a centre frequency came from - CHANNEL_SOURCE_*
+# and CENTER_SOURCE_*, with their closed sets CHANNEL_SOURCES and
+# CENTER_SOURCES - live with the models, in glimta.core.models.vocabulary;
+# imported above, and reachable here.
 
 _HE_6GHZ_FIELD = "6 GHz Operation Information"
 _HE_6GHZ_OCTETS = 5
@@ -499,10 +522,6 @@ _EHT_CROSSCHECK = (
 )
 
 _EHT_WIDTH_LINE = "Channel Width"
-
-CENTER_SOURCE_EHT_6GHZ = "eht-6ghz"
-CENTER_SOURCES = (CENTER_SOURCE_HT, CENTER_SOURCE_VHT, CENTER_SOURCE_PRIMARY, CENTER_SOURCE_HE_6GHZ,
-                  CENTER_SOURCE_HE_6GHZ_INFERRED, CENTER_SOURCE_EHT_6GHZ)
 
 
 def _eht_octets(children: list[str]) -> list[int] | None:
@@ -675,17 +694,9 @@ def _rsn_akms(children: list[str]) -> list[str]:
     return [akm for akm in suites.parse_akms(line) if akm is not None]
 
 
-#: The security labels, the closed set a Network.security value comes from:
-#: open, WPA-only, the five RSN labels, and WPA with each RSN label (mixed
-#: mode). The labels are what the parser writes and what the leak gate in
-#: glimta.core.hedy_payload treats as no name.
-SECURITY_OPEN = "Open"
-SECURITY_WPA = "WPA"
-RSN_LABELS = ("WPA2/WPA3", "WPA3", "OWE", "WPA2-Enterprise", "WPA2")
-SECURITY_WPA2_WPA3, SECURITY_WPA3, SECURITY_OWE, SECURITY_WPA2_ENTERPRISE, SECURITY_WPA2 = RSN_LABELS
-SECURITY_LABELS = frozenset(
-    {SECURITY_OPEN, SECURITY_WPA, *RSN_LABELS, *(f"{SECURITY_WPA}/{label}" for label in RSN_LABELS)}
-)
+# The security labels - SECURITY_*, RSN_LABELS and their closed set
+# SECURITY_LABELS - live with the models, in glimta.core.models.vocabulary;
+# imported above, and reachable here.
 
 
 def _rsn_label(children: list[str]) -> str | None:
@@ -746,10 +757,9 @@ def _parse_security(entries) -> tuple[bool, str | None]:
 # mfp and group_cipher say "no_rsn", the lists are empty. The WPA (vendor)
 # element's suites are not mixed in - these describe the RSN element only.
 # Suite names are canonical (glimta.core.scanner.suites), not iw's spelling.
-NO_RSN = "no_rsn"
-MFP_REQUIRED = "required"
-MFP_CAPABLE = "capable"
-MFP_NONE = "none"
+# The mfp values - NO_RSN, MFP_* and their closed set MFP_VALUES - live with
+# the models, in glimta.core.models.vocabulary; they are imported above and
+# stay reachable here.
 
 
 def _parse_rsn_details(entries) -> dict:
@@ -968,15 +978,17 @@ def parse_scan(text: str) -> list[Network]:
         if network is not None:
             networks.append(network)
 
-    # One interface is associated with at most one BSS, so the kernel marks at
-    # most one block "-- associated". Two or more marks mean the text was not
-    # all the kernel's: iw prints the WPS device fields unescaped, and a
-    # neighbour can put a line break and a whole fake "BSS ... -- associated"
-    # header into its own beacon (found by fuzzing). Which of the
-    # marks is real cannot be told from the scan alone (the scan flow has no
-    # `iw link` reading beside it), so none is trusted: associated is a
-    # claim about this machine, and an unknown one is False, not a guess.
-    if sum(1 for n in networks if n.associated) > 1:
-        for n in networks:
-            n.associated = False
+    # Two or more blocks marked "-- associated" can mean the text was not all
+    # the kernel's: iw prints the WPS device fields unescaped, and a neighbour can
+    # put a line break and a whole fake "BSS ... -- associated" header into its
+    # own beacon (found by fuzzing). They can also be the links of one
+    # multi-link connection, and this reader cannot know that: it does not read
+    # the MLD address from the text. Which mark is real cannot be told from the
+    # scan alone (the scan flow has no `iw link` reading beside it), so each
+    # marked record is unknown (None) - neither connected nor "not connected".
+    # The others stay False: nothing in the text claims them.
+    marked = [n for n in networks if n.associated]
+    if len(marked) > 1:
+        for n in marked:
+            n.associated = None
     return networks

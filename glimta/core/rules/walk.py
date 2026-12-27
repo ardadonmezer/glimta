@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections import Counter
 
+from glimta.core.network_name import name_state
 from glimta.core.rules import constants as c
 from glimta.core.rules.model import (
     NO_OWN_NETWORK,
@@ -24,11 +25,11 @@ from glimta.core.rules.model import (
     OWN_BASIS_LINK,
     OWN_BASIS_NONE,
     OWN_BASIS_USER_PICK,
-    OWN_NETWORK_HIDDEN,
     Findings,
     OwnNetwork,
     Result,
     computed,
+    nameless_reason,
     unknown,
 )
 from glimta.core.rules.single import signal_class
@@ -43,22 +44,52 @@ CATALOG_WALK = (
 )
 
 
+def _bssids(row: dict, side: str = "") -> list[str]:
+    """The BSSIDs a connection's row, or one side of an event, names: the
+    links of a multi-link connection, else the one."""
+    return row.get(f"{side}link_bssids") or [b for b in [row.get(f"{side}bssid")] if b]
+
+
+def _key(event: dict, side: str) -> str | None:
+    """The connection's identity on that side (ConnectionIdentity.key)."""
+    return event.get(f"{side}mld_address") or event.get(f"{side}bssid")
+
+
+def _aps(event: dict, *sides: str) -> dict:
+    """from_ap and to_ap of an event. Of a multi-link connection it is not
+    known which link was used: null, and from_aps or to_aps lists them."""
+    out = {f"{side}_ap": event.get(f"{side}_bssid") for side in sides}
+    out.update({f"{side}_aps": list(event.get(f"{side}_link_bssids") or [])
+                for side in sides if event.get(f"{side}_mld_address")})
+    return out
+
+
+def _in_use(net: dict, bssids: set[str], keys: set[str]) -> bool:
+    """A row of the closing scan is a connection's own: its access point, or
+    any link of a multi-link one."""
+    return net.get("bssid") in bssids or net.get("mld_address") in keys
+
+
 def own_network(areas: dict, picked_ssid: str | None = None) -> OwnNetwork:
     """The SSID the samples were connected to, weighted by connected time
-    across the areas (ties: the first one). A hidden network is known by its
-    BSSIDs. Never connected: the network the user picked, if any."""
+    across the areas (ties: the first one). A network without a name is known
+    by its BSSIDs; whether it is hidden is what its first row says, the one
+    its token stands for (a row without `hidden` does not say). A multi-link
+    connection's BSSIDs are its links'. Never connected: the network the user
+    picked, if any."""
     seconds: Counter = Counter()
-    hidden_bssids: list[str] = []
+    nameless: dict[str, bool | None] = {}
     for report in areas.values():
         for net in report.get("connection", {}).get("networks", []):
             seconds[net.get("ssid")] += net.get("connected_s") or 0.0
-            if net.get("ssid") is None and net.get("bssid"):
-                hidden_bssids.append(net["bssid"])
+            if net.get("ssid") is None:
+                for bssid in _bssids(net):
+                    nameless.setdefault(bssid, net.get("hidden"))
     if seconds:
         ssid = seconds.most_common(1)[0][0]
         if ssid is None:
-            return OwnNetwork(basis=OWN_BASIS_LINK, hidden=True,
-                              bssids=tuple(dict.fromkeys(hidden_bssids)))
+            state = name_state(None, next(iter(nameless.values()), None))
+            return OwnNetwork(basis=OWN_BASIS_LINK, nameless=nameless_reason(state), bssids=tuple(nameless))
         return OwnNetwork(ssid=ssid, basis=OWN_BASIS_LINK)
     if picked_ssid is not None:
         return OwnNetwork(ssid=picked_ssid, basis=OWN_BASIS_USER_PICK)
@@ -66,8 +97,8 @@ def own_network(areas: dict, picked_ssid: str | None = None) -> OwnNetwork:
 
 
 def _own_reason(own: OwnNetwork) -> str | None:
-    if own.hidden:
-        return OWN_NETWORK_HIDDEN
+    if own.nameless:
+        return own.nameless
     if own.ssid is None:
         return NO_OWN_NETWORK
     return None
@@ -86,8 +117,7 @@ def walk_roams(digests: dict) -> Result:
     rows = []
     for area, e in _events(digests, "roam"):
         dbm = e.get("from_dbm")
-        rows.append({"area": area, "t_s": e["t_s"], "from_ap": e.get("from_bssid"),
-                     "to_ap": e.get("to_bssid"), "from_dbm": dbm,
+        rows.append({"area": area, "t_s": e["t_s"], **_aps(e, "from", "to"), "from_dbm": dbm,
                      "late": dbm is not None and dbm < c.LATE_ROAM_DBM,
                      "from_dbm_unknown": dbm is None})
     late = sum(r["late"] for r in rows)
@@ -96,18 +126,23 @@ def walk_roams(digests: dict) -> Result:
 
 def walk_ping_pong(digests: dict) -> Result:
     """Returns to an AP left less than PINGPONG_S earlier, within one area.
-    ping_pong when there is more than one such return in the walk-test."""
+    ping_pong when there is more than one such return in the walk-test. A
+    multi-link connection is told apart by its own address; where its link is
+    not known `ap` is null and `aps` lists its links."""
     returns = []
     for area, digest in digests.items():
         left_at: dict[str, float] = {}
         for e in digest["events"]:
             if e["kind"] != "roam":
                 continue
-            to, t = e.get("to_bssid"), e["t_s"]
+            to, t = _key(e, "to_"), e["t_s"]
             if to in left_at and t - left_at[to] < c.PINGPONG_S:
-                returns.append({"area": area, "t_s": t, "ap": to, "after_s": t - left_at[to]})
-            if e.get("from_bssid") is not None:
-                left_at[e["from_bssid"]] = t
+                ap = e.get("to_bssid")
+                links = {"aps": list(e.get("to_link_bssids") or [])} if ap is None and e.get("to_mld_address") else {}
+                returns.append({"area": area, "t_s": t, "ap": ap, **links, "after_s": t - left_at[to]})
+            left = _key(e, "from_")
+            if left is not None:
+                left_at[left] = t
     return computed({"returns": returns}, "ping_pong" if len(returns) > 1 else "no")
 
 
@@ -116,13 +151,16 @@ def _surroundings(digest: dict) -> list[dict] | None:
     return None if s is None else s.get("networks", [])
 
 
-def _connected_bssids(report: dict) -> set[str]:
-    return {n["bssid"] for n in report.get("connection", {}).get("networks", []) if n.get("bssid")}
+def _connected(report: dict) -> tuple[set[str], set[str]]:
+    """The BSSIDs the area was connected to, and the multi-link connections'
+    own addresses."""
+    networks = report.get("connection", {}).get("networks", [])
+    return {b for n in networks for b in _bssids(n)}, {n["mld_address"] for n in networks if n.get("mld_address")}
 
 
 def walk_drop_instead_of_roam(digests: dict, own: OwnNetwork) -> Result:
     """A drop where the area's closing scan lists ANOTHER own BSS (not the
-    one it dropped from) at DROP_ALT_OWN_DBM or stronger: the device could
+    one it dropped from, nor another link of that connection) at DROP_ALT_OWN_DBM or stronger: the device could
     have roamed. An area without a closing scan cannot decide its drops;
     they are listed as undecided, and they alone never make a yes. Every
     listed drop carries to_ap: where the device landed (null if nowhere)."""
@@ -133,17 +171,17 @@ def walk_drop_instead_of_roam(digests: dict, own: OwnNetwork) -> Result:
     for area, e in _events(digests, "drop"):
         nets = _surroundings(digests[area])
         if nets is None:
-            undecided.append({"area": area, "t_s": e["t_s"], "to_ap": e.get("to_bssid")})
+            undecided.append({"area": area, "t_s": e["t_s"], **_aps(e, "to")})
             continue
+        left = set(_bssids(e, "from_")), {e["from_mld_address"]} if e.get("from_mld_address") else set()
         alternatives = [
             n for n in nets
-            if n.get("ssid") == own.ssid and n.get("bssid") != e.get("from_bssid")
+            if n.get("ssid") == own.ssid and not _in_use(n, *left)
             and n.get("signal_dbm") is not None and n["signal_dbm"] >= c.DROP_ALT_OWN_DBM
         ]
         if alternatives:
             best = max(alternatives, key=lambda n: n["signal_dbm"])
-            found.append({"area": area, "t_s": e["t_s"], "from_ap": e.get("from_bssid"),
-                          "to_ap": e.get("to_bssid"),
+            found.append({"area": area, "t_s": e["t_s"], **_aps(e, "from", "to"),
                           "alternative_ap": best["bssid"], "alternative_dbm": best["signal_dbm"]})
     return computed({"drops": found, "undecided": undecided}, "yes" if found else "no")
 
@@ -151,7 +189,7 @@ def walk_drop_instead_of_roam(digests: dict, own: OwnNetwork) -> Result:
 def walk_sticky(digests: dict, reports: dict, own: OwnNetwork) -> Result:
     """No roam anywhere in the walk-test, and an area whose mean connected
     signal is below DROP_PRONE_DBM while its closing scan lists an own BSS
-    (not one the device was connected to there) at least OWN_BETTER_DB
+    (not one the device was connected to there, nor a link of such a connection) at least OWN_BETTER_DB
     stronger than that mean.
 
     The condition is the same on every band (rules_version 2): 6 GHz reads a
@@ -173,9 +211,9 @@ def walk_sticky(digests: dict, reports: dict, own: OwnNetwork) -> Result:
         if nets is None:
             undecided.append(area)
             continue
-        connected = _connected_bssids(reports[area])
+        connected = _connected(reports[area])
         better = [n for n in nets
-                  if n.get("ssid") == own.ssid and n.get("bssid") not in connected
+                  if n.get("ssid") == own.ssid and not _in_use(n, *connected)
                   and n.get("signal_dbm") is not None
                   and n["signal_dbm"] - mean >= c.OWN_BETTER_DB]
         if better:

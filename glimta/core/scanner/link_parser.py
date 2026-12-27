@@ -23,19 +23,36 @@ parser, all confirmed against fixtures/intel-link-legacy-tx.txt with `cat -A`:
 - "bss flags:" arrives with an empty value.
 - rx bitrate carries an MCS index and a GI, tx bitrate carries neither.
 
+A multi-link (WiFi 7) connection is printed in another shape
+(fixtures/wifi7-client-link-three-links.txt):
+
+    Connected to <address of the whole> (on wifi7)
+    <tab>SSID: bvj
+    <tab>Link 0 BSSID <address of the link>
+    <tab><tab>freq: 2412.0
+    MLD <address of the whole> stats:
+    <tab>RX: 176224 bytes (685 packets)
+    <tab>signal: -69 dBm
+
+- The header's address is no BSSID; each link has a line with its own.
+- The frequency is per link, two tabs deep; there is no one-tab "freq:".
+- A link without an id is printed as "Link -1".
+- The signal, the rates and the counters are printed once, for the whole.
+
 `iw link` does NOT require root, unlike `iw scan`.
 """
 
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 
 from glimta.core import bounds
 from glimta.core.models import band_for_freq, channel_for_freq
+from glimta.core.models.vocabulary import CHANNEL_SOURCE_FREQ
 from glimta.core.scanner import numbers
-from glimta.core.scanner.iw_parser import CHANNEL_SOURCE_FREQ
 from glimta.core.scanner.ssid import parse_ssid
-from glimta.core.models.link import Bitrate, Link
+from glimta.core.models.link import Bitrate, Link, LinkPart
 
 _HEADER = re.compile(
     r"^Connected to\s+(?P<bssid>[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})"
@@ -47,6 +64,14 @@ _NOT_CONNECTED = re.compile(r"^Not connected\.?\s*$")
 # value. The separator has to allow a tab: "bss flags:\t" and "dtim period:\t3"
 # use one, while "SSID: bvj" uses a space.
 _FIELD = re.compile(r"^\t([^:]+):[ \t]?(.*)$")
+
+# The lines only a multi-link connection has: a link with its BSSID, that
+# link's frequency under it, and the header of the statistics of the whole.
+_LINK = re.compile(r"^\tLink (-?[0-9]{1,3}) BSSID ([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})\s*$")
+_LINK_FREQ = re.compile(r"^\t\tfreq:[ \t]?(.*)$")
+_MLD_STATS = re.compile(r"^MLD [0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5} stats:")
+# The highest link id 802.11be allows; a number outside 0-14 is no id.
+_LINK_ID_MAX = 14
 
 # Numbers are read by glimta.core.scanner.numbers and bounded by
 # glimta.core.bounds. The byte and packet counters get
@@ -72,6 +97,26 @@ def _fields(text: str) -> dict[str, str]:
             # should not silently overwrite the value that was already read.
             out.setdefault(m.group(1), m.group(2))
     return out
+
+
+def _frequency(value: str | None) -> int | None:
+    freq = bounds.frequency_mhz(numbers.number(value))
+    return None if freq is None else int(freq)
+
+
+def _links(text: str) -> tuple[bool, list[LinkPart]]:
+    """Whether the text is that of a multi-link connection, and its links in
+    the order they are printed. An ordinary connection has none of the lines."""
+    multi, links = False, []
+    for line in text.split("\n"):
+        if m := _LINK.match(line):
+            number = int(m.group(1))
+            links.append(LinkPart(bssid=m.group(2).lower(),
+                                  link_id=number if 0 <= number <= _LINK_ID_MAX else None))
+        elif links and links[-1].freq_mhz is None and (m := _LINK_FREQ.match(line)):
+            links[-1] = replace(links[-1], freq_mhz=_frequency(m.group(1)))
+        multi = multi or bool(links) or _MLD_STATS.match(line) is not None
+    return multi, links
 
 
 def _matched(pattern: re.Pattern, value: str, bound):
@@ -159,8 +204,7 @@ def parse_link(text: str) -> Link:
 
     fields = _fields(text)
     ssid, hidden = _parse_ssid(fields.get("SSID"))
-    freq = bounds.frequency_mhz(numbers.number(fields.get("freq")))
-    freq_mhz = None if freq is None else int(freq)
+    freq_mhz = _frequency(fields.get("freq"))
     channel = channel_for_freq(freq_mhz)
 
     link = Link(
@@ -192,4 +236,7 @@ def parse_link(text: str) -> Link:
             setattr(link, byte_attr, bounds.counter(int(m.group(1))))
             setattr(link, packet_attr, bounds.counter(int(m.group(2))))
 
-    return link
+    # The header's address is that of the whole when the text names links or
+    # the statistics of the whole; what is then the link's is of_links' to say.
+    multi, links = _links(text)
+    return link.of_links(link.bssid, links) if multi else link

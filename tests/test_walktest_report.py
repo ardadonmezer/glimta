@@ -8,7 +8,12 @@ would print -80 there.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+
+import dataclasses
+
+import pytest
 
 from glimta.core.models import Network
 from glimta.core.walktest_report import (
@@ -26,6 +31,7 @@ from glimta.core.walktest_report import (
     surroundings,
 )
 from glimta.core.walktests import WalkSample
+from glimta.web.history import RssiHistory
 
 _BASE = datetime(2026, 9, 15, 10, 0, 0, tzinfo=timezone.utc)
 
@@ -87,6 +93,18 @@ def test_unknown_signal_is_left_out_and_counted():
     result = signal(samples)
     assert result["mean_dbm"] == -65.0
     assert result["unknown_count"] == 1
+
+
+def test_the_time_with_a_signal_is_counted_apart():
+    """10 s weak, 30 s connected without a signal, 10 s not connected: half
+    of nothing - all of the time that has a signal was below the threshold."""
+    samples = ([_s(i, signal_dbm=-85.0) for i in range(10)] + [_s(i, signal_dbm=None) for i in range(10, 40)]
+               + [_s(i, connected=False) for i in range(40, 50)])
+    result = signal(samples)
+    assert (result["below_threshold_s"], result["measured_s"]) == (10.0, 10.0)
+    assert result["unknown_count"] == 30
+    assert connection(samples)["drops"]["count"] == 1
+    assert signal([_s(0, signal_dbm=None)])["measured_s"] == 0.0
 
 
 # --- 1 + 5. roam: two networks, half and half, one event -------------------
@@ -160,6 +178,113 @@ def test_reliability_on_a_steady_area():
     assert result["tx_failed_delta"] == 60
     assert result["tx_retries_per_min"] == round(180 / (61 / 60), 1)  # 61 connected samples
     assert result["reassociations"] == 0 and result["skipped_steps"] == 0
+
+
+
+# --- 4. reliability: a counter that falls without a re-association ---------
+
+
+def _counters(*rows, boottimes=None):
+    """One sample per (tx_retries, tx_failed, beacon_loss) row, one second
+    apart, all under one association unless `boottimes` says otherwise."""
+    boottimes = boottimes or [100.0] * len(rows)
+    return [_s(i, tx_retries=r, tx_failed=f, beacon_loss=b, associated_at_boottime_s=bt)
+            for i, ((r, f, b), bt) in enumerate(zip(rows, boottimes))]
+
+
+def _totals(result):
+    return (result["tx_retries_delta"], result["tx_failed_delta"], result["beacon_loss_delta"],
+            result["skipped_steps"], result["reassociations"])
+
+
+def test_a_counter_drop_under_one_association_skips_the_whole_step():
+    """The measured input: steps (50,2,1), (-145,-12,-6), (15,1,0). The
+    middle one is a counter reset - skipped, not entered as -145 - so the
+    totals are 65 / 3 / 1 (they were -80 / -9 / -5) and one step is skipped.
+    It is not a re-association."""
+    result = reliability(_counters((100, 10, 5), (150, 12, 6), (5, 0, 0), (20, 1, 0)))
+    assert _totals(result) == (65, 3, 1, 1, 0)
+
+
+def test_one_counter_falling_is_enough_to_skip_all_three():
+    # retries and beacons rise in the middle step, only tx_failed falls
+    result = reliability(_counters((100, 10, 5), (150, 12, 6), (160, 3, 7), (170, 4, 7)))
+    assert _totals(result) == (50 + 10, 2 + 1, 1 + 0, 1, 0)
+
+
+def test_counters_that_only_rise_are_unchanged():
+    result = reliability(_counters((0, 0, 0), (10, 1, 0), (10, 1, 0), (25, 3, 2)))
+    assert _totals(result) == (25, 3, 2, 0, 0)
+
+
+def test_a_reassociation_step_is_still_a_reassociation():
+    """The boottime changes: the existing rule, nothing new - including a
+    fall across it, which is the reassociation's, not a counter reset."""
+    rows = ((100, 10, 5), (150, 12, 6), (5, 0, 0), (20, 1, 0))
+    result = reliability(_counters(*rows, boottimes=[100.0, 100.0, 200.0, 200.0]))
+    assert _totals(result) == (65, 3, 1, 1, 1)
+
+
+def test_a_drop_on_the_first_step():
+    result = reliability(_counters((100, 10, 5), (5, 0, 0), (20, 1, 0)))
+    assert _totals(result) == (15, 1, 0, 1, 0)
+
+
+def test_two_drops_in_a_row_each_skip_their_step():
+    result = reliability(_counters((100, 10, 5), (50, 5, 2), (10, 1, 0), (30, 4, 1)))
+    assert _totals(result) == (20, 3, 1, 2, 0)
+
+
+def _unknown(result):
+    return _totals(result)[:3] == (None, None, None) and result["tx_retries_per_min"] is None
+
+
+def test_an_area_with_no_association_start_has_unknown_counts_not_zero():
+    """The card never said when the association began, so a reset cannot be
+    ruled out on any step: nothing was counted, whatever the counters read."""
+    result = reliability(_counters((100, 10, 5), (150, 12, 6), (170, 13, 6), boottimes=[None] * 3))
+    assert _unknown(result)
+    assert (result["skipped_steps"], result["reassociations"], result["connected_s"]) == (2, 0, 3.0)
+
+
+def test_one_countable_step_gives_numbers():
+    rows = ((100, 10, 5), (150, 12, 6), (170, 13, 6))
+    result = reliability(_counters(*rows, boottimes=[None, 100.0, 100.0]))
+    assert _totals(result) == (20, 1, 0, 1, 0)
+    assert result["tx_retries_per_min"] == round(20 / (3 / 60), 1)
+    still = reliability(_counters((7, 1, 0), (7, 1, 0)))
+    assert _totals(still) == (0, 0, 0, 0, 0) and still["tx_retries_per_min"] == 0.0  # a measured zero
+
+
+@pytest.mark.parametrize("samples", [
+    [_s(i, connected=False) for i in range(3)],
+    [_s(0)],
+    [_s(i, associated_at_boottime_s=100.0 + i) for i in range(3)],
+    [_s(i, tx_retries=9 - i) for i in range(3)],
+], ids=["never connected", "one sample", "a new association each step", "every step a counter reset"])
+def test_no_countable_step_for_any_reason_is_unknown(samples):
+    assert _unknown(reliability(samples))
+
+
+@pytest.mark.parametrize("missing, sums", [
+    ("tx_retries", (None, 4, 8)), ("tx_failed", (12, None, 8)), ("beacon_loss", (12, 4, None)),
+])
+def test_a_counter_the_card_never_gives_is_unknown_beside_two_that_count(missing, sums):
+    samples = [dataclasses.replace(_s(i, tx_retries=3 * i, tx_failed=i, beacon_loss=2 * i), **{missing: None})
+               for i in range(5)]
+    result = reliability(samples)
+    assert _totals(result) == (*sums, 0, 0)
+    assert result["tx_retries_per_min"] == (None if missing == "tx_retries" else round(12 / (5 / 60), 1))
+
+
+def test_a_counter_given_on_some_samples_counts_the_steps_it_has():
+    samples = [_s(0, tx_retries=None), _s(1, tx_retries=4), _s(2, tx_retries=9), _s(3, tx_retries=None)]
+    assert reliability(samples)["tx_retries_delta"] == 5
+
+
+def test_an_area_without_a_sample_has_no_count_of_drops():
+    assert connection([])["drops"] == {"count": None, "disconnected_s": None}
+    assert connection([_s(0)])["drops"] == {"count": 0, "disconnected_s": 0.0}  # watched: a measured zero
 
 
 # --- 1 + 5. drop ------------------------------------------------------------
@@ -241,17 +366,51 @@ def test_nine_hundred_samples_thin_to_at_most_three_hundred_points_keeping_the_e
     assert len(result["points"]) <= SIGNAL_SERIES_MAX_POINTS
     assert result["thinned"] is True
     assert result["step_samples"] == 3 and result["step_s"] == 3.0
-    assert result["points"][0] == [0.0, -50.0]
-    assert result["points"][-1] == [899.0, samples[899].signal_dbm]
+    assert result["points"][0] == [0.0, -50.0, True]
+    assert result["points"][-1] == [899.0, samples[899].signal_dbm, True]
     # first of each bucket, a real sample - never an average
-    assert result["points"][1] == [3.0, samples[3].signal_dbm]
+    assert result["points"][1] == [3.0, samples[3].signal_dbm, True]
 
 
-def test_short_series_is_not_thinned_and_a_drop_is_null():
-    samples = [_s(0), _s(1, connected=False), _s(2, signal_dbm=-61.0)]
+def test_short_series_is_not_thinned_and_a_missing_signal_is_null_with_its_reason():
+    samples = [_s(0), _s(1, connected=False), _s(2, signal_dbm=-61.0), _s(3, signal_dbm=None)]
     result = signal_series(samples)
     assert result["thinned"] is False and result["step_samples"] == 1
-    assert result["points"] == [[0.0, -70.0], [1.0, None], [2.0, -61.0]]
+    assert result["points"] == [
+        [0.0, -70.0, True], [1.0, None, False], [2.0, -61.0, True], [3.0, None, True]]
+
+
+def test_a_time_without_samples_is_a_gap_of_the_series_by_the_live_windows_rule():
+    whole = signal_series([_s(i) for i in (0, 1, 2, 7, 8)])     # 5 s apart: not more than the limit
+    assert "gaps" not in whole
+    stamps = (0, 1, 2, 8, 9, 21, 22)
+    holed = signal_series([_s(i) for i in stamps])
+    assert holed["gaps"] == [[2.0, 8.0], [9.0, 21.0]]
+    assert {k: v for k, v in holed.items() if k != "gaps"} == {
+        "points": [[float(i), -70.0, True] for i in stamps],
+        "thinned": False, "step_samples": 1, "step_s": 1.0, "sample_count": 7}
+    history = RssiHistory(window_seconds=60, clock=lambda: 22.0)
+    for i in stamps:
+        history.add(-70.0, connected=True, at=float(i))
+    segments = [[22.0 - s["age_s"] for s in segment] for segment in history.snapshot()["segments"]]
+    assert segments == [[0.0, 1.0, 2.0], [8.0, 9.0], [21.0, 22.0]]
+
+
+def test_the_distance_of_the_kept_points_of_a_long_walk_is_no_gap():
+    long = signal_series([_s(i) for i in range(2400)])
+    assert long["step_s"] == 8.0 and "gaps" not in long
+    # A hole between two samples of which neither is kept is still told.
+    holed = signal_series([_s(i) for i in range(2400) if not 1002 <= i <= 1010])
+    assert holed["gaps"] == [[1001.0, 1011.0]]
+    assert 1001.0 not in [p[0] for p in holed["points"]] and 1011.0 not in [p[0] for p in holed["points"]]
+
+
+def test_an_area_reports_no_gap_key_without_a_gap_and_nothing_else_changes_with_one():
+    samples = [_s(0), _s(1), _s(12), _s(13)]
+    report = area_report(samples)
+    assert report["signal_series"].pop("gaps") == [[1.0, 12.0]]
+    assert report["signal"]["mean_dbm"] == -70.0 and report["events"] == []
+    assert "gaps" not in area_report(samples[:2])["signal_series"]
 
 
 # --- 7. surroundings ----------------------------------------------------------
@@ -393,3 +552,42 @@ def test_area_report_refuses_both_a_scan_and_a_snapshot():
 
     with pytest.raises(ValueError):
         area_report([], scan_networks=[], snapshot_aps=[])
+
+
+# --- samples taken while a scan ran ---------------------------------------------
+
+
+def _off(i, scan=False):
+    return replace(_s(i, connected=False), during_scan=scan)
+
+
+def test_a_disconnected_sample_during_a_scan_is_not_a_drop():
+    samples = [_s(0), _s(1), _off(2, True), _off(3, True), _s(4), replace(_s(5), during_scan=True)]
+    found = connection(samples)
+    assert found["drops"]["count"] == 0
+    assert events(samples) == []
+    # Nothing is thrown away: the time without a connection is still that, and
+    # the samples are counted apart.
+    assert (found["connected_s"], found["drops"]["disconnected_s"]) == (4.0, 2.0)
+    assert found["during_scan"] == {"samples": 3, "not_connected": 2, "disconnected_s": 2.0, "drops": 1}
+    assert signal(samples)["mean_dbm"] == -70.0 and len(signal_series(samples)["points"]) == 6
+
+
+def test_a_marked_sample_counts_in_the_signal_mean():
+    samples = [_s(0, signal_dbm=-60.0), replace(_s(1, signal_dbm=-70.0), during_scan=True)]
+    assert signal(samples)["mean_dbm"] == -65.0
+
+
+def test_a_drop_that_outlasts_the_scan_begins_after_it():
+    samples = [_s(0, signal_dbm=-66.0), _off(1, True), _off(2, True), _off(3), _off(4), _s(5)]
+    assert connection(samples)["drops"]["count"] == 1
+    (drop,) = events(samples)
+    assert (drop["t_s"], drop["duration_s"], drop["from_dbm"]) == (3.0, 2.0, -66.0)
+    assert connection(samples)["during_scan"]["drops"] == 0
+
+
+def test_a_scan_does_not_split_a_drop_that_was_already_there():
+    samples = [_s(0), _off(1), _off(2, True), _off(3), _off(4, True), _s(5)]
+    assert connection(samples)["drops"]["count"] == 1
+    (drop,) = events(samples)
+    assert (drop["t_s"], drop["duration_s"], drop["to_bssid"]) == (1.0, 4.0, "aa:aa:aa:aa:aa:aa")

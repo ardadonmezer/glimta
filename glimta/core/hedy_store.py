@@ -50,15 +50,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from glimta.core.anonymise import Mapping
+from glimta.core.inplace import remove_file
 from glimta.core.record_codes import load_meta
+from glimta.core import dirs
 from glimta.core.securefile import write_private
-from glimta.core.xdg import data_home
 
 log = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
 
-_SUBPATH = ("glimta", "hedy")
 _ID = re.compile(r"[0-9a-f]{32}")
 _SUFFIX = ".json"
 
@@ -83,8 +83,9 @@ class ConversationUnreadable(Exception):
 
 
 def hedy_root() -> Path:
-    """``<data home>/glimta/hedy``. Derived on every call, never cached."""
-    return data_home().joinpath(*_SUBPATH)
+    """``<data home>/glimta/hedy`` on Linux, ``<private>\\hedy`` on Windows
+    (``glimta.core.dirs.hedy_dir``). Derived on every call, never cached."""
+    return dirs.hedy_dir()
 
 
 def _now() -> str:
@@ -295,7 +296,7 @@ def delete(conversation_id: str, root: Path | None = None) -> bool:
     existed = False
     for target in (path, path.with_name(path.name + ".tmp")):
         try:
-            target.unlink()
+            remove_file(target)
             existed = existed or target == path
         except FileNotFoundError:
             pass

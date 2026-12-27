@@ -6,8 +6,8 @@ storage backings, not three code paths: each is a ``Source`` that turns a
 ``ScanRef`` into bytes, and one read path (``load_record``) turns the bytes
 into a ``ScanResult`` the same way for all of them.
 
-The point of the abstraction is what is NOT here. Google Drive / Dropbox are
-0.2.0; adding one means adding a ``Source``, not touching ``load_record``, the
+The point of the abstraction is what is NOT here. There is no cloud
+storage; adding one means adding a ``Source``, not touching ``load_record``, the
 routes, or the viewer. And the path-traversal defence lives on the ONE source
 that has paths (``LocalFilesystemSource``, next commit) - an uploaded blob has
 no path, and neither will a cloud object.
@@ -134,6 +134,10 @@ class Source(ABC):
         """The raw file for this ref, or raise ``ScanNotFound`` (and, for a
         source with a filesystem, ``InvalidScanPath``)."""
 
+    def path_of(self, ref: ScanRef) -> Path | None:
+        """The file behind this ref; None for a source that has no paths."""
+        return None
+
 
 class UploadedBytesSource(Source):
     """View-only uploads: bytes held in memory under an unguessable id for at
@@ -198,11 +202,15 @@ class LocalFilesystemSource(Source):
     def __init__(self, root: Path) -> None:
         self._root = Path(root).resolve()
 
-    def read_bytes(self, ref: ScanRef) -> bytes:
-        candidate = self._candidate(ref)
-        resolved = candidate.resolve()
+    def path_of(self, ref: ScanRef) -> Path:
+        """The resolved path, checked to be under the root."""
+        resolved = self._candidate(ref).resolve()
         if not resolved.is_relative_to(self._root):
             raise InvalidScanPath(str(ref), str(resolved))
+        return resolved
+
+    def read_bytes(self, ref: ScanRef) -> bytes:
+        resolved = self.path_of(ref)
         if not resolved.is_file():
             raise ScanNotFound(str(ref))
         return resolved.read_bytes()
@@ -356,6 +364,11 @@ class SourceRegistry:
         if source is None:
             raise InvalidScanRef(str(ref))
         return source.read_bytes(ref)
+
+    def path_of(self, ref: ScanRef) -> Path | None:
+        """The file behind a ref, or None when it is no file."""
+        source = self._by_scheme.get(ref.scheme)
+        return source.path_of(ref) if source is not None else None
 
 
 def load_record(ref: str, registry: SourceRegistry) -> LoadedRecord:

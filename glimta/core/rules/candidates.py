@@ -32,7 +32,7 @@ from glimta.core.rules.model import (
     unknown,
 )
 from glimta.core.rules.overlap import PLAN_1_5_9_13, PLAN_1_6_11, plan_channel_24
-from glimta.core.scanner.phy_parser import PhyBands
+from glimta.core.models.phy import PhyBands
 
 BASIS_NONE = "none"
 CANDIDATE_BASES = (BASIS_ADAPTER, BASIS_NONE)

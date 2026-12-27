@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from glimta.core.detection_rate import ApDetection, DetectionRate, Uncomputable, detection_rate
@@ -504,6 +504,19 @@ def snapshot_aps(scans: list[ScanResult], snapshot_id: str) -> list[ApSummary] |
     return merge_snapshots([(result, _latest_network_per_bssid(scans), snapshot_id)])
 
 
+def merged_networks(scans: list[ScanResult], aps: list[ApSummary]) -> list[Network]:
+    """The table ``snapshot_aps`` made of ``scans``, as the networks the rules
+    and the payload read: one per row of ``aps``, in its order.
+
+    Everything that describes a network - width, security, generation, load,
+    the connected mark - is of the BSSID's latest appearance, the one the row
+    has its name, band and channel from, so the two never disagree. The signal
+    is the row's own: the mean over the scans the access point was heard in,
+    None for one that was listed and not heard once."""
+    latest = _latest_network_per_bssid(scans)
+    return [replace(latest[ap.bssid], signal_dbm=ap.mean_signal_dbm) for ap in aps]
+
+
 def _new_in_last_snapshot(aps: list[ApSummary]) -> int:
     """How many of ``aps`` first appeared in the most recently included
     snapshot - see ``AreaReport.new_in_last_snapshot``.
@@ -555,9 +568,12 @@ def _connection_key(connection: dict) -> tuple:
     identity (bssid) plus band/channel, not signal or anything measured.
     connected=False collapses every field to the same key regardless of
     what a stale reading happened to carry, so two "not connected" readings
-    never look different."""
+    never look different. A multi-link connection is the address of the
+    whole alone: which of its links are up is no other connection."""
     if not connection["connected"]:
         return (False,)
+    if connection.get("mld_address"):
+        return (True, connection["mld_address"])
     return (True, connection["bssid"], connection["band"], connection["channel"])
 
 
