@@ -18,7 +18,10 @@ upload).
   builds `apt/` and `rpm/` from every `.deb` and `.rpm` under the assets
   directory, signed with the key whose primary fingerprint is `FPR`. The
   repository is rebuilt from scratch on every run; nothing is kept between
-  runs except the signed rpm files (see below).
+  runs except the signed rpm files (see below). The apt side has an index for
+  `all`, which lists every package, and an empty one each for `amd64`, `arm64`
+  and `i386`; the `i386` one keeps `apt update` quiet on an amd64 machine that
+  also has i386 enabled. `APT_ARCHES` changes the list.
 - `verify_repo.sh TREE FPR` checks the tree with nothing but the public key
   it carries: the signatures of `InRelease`, `Release.gpg` and
   `repomd.xml.asc`, every checksum in the indices, and the signature of

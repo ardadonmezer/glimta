@@ -41,7 +41,7 @@ from typing import Callable
 from glimta import i18n
 from glimta.core import hedy_store
 from glimta.core.anonymise import Mapping, deanonymise, tokenise_addresses, tokenise_text
-from glimta.core.capability import MAX_SERIES_S, UnknownCard
+from glimta.core.capability import BLOCKED_REASONS, MAX_SERIES_S, UnknownCard
 from glimta.core.card_label import card_of, without_card_names
 from glimta.core.hedy_payload import (
     PayloadLeak,
@@ -73,6 +73,8 @@ from glimta.core.history_source import (
     load_record,
 )
 from glimta.core.license_client import KIND_PROMO, PLATFORM, ContractError, LicenseError
+from glimta.core.links import openable
+from glimta.core.logline import failure as described
 from glimta.core.recording import PLANNED_MAX, SESSION_META_NAME, BrokenSessionMeta, read_session_meta, scans_root
 from glimta.core.scan_schema import ScanRecordError, read_record
 from glimta.core.scanner.errors import ScanRefused
@@ -246,6 +248,8 @@ class Measurements:
     stop_series()                      -> AutoScanController.stop
     series_status()                    -> AutoScanController.status()["session"]
     live_session_id()                  -> the running auto-scan session's id, or None
+    block_is_remembered(interface)     -> whether what blocks a scan now is only what
+                                          the last scan met (ScanRoute.remembered)
     """
 
     scan: Callable
@@ -254,6 +258,7 @@ class Measurements:
     stop_series: Callable
     series_status: Callable
     live_session_id: Callable
+    block_is_remembered: Callable = lambda interface: False
 
 
 @dataclass
@@ -266,7 +271,8 @@ class Records:
     sites() / areas(site)      -> glimta.core.snapshots.list_sites / list_areas
     snapshots(site, area)      -> glimta.core.snapshots.list_snapshots (live id applied)
     walktests()                -> GET /api/walktests' list, every site
-    walktest_summary(id, site) -> GET /api/walktests/<id>'s body
+    walktest_summary(id, site) -> GET /api/walktests/<id>'s body; with ages=True, for
+                                  a data block, also how old the closing scans are
     scan_payload(result)       -> GET /api/scan's body for a scan
     area_report(site, area, snapshot) -> GET /api/snapshots/area's body, one snapshot
     places()                   -> glimta.core.snapshots.place_names: every stored
@@ -279,7 +285,7 @@ class Records:
     areas: Callable[[str], list]
     snapshots: Callable[[str, str], list]
     walktests: Callable[[], list]
-    walktest_summary: Callable[[str, str], dict]
+    walktest_summary: Callable[..., dict]
     scan_payload: Callable = None        # app.scan_payload: a scan as the pages draw it
     area_report: Callable = None         # (site, area, snapshot_id) -> AreaReport.to_dict()
     places: Callable[[], list] = None    # () -> [(site name or None, [area names])]
@@ -424,13 +430,32 @@ class HedyService:
             if tool != "new_measurement" or self._measurements is None:
                 raise HedyFailure("tool_unsupported", 400, _OUR_SIDE)
             measurement = self._capabilities_for(interface)["tools"]["new_measurement"]
+            scanned = False
             if not measurement.get("available"):
-                raise measurement_unavailable(measurement.get("reason"), card_named=interface is not None)
+                scanned = self._block_is_gone(measurement.get("reason"), interface)
+                if not scanned:
+                    raise measurement_unavailable(measurement.get("reason"), card_named=interface is not None)
+                measurement = self._capabilities_for(interface)["tools"]["new_measurement"]
             if params.get("mode") == "series":
                 if not measurement.get("series"):
                     raise measurement_unavailable(measurement.get("reason") or "failed")
                 return self._start_series(conversation, request_id, params, interface)
-            return self._measure_once(conversation, request_id, interface, client, token)
+            return self._measure_once(conversation, request_id, interface, client, token, scanned=scanned)
+
+    def _block_is_gone(self, reason: str | None, interface: str | None) -> bool:
+        """Before the refusal: a block the scanner only remembers from the
+        last scan is tried with one scan, for the user may have removed it
+        since. True: that scan went through (it is the measurement of a
+        single request). Any other reason - and a block the scanner has just
+        looked up - is refused without a scan, and so is a try that fails."""
+        if reason not in BLOCKED_REASONS or not self._measurements.block_is_remembered(interface):
+            return False
+        try:
+            self._measurements.scan(interface)
+        except Exception as exc:  # noqa: BLE001 - whatever it is, the measurement is still not possible
+            log.info("hedy: a scan is still blocked: %s", described(exc))
+            return False
+        return True
 
     def preview(self, conversation_id: str | None, text: str, attach: dict | None = None,
                 interface: str | None = None) -> dict:
@@ -476,7 +501,7 @@ class HedyService:
         try:
             return self._fit(build_request(conversation, capabilities, self._client_info()))
         except InvalidTurns as error:
-            log.error("hedy: the conversation breaks the turn grammar: %s", error)
+            log.error("hedy: the conversation breaks the turn grammar: %s", described(error))
             raise HedyFailure("invalid_turns", 500, _OUR_SIDE) from None
 
     def _send(self, conversation: Conversation, interface: str | None, client, token) -> Conversation:
@@ -518,8 +543,8 @@ class HedyService:
         through tokenise_text / tokenise_addresses when they are typed."""
         try:
             names = tuple(self._cards())
-        except Exception:  # noqa: BLE001 - a card list that cannot be read exempts no payload
-            log.warning("hedy: the card list could not be read", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - a card list that cannot be read exempts no payload
+            log.warning("hedy: the card list could not be read: %s", described(exc))
             names = ()
         for index, turn in enumerate(body.get("conversation", [])):
             data = turn.get("data") if isinstance(turn, dict) else None
@@ -534,20 +559,23 @@ class HedyService:
 
     # -- measurements (new_measurement) --
 
-    def _measure_once(self, conversation: Conversation, request_id: str, interface, client, token) -> Conversation:
+    def _measure_once(self, conversation: Conversation, request_id: str, interface, client, token,
+                      scanned: bool = False) -> Conversation:
         """One scan on the card, the Rescan path; then the tool turn is sent.
+        `scanned`: that scan has just been made (_block_is_gone).
         The polkit prompt dismissed is the user saying no (user_declined);
         any other scan failure is failed. Neither carries data."""
         turn: dict = {"role": "tool", "request_id": request_id}
         try:
-            self._measurements.scan(interface)
+            if not scanned:
+                self._measurements.scan(interface)
             data, source = self._attach({"kind": "live"}, conversation.mapping)
         except ScanRefused as error:
             turn["result"] = "user_declined" if error.by_user else "failed"
         except HedyFailure:
             turn["result"] = "failed"
-        except Exception:  # noqa: BLE001 - any scan failure is a failed measurement, not a 500
-            log.warning("hedy: the measurement scan failed", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - any scan failure is a failed measurement, not a 500
+            log.warning("hedy: the measurement scan failed: %s", described(exc))
             turn["result"] = "failed"
         else:
             turn["result"] = "completed"
@@ -631,8 +659,8 @@ class HedyService:
             # does recover() at the next start. Said in the log, not lost.
             log.warning("hedy: the finished measurement of conversation %s could not be recorded (%s); "
                         "stopping it, or restarting, completes it", conversation_id, failure.kind)
-        except Exception:  # noqa: BLE001 - a background step must not die silently
-            log.exception("hedy: a finished measurement could not be handled")
+        except Exception as exc:  # noqa: BLE001 - a background step must not die silently
+            log.error("hedy: a finished measurement could not be handled: %s", described(exc))
 
     def _complete(self, conversation: Conversation, request_id: str, outcome, send: bool,
                   error: dict | None = None) -> Conversation:
@@ -678,8 +706,8 @@ class HedyService:
         name = (conversation.measurement or {}).get("interface")
         try:
             return name if name in self._cards() else None
-        except Exception:  # noqa: BLE001 - as _card_token: "not known", not a failed turn
-            log.warning("hedy: the card list could not be read", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - as _card_token: "not known", not a failed turn
+            log.warning("hedy: the card list could not be read: %s", described(exc))
             return None
 
     def cancel(self, conversation_id: str) -> Conversation:
@@ -836,8 +864,8 @@ class HedyService:
             adapters = body["capabilities"]["adapters"]
             return without_card_names({a["card"]: {"interface": names[a["card"]], "bands": a.get("bands")}
                                        for a in adapters if isinstance(a, dict) and a.get("card") in names})
-        except Exception:  # noqa: BLE001 - a label is a nicety; the turn is not
-            log.warning("hedy: the card map could not be built", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - a label is a nicety; the turn is not
+            log.warning("hedy: the card map could not be built: %s", described(exc))
             return {}
 
     def _card_token(self, interface, written: Path | None = None) -> str | None:
@@ -856,8 +884,8 @@ class HedyService:
             if interface not in cards and written is not None:
                 interface = card_of(written, interface)
             return cards.get(interface)
-        except Exception:  # noqa: BLE001 - a card that cannot be named is "not known", not a failed turn
-            log.warning("hedy: the card list could not be read", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - a card that cannot be named is "not known", not a failed turn
+            log.warning("hedy: the card list could not be read: %s", described(exc))
             return None
 
     def _attach(self, attach: dict, mapping: Mapping) -> tuple[dict, dict]:
@@ -970,7 +998,7 @@ class HedyService:
     def _attach_walktest(self, attach: dict, mapping: Mapping) -> tuple[dict, dict]:
         site_id, walktest_id = (_record_id(attach.get(k)) for k in ("site_id", "walktest_id"))
         try:
-            summary = self._records.walktest_summary(walktest_id, site_id)
+            summary = self._records.walktest_summary(walktest_id, site_id, ages=True)
         except UnknownSite:
             raise _not_found() from None
         except BrokenWalktestMeta as error:
@@ -1024,9 +1052,9 @@ class HedyService:
             return  # a service built without records (tests): nothing stored to learn from
         try:
             places = self._records.places()
-        except Exception:  # noqa: BLE001 - whatever failed, a text that may hold a name is not sent
-            log.error("hedy: the stored site and area names could not be read; the turn was refused",
-                      exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - whatever failed, a text that may hold a name is not sent
+            log.error("hedy: the stored site and area names could not be read; the turn was refused: %s",
+                      described(exc))
             raise HedyFailure("payload_refused", 500, _OUR_SIDE) from None
         for site_name, area_names in places:
             for name in area_names:
@@ -1039,15 +1067,15 @@ class HedyService:
         try:
             return next((s.get("site_name") for s in self._records.sites()
                          if s.get("site_id") == site_id and not s.get("broken")), None)
-        except Exception:  # noqa: BLE001 - as _area_names: the record still attaches
-            log.warning("hedy: the name of site %s could not be read", site_id, exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - as _area_names: the record still attaches
+            log.warning("hedy: the name of a site could not be read: %s", described(exc))
             return None
 
     def _area_names(self, site_id: str) -> dict:
         try:
             return {a["area_id"]: a["area_name"] for a in self._records.areas(site_id) if not a.get("broken")}
-        except Exception:  # noqa: BLE001 - names are a nicety; the ids still attach
-            log.warning("hedy: the area names of site %s could not be read", site_id, exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - names are a nicety; the ids still attach
+            log.warning("hedy: the area names of a site could not be read: %s", described(exc))
             return {}
 
     # -- what can be attached --
@@ -1402,6 +1430,15 @@ def _card(data, source: dict | None, mapping: Mapping, nameless: dict[str, str])
     return card
 
 
+def _source(source_id: str, details) -> dict:
+    """One source of an answer for the page. An address that may not be
+    opened (glimta.core.links) is left out; the title stays."""
+    details = details if isinstance(details, dict) else {}
+    url = details.get("url")
+    return {"id": source_id, "title": details.get("title"), "publisher": details.get("publisher"),
+            "url": url if openable(url) else None}
+
+
 def _answer_items(items, sources: dict, labeller: Labeller, cards: dict | None = None) -> list[dict]:
     out = []
     for item in items if isinstance(items, list) else []:
@@ -1413,9 +1450,7 @@ def _answer_items(items, sources: dict, labeller: Labeller, cards: dict | None =
             "text": labeller.joined(segments),
             "segments": segments,
             "label": item.get("label"),
-            "sources": [{"id": i, "title": (sources.get(i) or {}).get("title"),
-                         "publisher": (sources.get(i) or {}).get("publisher"),
-                         "url": (sources.get(i) or {}).get("url")} for i in ids if isinstance(i, str)],
+            "sources": [_source(i, sources.get(i)) for i in ids if isinstance(i, str)],
         })
     return out
 

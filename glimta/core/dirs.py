@@ -29,7 +29,9 @@ RECORDS; ``license.json``, ``intro.json`` and ``hedy\\`` under PRIVATE.
 
 Derived on every call, never cached, and asking creates nothing: a
 directory is made by whoever writes into it, when it has something to
-write (recording.py, snapshots.py, hedy_store.py, securefile.py).
+write, through ``securefile.make_dir`` (recording.py, snapshots.py,
+walktests.py, intro.py) or ``securefile.write_private`` (hedy_store.py,
+license_state.py): for the owner only.
 """
 
 from __future__ import annotations
@@ -40,6 +42,7 @@ import sys
 from pathlib import Path, PureWindowsPath
 
 from glimta.core import xdg
+from glimta.core.windll import system_dll
 
 log = logging.getLogger(__name__)
 
@@ -88,7 +91,7 @@ def _known_folder(folder_id: str) -> Path | None:
         _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD), ("Data3", wintypes.WORD),
                     ("Data4", ctypes.c_ubyte * 8)]
 
-    shell32, ole32 = ctypes.WinDLL("shell32"), ctypes.WinDLL("ole32")
+    shell32, ole32 = system_dll("shell32"), system_dll("ole32")
     shell32.SHGetKnownFolderPath.argtypes = (ctypes.POINTER(GUID), wintypes.DWORD, wintypes.HANDLE,
                                              ctypes.POINTER(ctypes.c_wchar_p))
     shell32.SHGetKnownFolderPath.restype = ctypes.c_long
@@ -122,8 +125,8 @@ def _override(name: str) -> Path | None:
 def _known_or_fallback(folder_id: str, label: str, fallback: Path) -> Path:
     """The known folder, or - when Windows reports none - ``fallback``, the
     folder's default location under the profile, with a warning in the log.
-    Not a silent guess: the log names the folder and where Glimta went
-    instead. Refusing to run would take the whole program down over a
+    Not a silent guess: the log names the folder that was not reported (not
+    where it is: that path holds the user's name). Refusing to run would take the whole program down over a
     location; the default location is where Windows itself puts the folder
     unless it was moved, and a moved folder is reported, so this branch is
     taken only when the shell cannot answer at all."""
@@ -132,7 +135,7 @@ def _known_or_fallback(folder_id: str, label: str, fallback: Path) -> Path:
         return folder
     if folder_id not in _warned:
         _warned.add(folder_id)
-        log.warning("Windows reported no %s folder; using %s", label, fallback)
+        log.warning("Windows reported no %s folder; using its default place", label)
     return fallback
 
 
@@ -171,6 +174,41 @@ def private_root() -> Path:
         return override
     local = _known_or_fallback(FOLDERID_LOCAL_APP_DATA, "LocalAppData", _local_app_data_fallback())
     return local / WINDOWS_DIRNAME
+
+
+def given_by() -> tuple[str, str]:
+    """The variables that move the data and the config directory here."""
+    return (RECORDS_ENV, PRIVATE_ENV) if is_windows() else (xdg.DATA_ENV, xdg.CONFIG_ENV)
+
+
+def is_given(name: str) -> bool:
+    """Whether one of given_by()'s variables holds a value that counts: an
+    empty or a relative one is ignored, by the functions above too."""
+    if is_windows():
+        return _override(name) is not None
+    return os.path.isabs(os.environ.get(name, ""))
+
+
+def default_places(home: Path) -> list[Path]:
+    """Every place a Glimta of the user with this home keeps files in when no
+    variable says otherwise; whether a variable does is not asked.
+
+    Linux: the two default XDG homes as a whole, and Glimta's folders in them,
+    each of which can be a link to somewhere else. Windows: Glimta's folders
+    alone - the temporary directory is in LocalAppData - under the folders
+    Windows reports and under the usual ones."""
+    if is_windows():
+        # Asked without the warning of _known_or_fallback: nothing is kept there now.
+        documents = (_known_folder(FOLDERID_DOCUMENTS), home / "Documents")
+        local = (_known_folder(FOLDERID_LOCAL_APP_DATA), _local_app_data_fallback(), home / "AppData" / "Local")
+        records = [parent / WINDOWS_DIRNAME for parent in documents if parent is not None]
+        private = [parent / WINDOWS_DIRNAME for parent in local if parent is not None]
+        homes = []
+    else:
+        homes = [home / ".local" / "share", home / ".config"]
+        records, private = [homes[0] / _XDG_DIRNAME], [homes[1] / _XDG_DIRNAME]
+    return [*homes, *(root / name for root in records for name in ("", SCANS_DIRNAME, SITES_DIRNAME, HEDY_DIRNAME)),
+            *(root / name for root in private for name in ("", HEDY_DIRNAME, LICENSE_FILENAME, INTRO_FILENAME))]
 
 
 def scans_dir() -> Path:

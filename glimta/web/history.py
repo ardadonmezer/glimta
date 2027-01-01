@@ -174,7 +174,7 @@ class RssiHistory:
                 elif scan.started < newest:
                     scan.ended = scan.seen   # followed by another: no more will be told of it
             if window is not None and known is None and not any(
-                    scan.card == card and scan.started == newest for scan in self._reported):
+                    reported.card == card and reported.started == newest for reported in self._reported):
                 self._reported.append(ReportedScan(started=newest, ended=window[1], card=card, seen=now))
             cutoff = now - self.window_seconds
             self._reported = deque((s for s in self._reported if s.known_end >= cutoff), maxlen=MAX_SAMPLES)

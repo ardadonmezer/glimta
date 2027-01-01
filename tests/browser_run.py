@@ -88,6 +88,11 @@ QUIET = ("--disable-background-networking", "--disable-component-update", "--dis
 #: (--blink-settings=prefersReducedMotion).
 REDUCE = "--force-prefers-reduced-motion"
 
+#: How a page says which encoding it is in. Without it the browser guesses
+#: from the text, and the guess can change with any sentence or style rule
+#: the page carries: Edge on Windows read two UTF-8 test pages as cp1252.
+_CHARSET = re.compile(r"<meta\s+charset=[\"']?utf-8\b", re.I)
+
 
 def _motion(args) -> str:
     return f"--blink-settings=prefersReducedMotion={'true' if REDUCE in args else 'false'}"
@@ -153,11 +158,19 @@ def _test_tmp() -> Path:
     return Path(base) if base else Path(tempfile.gettempdir())
 
 
-def launch(url: str | None = None, *, page_html: str | None = None, args=(), budget: int = 5000,
+def launch(url: str | None = None, *, page_html: str | None = None, args=(), budget: int | None = 5000,
            timeout: float = 90, env=None) -> subprocess.CompletedProcess:
     """One headless launch with --dump-dom: `url`, or `page_html` written to
-    a file:// page. Skips the test when no browser is installed. Returns the
-    finished process (stdout is the DOM, stderr the browser's log)."""
+    a file:// page. Such a page has no server to name its encoding, so one
+    with a character outside ASCII must say it itself, in its first 1024
+    bytes, where a browser looks for it. `budget` is virtual time, which
+    stands still while a request is open; None is the real clock, and the DOM
+    is then the one at the page's load event. Skips the test when no browser is
+    installed. Returns the finished process (stdout is the DOM, stderr the
+    browser's log)."""
+    if page_html is not None and not page_html.isascii():
+        head = page_html.encode("utf-8")[:1024].decode("utf-8", "ignore")
+        assert _CHARSET.search(head), "a test page with text outside ASCII must declare <meta charset=utf-8>"
     found = browser()
     if not found:
         pytest.skip("no headless browser found (chromium, chrome or edge)")
@@ -176,7 +189,8 @@ def launch(url: str | None = None, *, page_html: str | None = None, args=(), bud
             url = f"file://{page}"
         done = subprocess.run(
             [found, "--headless", "--no-sandbox", "--disable-gpu", *QUIET, *args, _motion(args),
-             f"--user-data-dir={work / 'profile'}", f"--virtual-time-budget={budget}", "--dump-dom", url],
+             f"--user-data-dir={work / 'profile'}",
+             *(() if budget is None else (f"--virtual-time-budget={budget}",)), "--dump-dom", url],
             capture_output=True, timeout=timeout,
             env={**browser_env(env), "TMPDIR": str(tmp), "TEMP": str(tmp), "TMP": str(tmp)},
         )

@@ -151,7 +151,7 @@ def render(src: str, steps: str, budget: int = 15000, app=None, width: int = 140
     def harness() -> HTMLResponse:
         return HTMLResponse(HARNESS % {"src": src, "steps": steps, "serialiser": SERIALISER, "width": width})
 
-    with serving(app) as base:
+    with serving(app, framed=True) as base:
         dom = _dump(base + path, budget)
     m = re.search(r'<pre id="o">(.*?)</pre>', dom, re.S)
     assert m, dom[:500]

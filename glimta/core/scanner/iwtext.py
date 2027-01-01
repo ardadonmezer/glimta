@@ -16,7 +16,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from types import MappingProxyType
 
-from glimta.core.logline import one_line
+from glimta.core.logline import failure
 from glimta.core.models import ScanResult
 from glimta.core.models.interface import WirelessInterface
 from glimta.core.models.link import Link
@@ -44,8 +44,10 @@ _DETAIL_MAX = 200
 def parsed(parser, text, source: str, *, log_failure: bool = True):
     """``parser(text)``, with a failure of the parser itself turned into a
     scan failure (IwOutputUnreadable) and logged as one ERROR line without
-    a traceback: "the output of <source> could not be read: <class>: <its
-    text>", the exception's text folded to one line and bounded (one_line).
+    a traceback: "the output of iw could not be read: <class> at <where in
+    the program>" (logline.failure). The text of the exception, which can
+    quote a stranger's beacon, and ``source``, which can hold a card's name
+    or a path, stay out of the log; both are in the error that is raised.
 
     The parsers are written never to raise - unreadable input is unknown,
     not an error - but a parser is a few hundred lines of regular
@@ -68,7 +70,7 @@ def parsed(parser, text, source: str, *, log_failure: bool = True):
     except Exception as exc:
         detail = f"{type(exc).__name__}: {exc}"
         if log_failure:
-            log.error("the output of %s could not be read: %s", source, one_line(detail))
+            log.error("the output of iw could not be read: %s", failure(exc))
         if len(detail) > _DETAIL_MAX:
             detail = detail[:_DETAIL_MAX] + "..."
         raise IwOutputUnreadable(source, detail) from exc
@@ -249,8 +251,9 @@ class IwTextScanner(Scanner):
         Measured on kernel 7.0 with iw 6.17: an associated iwlwifi
         card's `iw dev` block had type and channel but no ssid line, while
         `iw dev <if> link` said connected - so the card read as not
-        connected (WirelessInterface.connected is "ssid is not None"). The
-        rule stays; the name is taken from where the kernel does print it.
+        connected. The name is taken from where the kernel does print it,
+        and a link without a name (a network that hides it) is a connection
+        too (WirelessInterface.associated).
 
         - Asked only of a card whose type is "managed", that has no ssid,
           that has a channel or a multi-link block, and that is not known to be down
@@ -263,12 +266,12 @@ class IwTextScanner(Scanner):
           not connected, as `iw dev` says, with no command and no record.
           A multi-link connection has no channel line of the card's own: its
           "MLD with links:" block, printed for an association, stands in.
-        - Written only when the reading is connected, has a name, and
+        - Written only when the reading is connected and
           names this card itself ("(on <if>)"): a recording that belongs to
           another card - the mock answers every card with its one link
           recording - is not this card's connection.
-        - Best effort: a ScannerError leaves the card as it was, not
-          connected, the same as before this was asked - with one DEBUG
+        - Best effort: a ScannerError leaves the card without a name and
+          says so (link_unread), which is not "not connected" - with one DEBUG
           line, never a WARNING (/api/link lists the cards on every poll).
           Any other exception passes through.
         """
@@ -280,13 +283,15 @@ class IwTextScanner(Scanner):
             try:
                 link = self.read_link(iface.name)
             except ScannerError as exc:
+                iface.link_unread = True
                 detail = " ".join(str(exc).splitlines())
                 if len(detail) > _DETAIL_MAX:
                     detail = detail[:_DETAIL_MAX] + "..."
                 log.debug("the link of %s could not be read for its network name: %s",
                           iface.name, detail)
                 continue
-            if link.connected and link.ssid is not None and link.interface == iface.name:
+            if link.connected and link.interface == iface.name:
+                iface.associated = True
                 iface.ssid = link.ssid
 
     def read_link(self, interface: str) -> Link:

@@ -11,6 +11,7 @@ also means anyone who saves the output of /api/scan can see it was mock data.
 
 from __future__ import annotations
 
+import functools
 import html
 import inspect
 import json
@@ -18,6 +19,7 @@ import logging
 import os
 import threading
 import time
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime
@@ -26,26 +28,50 @@ from pathlib import Path
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
 from glimta import i18n, messages
 from glimta.i18n import t
 from glimta.version import version
 from glimta.core import intro
+from glimta.core.anonymise import source_kind
 from glimta.core.dirs import display_dir
-from glimta.core.capability import UnknownCard, build_capabilities, card_tokens, failed_capabilities
-from glimta.core import export
-from glimta.core.hedy_payload import build_scan_payload, scan_card_phy
+from glimta.core.capability import UnknownCard, build_capabilities, card_tokens, failed_capabilities, known_block
+from glimta.core import export, jsontext, securefile
+from glimta.core.hedy_payload import build_scan_payload, scan_card_phy, scans_by_freshness
 from glimta.core.license import LicenseChecker
-from glimta.core.logline import one_line as _one_line
+from glimta.core.logline import failure, kind_of, own_name
+from glimta.core.own_dirs import require_own_dirs
 from glimta.core.history_source import (
+    HistoryError,
     InvalidScanPath,
     InvalidScanRef,
     LocalFilesystemSource,
     ScanNotFound,
+    ScanRef,
     SourceRegistry,
     UploadedBytesSource,
     load_record,
 )
+from glimta.core.package import (
+    RUNNING as PACKAGE_RUNNING,
+    Package,
+    PackageRefused,
+    session_package,
+    snapshot_package,
+    walktest_package,
+)
+from glimta.core.package_items import OpenedPackage, PackageItem, opened
+from glimta.core.package_walktest import walktest_body
+from glimta.core.package_reader import (
+    DAMAGED as PACKAGE_DAMAGED,
+    FILE_TOO_LARGE as PACKAGE_FILE_TOO_LARGE,
+    MAX_PACKAGE_BYTES,
+    PackageUnreadable,
+    is_zip,
+    read_package,
+)
+from glimta.core.package_store import BrokenPackagedRecord, PackageStore, PackageStoreFull
 from glimta.core.recording import (
     FORMATS,
     IMPORTED_DIRNAME,
@@ -66,6 +92,7 @@ from glimta.core.snapshot_capture import scan_with_retries
 from glimta.core.snapshots import (
     AREAS_DIRNAME,
     DEFAULT_SITE_ID,
+    SITE_META_NAME,
     SNAPSHOTS_DIRNAME,
     BrokenSnapshotMeta,
     ConnectionSnapshot,
@@ -83,8 +110,10 @@ from glimta.core.snapshots import (
     read_snapshot_meta,
     rename_area,
     rename_site,
+    safe_child,
     sites_root,
     slugify_name,
+    snapshot_path,
 )
 from glimta.core import walktest_report
 from glimta.core.walktests import (
@@ -103,6 +132,7 @@ from glimta.core.walktests import (
     walktests_dir,
 )
 from glimta.core.walktests import SAMPLES_NAME
+from glimta.core.scan_import import AnonymisedExport, BeyondImportBounds, check_scan
 from glimta.core.scan_schema import (
     InvalidScanRecord,
     ScanRecordError,
@@ -119,6 +149,7 @@ from glimta.core.scanner.base import NO_ROUTE, ScanRoute, Scanner
 from glimta.core.scanner.errors import (
     AmbiguousInterface,
     AmbiguousLinkInterface,
+    LinkInterfaceUnread,
     NoInterfaceFound,
     NoWirelessHardware,
     ScanBusy,
@@ -129,6 +160,7 @@ from glimta.core.scanner.errors import (
 from glimta.core.scanner.selection import scannable
 from glimta.core import scan_age, spectrum
 from glimta.web import chart, freshness
+from glimta.web.answer_headers import AnswerHeaders, server_error
 from glimta.web.autoscan import (
     INTERVALS_MINUTES,
     AutoScanBusy,
@@ -138,14 +170,16 @@ from glimta.web.autoscan import (
     TurnResult,
 )
 from glimta.web.history import RssiHistory
-from glimta.web.cross_site import SameOriginWrites
+from glimta.web.cross_site import SameOriginWrites, opened_by_another_site
 from glimta.web.host_check import LocalHostOnly
+from glimta.web.kept_package import KeptPackage
 from glimta.web.local_only import LocalOnlyActions
 from glimta.web import hedy_api, license_api
 from glimta.web.hedy_service import HedyService, Measurements, Records, measurement_unavailable
 from glimta.web.license_service import CurrentLicense, LicenseService
 from glimta.core.run_state import INTERRUPTED, displayed_status
-from glimta.web.run_errors import ScanInProgress, StorageFailed
+from glimta.web.request_body import RequestBodies
+from glimta.web.run_errors import ScanInProgress, StorageFailed, classify
 from glimta.web.scan_activity import ScanActivity
 from glimta.web.snapshot_runner import (
     PLANNED_SCANS,
@@ -197,19 +231,23 @@ class NothingToSend(Exception):
 IMPORT_MAX_BYTES = 20 * 1024 * 1024
 
 
-async def _bounded_body(request: Request, limit: int) -> bytes:
-    """The request body, or ImportRejected once it is larger than `limit` -
-    told by Content-Length before reading, and counted while reading, since
-    a chunked body carries no length."""
-    declared = request.headers.get("content-length")
-    if declared is not None and declared.isdigit() and int(declared) > limit:
-        raise ImportRejected()
-    chunks, size = [], 0
+async def _opened_file(request: Request) -> bytes:
+    """The file in the request's body. One that is too large is refused - told
+    by Content-Length before reading, and counted while reading, since a
+    chunked body carries no length: a zip past MAX_PACKAGE_BYTES as a package,
+    anything else past IMPORT_MAX_BYTES as a file that is no scan."""
+    declared = request.headers.get("content-length", "")
+    length = int(declared) if declared.isdigit() else 0
+    chunks, size, start = [], 0, b""
     async for chunk in request.stream():
         size += len(chunk)
-        if size > limit:
-            raise ImportRejected()
         chunks.append(chunk)
+        if len(start) < 4:
+            start = b"".join(chunks)[:4]
+            if len(start) < 4:
+                continue
+        if max(size, length) > (MAX_PACKAGE_BYTES if is_zip(start) else IMPORT_MAX_BYTES):
+            raise PackageUnreadable(PACKAGE_FILE_TOO_LARGE) if is_zip(start) else ImportRejected()
     return b"".join(chunks)
 
 
@@ -233,12 +271,14 @@ class ImportRejected(Exception):
     `params` fill its placeholders; the handler looks the sentence up, so
     the reason reaches the page in the page's language - the same split
     AreaNameRejected makes, with the key chosen at the raise site because
-    six reasons would otherwise be six classes. The reasons: not JSON (so
-    probably a CSV, which is a lossy export not an exchange format), an
-    anonymised payload (share-only, no schema_version / scanned_at /
+    six reasons would otherwise be six classes. The reasons: neither a scan
+    file nor a package (a CSV, say), an anonymised payload (share-only, no schema_version / scanned_at /
     interface), a schema version this build does not read, simply not a
     Glimta scan, or a scan that contradicts itself. The sentences were once typed here in English and stayed
     English on a page in any other language; they now come from the locale.
+
+    A file that is too large has no reason of its own: what is in it is not
+    looked at.
 
     `text` is for the one refusal nobody translates: a `mode` that is
     neither import nor view, a programming error on the caller's side.
@@ -260,6 +300,8 @@ class ImportRejected(Exception):
 #: X/N reads smaller than expected. Shared by both - a name is a name, the
 #: same three checks apply regardless of what it names.
 MAX_NAME_LENGTH = 80
+#: A site's description: no field of the page types one, the API takes it.
+MAX_DESCRIPTION_LENGTH = 1000
 
 #: `POST /api/walktests/run`'s own area_ids bound: at least
 #: one area, at most ten. Not enforced by WalkTestController.start() itself
@@ -471,6 +513,32 @@ def scan_route_of(scanner, interface: str | None) -> ScanRoute:
     return NO_ROUTE if probe is None else probe(interface)
 
 
+def block_behind(scanner, error: BaseException, card: str | None) -> str | None:
+    """The sentence for what kept `card` from being read (block_reason_behind)."""
+    return messages.describe_block(block_reason_behind(scanner, error, card))
+
+
+def block_reason_behind(scanner, error: BaseException, card: str | None) -> str | None:
+    """What kept `card` from being read, asked of the scanner
+    after `error`: its route names a block the capability object's table knows.
+    None - the failure keeps its own words - for a failure that names its
+    cause itself, for no block or one the table does not know, and when the
+    question fails; and for one that is not the scanner's. `card` None: no
+    card was named, and none is guessed."""
+    if not isinstance(error, ScannerError) or not messages.names_no_cause(error):
+        return None
+    try:
+        return known_block(blocked_by=scan_route_of(scanner, card).blocked_by)
+    except Exception as exc:  # noqa: BLE001 - the failure already in hand is the one to report
+        log.debug("what blocks the card could not be asked: %s", failure(exc))
+        return None
+
+
+def _named_block(error: ScannerError) -> str | None:
+    """The block a failure names itself, or None."""
+    return error.reason_id if messages.describe_block(error.reason_id) is not None else None
+
+
 def permission_flow_of(scanner):
     """The scanner's permission flow (Scanner.permission_flow), or None: for
     a scanner that has none, and for a plain object standing in for a
@@ -606,7 +674,7 @@ class LinkService:
         # choice never decides what this view reads.
         self.scan_service = scan_service
 
-    def link(self, requested: str | None = None) -> tuple[Link, AmbiguousLinkInterface | None]:
+    def link(self, requested: str | None = None) -> tuple[Link, AmbiguousLinkInterface | LinkInterfaceUnread | None]:
         """The current link, or the reason there is no single answer.
 
         Ambiguity is NOT an error here. The link view needs no root and must not
@@ -615,7 +683,10 @@ class LinkService:
         """
         try:
             result = self.scanner.link(requested or self.interface)
-        except AmbiguousLinkInterface as exc:
+        except (AmbiguousLinkInterface, LinkInterfaceUnread) as exc:
+            # Or no card is known to be connected and one could not be read:
+            # nothing was measured either, for the same three reasons.
+            #
             # No sample is recorded. A sample that is not connected means
             # "measured, and there was no connection" - it draws a dropout mark. Here there IS a
             # connection; we just cannot say which one, and marking that as a
@@ -662,7 +733,7 @@ class LinkService:
     def interface_note(
         self,
         link_interface: str | None,
-        ambiguity: AmbiguousLinkInterface | None = None,
+        ambiguity: AmbiguousLinkInterface | LinkInterfaceUnread | None = None,
         requested: str | None = None,
     ) -> dict:
         """Which interface each view reads, how that was decided, and why.
@@ -691,7 +762,9 @@ class LinkService:
         candidates = scannable(listed)
         connected = [i for i in candidates if i.connected]
 
-        if ambiguity is not None:
+        if isinstance(ambiguity, LinkInterfaceUnread):
+            choice = "unread"
+        elif ambiguity is not None:
             choice = "ambiguous"
         elif self.interface is not None or requested:
             choice = "explicit"
@@ -733,7 +806,7 @@ def connection_record(link: Link) -> ConnectionSnapshot:
 def link_payload(
     result: Link,
     service: LinkService,
-    ambiguity: AmbiguousLinkInterface | None = None,
+    ambiguity: AmbiguousLinkInterface | LinkInterfaceUnread | None = None,
     requested: str | None = None,
 ) -> dict:
     """The link reading and its history.
@@ -780,7 +853,8 @@ def _script_json(data) -> str:
 HTML_ROOT_TAG = '<html lang="en">'
 
 
-def render_page(template: str, *, header_intro: bool = False, splash: bool = False) -> str:
+def render_page(template: str, *, header_intro: bool = False, splash: bool = False,
+                scan_on_open: bool = True) -> str:
     """The page with its locale injected, and what the server decided about
     this one page load.
 
@@ -794,13 +868,17 @@ def render_page(template: str, *, header_intro: bool = False, splash: bool = Fal
     the per-load decisions. ``header_intro`` spins the header's logo once,
     ``splash`` plays the full-page opening; both only ever on the first
     page this process serves (``FirstPage``, ``core.intro.first_page``),
-    and never both at once. Both go through ``_script_json`` so no value
-    can end the block.
+    and never both at once. ``scan_on_open`` is there, as
+    false, only on a page that another website opened: Live then waits for
+    its Rescan button. All go
+    through ``_script_json`` so no value can end the block.
     """
     translator = i18n.current()
     payload = {"lang": translator.lang, "messages": translator.messages or translator.fallback}
     script = f"<script>window.__GLIMTA_I18N__ = {_script_json(payload)};</script>"
     decisions = {"header_intro": bool(header_intro), "splash": bool(splash)}
+    if not scan_on_open:
+        decisions["scan_on_open"] = False
     boot = f"<script>window.__GLIMTA_BOOT__ = {_script_json(decisions)};</script>"
     root = f'<html lang="{html.escape(translator.lang, quote=True)}">'
     return (
@@ -841,16 +919,120 @@ def _download(content: str, media_type: str, filename: str) -> Response:
     )
 
 
-def ages_payload(result: ScanResult) -> dict:
+#: The sentence for each code a refused package can have; the page shows the
+#: answer's own. record_invalid has two, as on the two pages: one of a session's
+#: record - and of a walk-test's -, one of a snapshot's scan file. A code without a sentence gets the
+#: general one, as a session that was saved without JSON files does.
+_ANY_PACKAGE_REFUSALS = {
+    "package_too_large": "web.package_too_large",
+    "record_running": "web.package_record_running",
+    "no_readable_scan": "web.package_no_readable_scan",
+    "record_missing": "web.record_missing",
+    "record_unreadable": "web.record_unreadable",
+    "record_not_json": "web.record_not_json",
+    "record_schema": "web.record_schema",
+    "record_missing_field": "web.record_missing_field",
+}
+_SESSION_PACKAGE_REFUSALS = {**_ANY_PACKAGE_REFUSALS, "record_invalid": "web.record_invalid"}
+_SNAPSHOT_PACKAGE_REFUSALS = {
+    **_ANY_PACKAGE_REFUSALS,
+    "record_invalid": "web.snapshots_excluded_record_invalid",
+    "no_json": "web.snapshots_excluded_no_json",
+    "file_missing": "web.snapshots_excluded_file_missing",
+    "file_unreadable": "web.snapshots_excluded_file_unreadable",
+    "file_not_json": "web.snapshots_excluded_file_not_json",
+    "schema_unsupported": "web.snapshots_excluded_schema",
+    "interrupted": "web.snapshots_excluded_interrupted",
+}
+_SNAPSHOT_PACKAGE_PATH = "/api/snapshots/package"
+
+#: The sentence for each code a package is not opened with, or an item of one
+#: is left out with (package_reader.REFUSALS, ITEM_LEFT_OUT).
+_OPEN_PACKAGE_REFUSALS = {
+    "package_file_too_large": "web.package_open_too_large",
+    "package_over_limit": "web.package_open_too_large",
+    "package_not_json": "api.import_rejected",
+    "package_not_a_package": "api.import_rejected",
+    "package_damaged": "web.package_open_damaged",
+    "package_files_differ": "web.package_open_damaged",
+    "package_manifest_invalid": "web.package_open_damaged",
+    "package_encrypted": "web.package_open_encrypted",
+    "package_entry_not_allowed": "web.package_open_entry",
+    "package_from_newer_version": "web.package_open_newer",
+    "package_kind_unknown": "web.package_open_kind",
+    "package_no_readable_scan": "web.package_no_readable_scan",
+}
+#: The codes of a file that is no package at all: the reason beside the
+#: sentence, as for a file that is neither JSON nor a zip.
+_NO_PACKAGE = frozenset({"package_not_json", "package_not_a_package"})
+
+
+class PackageNotStored(Exception):
+    """A package that says it is masked is looked at and never stored; `key`
+    is the sentence for it."""
+
+    def __init__(self, key: str) -> None:
+        self.key = key
+        super().__init__(key)
+
+
+def _package_notes(package: OpenedPackage) -> list[str]:
+    """What has to be said of a package as a whole: that it is masked, how many
+    items of it are left out, and each reason for that once. A package that
+    says it is masked while an address in it is none of the made-up ones was
+    not made correctly; that is said then, and not that its names are
+    masked."""
+    left_out = len(package.left_out)
+    notes, codes = [], list(package.left_out)
+    if package.masked:
+        notes.append(t("web.package_masked"))
+    elif package.says_masked:
+        codes.insert(0, PACKAGE_DAMAGED)
+    if left_out:
+        notes.append(t("web.package_records_left_out", count=left_out, total=len(package.items) + left_out))
+    return notes + [t(_OPEN_PACKAGE_REFUSALS[code]) for code in dict.fromkeys(codes)]
+
+
+def _whole_payload(item: PackageItem, ref: str, samples: Callable, scan: Callable) -> dict:
+    """All that is known of an item. A walk-test's ``walktest`` is what its
+    page is drawn from (package_walktest.walktest_body)."""
+    said = _item_payload(item, ref, whole=True)
+    if item.walktest is not None:
+        said["walktest"] = walktest_body(item, samples, scan)
+    return said
+
+
+def _item_payload(item: PackageItem, ref: str, *, whole: bool) -> dict:
+    """An item as the page shows it: its line in a list, or all of it."""
+    left_out = len(item.left_out)
+    return {
+        "ref": ref, **item.summary(), **(item.to_dict() if whole else {}),
+        "notes": [t("web.package_scans_left_out", count=left_out, total=item.total)] if left_out else [],
+    }
+
+
+def _package_response(package: Package) -> Response:
+    return Response(
+        content=package.data,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{package.filename}"', "Cache-Control": "no-store"},
+    )
+
+
+def ages_payload(result: ScanResult, *, of_delivery: bool = False) -> dict:
     """What the page writes about how old a scan's entries are, all of it
     decided by glimta.core.scan_age: `entries` holds one item per network, in
     the order of `networks` - the age as it is written (`unit`, `count`) and
     whether the entry is old, or null for an unknown age; `mostly_old` is the
     verdict on the whole scan, and `old_after` the threshold, written the same
-    way."""
+    way.
+
+    `of_delivery` (scan_age.is_delivery): the times are not of the hearing, so
+    every age is unknown. The verdict stands: what was handed over long before
+    the scan was read was heard no later."""
     return {
         "entries": [
-            None if age is None else {**age._asdict(), "old": scan_age.is_old(network)}
+            None if age is None or of_delivery else {**age._asdict(), "old": scan_age.is_old(network)}
             for network in result.networks
             for age in (scan_age.written_age(network.age_s),)
         ],
@@ -871,7 +1053,7 @@ def elements_payload(result: ScanResult) -> list[dict | None]:
     ]
 
 
-def scan_payload(result: ScanResult) -> dict:
+def scan_payload(result: ScanResult, *, of_delivery: bool = False) -> dict:
     """The CLI's JSON output plus the spectrum geometry.
 
     The `networks` field is what glimta-scan --json produces, but for what only
@@ -882,7 +1064,7 @@ def scan_payload(result: ScanResult) -> dict:
     mixed up.
     """
     data = result.to_dict()
-    data["ages"] = ages_payload(result)
+    data["ages"] = ages_payload(result, of_delivery=of_delivery)
     data["elements"] = elements_payload(result)
     spans = spectrum.spans(result.networks)
     axes = {panel: spectrum.axis_for(spans, panel) for panel in spectrum.PANELS}
@@ -1011,25 +1193,38 @@ class WalktestRunCommand(BaseModel):
     capture_mode: str | None = None
 
 
-def _validate_import(raw: bytes) -> None:
-    """Raise ``ImportRejected`` unless ``raw`` is a readable schema-current scan.
-
-    Nothing is returned - the bytes are stored / copied verbatim so a
-    round-trip is exact. This only decides accept vs reject, and with what
-    reason for the person.
-    """
+def _read_file(raw: bytes, *, kept: bool) -> bytes | OpenedPackage:
+    """What a file somebody opened is: a scan (_validate_import) or a package,
+    told apart by what is in it and never by its name. A package is a zip, or
+    a JSON object that says its ``kind`` and is no scan record. Raises
+    ImportRejected or PackageUnreadable."""
+    if is_zip(raw):
+        return opened(read_package(raw))
     try:
-        data = json.loads(raw)
+        data = jsontext.loads(raw)
     except ValueError:
         raise ImportRejected("api.import_not_json") from None
-    if (
-        isinstance(data, dict)
-        and "payload_version" in data
-        and "schema_version" not in data
-    ):
-        raise ImportRejected("api.import_anonymised", payload_version=data.get("payload_version"))
+    if isinstance(data, dict) and "kind" in data and "schema_version" not in data:
+        del data  # not beside what the reader makes of the same bytes
+        return opened(read_package(raw))
+    return _validate_import(raw, data, kept=kept)
+
+
+def _validate_import(raw: bytes, data: object, *, kept: bool) -> bytes:
+    """What an accepted file is held as; ``ImportRejected``, with what reason
+    there is for the person, unless ``raw`` - ``data`` as a value - is a
+    readable schema-current scan.
+
+    A file that is `kept` is stored byte for byte, so that a round-trip is
+    exact, and one with a text beyond its bound is refused: stored, it would
+    bring the whole text back at every reading. One that is only looked at is
+    accepted with such a text unknown where its field is optional, and held
+    without it (scan_schema.without_long_texts).
+    """
     try:
-        read_record(data)
+        checked = check_scan(data, kept=kept)
+    except AnonymisedExport as exc:
+        raise ImportRejected("api.import_anonymised", payload_version=exc.payload_version) from exc
     except UnsupportedSchemaVersion as exc:
         raise ImportRejected("api.import_schema_unreleased", version=exc.version) from exc
     except SchemaFromNewerGlimta as exc:
@@ -1039,6 +1234,10 @@ def _validate_import(raw: bytes) -> None:
             named = dict.fromkeys(found.field for found in exc.contradictions)
             raise ImportRejected("api.import_contradiction", count=len(named), field=", ".join(named)) from exc
         raise ImportRejected("api.import_not_a_scan", problems="; ".join(exc.problems)) from exc
+    except BeyondImportBounds as exc:
+        # Like a file over IMPORT_MAX_BYTES: refused, with no reason of its own.
+        raise ImportRejected() from exc
+    return json.dumps(checked.data).encode("ascii") if checked.shortened else raw
 
 
 def _validate_new_area_name(site_id: str, name: str | None, exclude: str | None = None) -> str:
@@ -1199,7 +1398,8 @@ def build_autoscan_turn(service: "ScanService", interface: str | None = None):
             # it, but that sentence tells a single-scan user to wait for a
             # button that does not exist here. Its own panel-only wording.
             return TurnResult(
-                TurnOutcome.SKIPPED, str(exc), panel_reason=t("autoscan_error.scan_in_progress")
+                TurnOutcome.SKIPPED, str(exc), panel_reason=t("autoscan_error.scan_in_progress"),
+                code=classify(exc),
             )
         except ScannerError as exc:
             transient = isinstance(exc, _TRANSIENT_SCANNER_ERRORS)
@@ -1209,6 +1409,7 @@ def build_autoscan_turn(service: "ScanService", interface: str | None = None):
                 messages.describe(exc),
                 exc.exit_code,
                 panel_reason=messages.describe_for_panel(exc, transient=transient),
+                code=classify(exc),
             )
         write_scan(session_dir, scan_index, result, formats)
         return TurnResult(TurnOutcome.RECORDED)
@@ -1276,9 +1477,14 @@ def _duration_s(started_at: str | None, ended_at: str | None) -> float | None:
     return round(span.total_seconds(), 1)
 
 
+def _freshness_of(result: ScanResult) -> str:
+    """How old a scan is as a whole, one word (scan_age.freshness)."""
+    return scan_age.freshness(result.networks, source_kind(result.source))
+
+
 def _closing_snapshot_aps(
     root: Path, site_id: str, area_id: str, snapshot_id: str
-) -> tuple[list | None, str | None]:
+) -> tuple[list | None, str | None, list[str]]:
     """The AP table of the closing snapshot a capture_mode="snapshot" area
     took - the snapshot side's own ``snapshot_aps``, so this row and
     the Snapshots screen agree - or ``(None, reason)`` when the
@@ -1286,7 +1492,8 @@ def _closing_snapshot_aps(
     walk-test keeps no copy, by decision), unreadable, or has no
     computable detection rate (the same reason the Snapshots screen
     excludes it for). ``root`` is the sites root the walk-test directory
-    sits under - the snapshot lives under the same root."""
+    sits under - the snapshot lives under the same root. Third, how old each
+    scan the table counts is (scan_age.freshness); empty without a table."""
     snapshot_dir = root / site_id / AREAS_DIRNAME / area_id / SNAPSHOTS_DIRNAME / snapshot_id
     # The problem is a CODE the page words (snapshot_missing, or one of
     # snapshot_report.EXCLUDED_CODES) - never the exception's text or the
@@ -1294,50 +1501,53 @@ def _closing_snapshot_aps(
     # SnapshotUnreadable had lost that field (2906121): a 500 for a walk-test
     # whose closing snapshot had one bad scan file, until this was measured.
     if not snapshot_dir.is_dir():
-        return None, "snapshot_missing"
+        return None, "snapshot_missing", []
     try:
         meta = read_snapshot_meta(snapshot_dir)
     except BrokenSnapshotMeta as exc:
-        log.warning("closing snapshot %s/%s/%s broken: %s", site_id, area_id, snapshot_id, exc.reason)
-        return None, exc.code
+        log.warning("closing snapshot %s broken: %s", own_name(snapshot_id), exc.code)
+        return None, exc.code, []
     if meta.status == "running":
         # Left "running" by a crash: not a complete measurement. (The
         # walk-test that owns it has ended, so it cannot be the live one.)
-        return None, "interrupted"
+        return None, "interrupted", []
     scans = read_snapshot_scans(snapshot_dir, meta.warmup_scans, meta.scan_count)
     if isinstance(scans, SnapshotUnreadable):
-        log.warning("closing snapshot %s/%s/%s excluded: %s", site_id, area_id, snapshot_id, scans.detail)
-        return None, scans.code
+        log.warning("closing snapshot %s excluded: %s in %s", own_name(snapshot_id), scans.code, scans.file)
+        return None, scans.code, []
     aps = snapshot_aps(scans, snapshot_id)
     if isinstance(aps, Uncomputable):
-        return None, aps.reason
-    return aps, None
+        return None, aps.reason, []
+    # The first scan is the reference frame, and no part of the count.
+    return aps, None, [_freshness_of(scan) for scan in scans[1:]]
 
 
-def _closing_scan_networks(area_dir: Path) -> tuple[list | None, str | None]:
+def _closing_scan_networks(area_dir: Path) -> tuple[list | None, str | None, list[str]]:
     """``scan_00.json``'s networks, or ``(None, reason)`` when the file is
     absent (no closing scan - by mode, or it failed) or unreadable. Read
-    the same way the snapshot side reads its scans (``read_record``)."""
+    the same way the snapshot side reads its scans (``read_record``). Third,
+    how old that scan is, as _closing_snapshot_aps gives it."""
     path = area_dir / "scan_00.json"
     if not path.is_file():
-        return None, None
+        return None, None, []
     # The problem is a code from the snapshot side's own vocabulary
     # (snapshot_report.EXCLUDED_CODES), worded by the page; the exception's
     # text goes to the log - it used to be the response (str(exc), path and all).
     try:
-        return read_record(json.loads(path.read_text(encoding="utf-8"))).result.networks, None
+        result = read_record(jsontext.loads(path.read_text(encoding="utf-8"))).result
+        return result.networks, None, [_freshness_of(result)]
     except OSError as exc:
-        log.warning("closing scan %s unreadable: %s", path.name, exc)
-        return None, "file_unreadable"
+        log.warning("closing scan %s unreadable: %s", path.name, kind_of(exc))
+        return None, "file_unreadable", []
     except (UnsupportedSchemaVersion, SchemaFromNewerGlimta) as exc:
-        log.warning("closing scan %s: %s", path.name, exc)
-        return None, "schema_unsupported"
+        log.warning("closing scan %s: %s", path.name, kind_of(exc))
+        return None, "schema_unsupported", []
     except ScanRecordError as exc:
-        log.warning("closing scan %s: %s", path.name, exc)
-        return None, "record_invalid"
+        log.warning("closing scan %s: %s", path.name, kind_of(exc))
+        return None, "record_invalid", []
     except ValueError as exc:  # not JSON, or not UTF-8
-        log.warning("closing scan %s not valid JSON: %s", path.name, exc)
-        return None, "file_not_json"
+        log.warning("closing scan %s not valid JSON: %s", path.name, kind_of(exc))
+        return None, "file_not_json", []
 
 
 def build_walktest_sample_factory(service: "ScanService", interface: str | None = None):
@@ -1431,9 +1641,12 @@ def _has_records() -> bool:
     """Whether anything recorded exists that "fetch a past scan" could
     return: a scan file in the recordings (a session's scan, a manual or
     imported record), a snapshot's scan or a walk-test's samples. Stops at
-    the first one found; a missing directory is simply nothing recorded."""
+    the first one found; a missing directory is simply nothing recorded. A
+    record from a package is no such scan: nothing there can fetch it."""
     for top, wanted in ((scans_root(), _is_recorded_scan), (sites_root(), _is_site_record)):
-        for _dirpath, _dirnames, filenames in os.walk(top):
+        for dirpath, dirnames, filenames in os.walk(top):
+            if top == scans_root() and Path(dirpath) == top / IMPORTED_DIRNAME:
+                dirnames.clear()  # the folders in it are packages' (package_store)
             if any(wanted(name) for name in filenames):
                 return True
     return False
@@ -1477,6 +1690,8 @@ def create_app(
     scan authorisation and every deletion are refused to a peer that is not
     this computer (glimta.web.local_only).
     """
+    require_own_dirs()  # a script can serve this without the `glimta` command
+
     @asynccontextmanager
     async def _lifespan(_app: FastAPI):
         # Guarantee the default site exists before any request can reach a
@@ -1487,6 +1702,9 @@ def create_app(
         # snapshot thread and join it - TestClient's context manager fires
         # this, so a test that starts a session and leaves the `with` block
         # cleans up here. Not @app.on_event("shutdown"), which is deprecated.
+        # First the modes of the folders and files that are there
+        # (securefile.close_existing; it logs what it could not do).
+        securefile.close_existing()
         ensure_default_site()
         # A refresh in the background when this machine is activated; never
         # waited for here (glimta.web.license_service).
@@ -1494,24 +1712,34 @@ def create_app(
         # A Hedy series left "measuring" by a stopped server: what it
         # collected is kept as result_ready, not sent (glimta.web.hedy_service).
         _app.state.hedy.recover()
-        yield
-        _app.state.license_service.shutdown()
-        # Before the auto-scan stops: a Hedy series ending now is kept, not sent.
-        _app.state.hedy.shutdown()
-        _app.state.autoscan.shutdown()
-        _app.state.snapshot.shutdown()
-        # Same for a walk-test: without this its daemon thread outlives the
-        # lifespan (in tests: into the next test; on a real server: killed
-        # with the process, its record left saying "running" as if it had
-        # crashed). stop() ends it as "aborted", the unfinished area's
-        # directory discarded, the finished ones kept.
-        _app.state.walktest.shutdown()
+        try:
+            yield
+            _app.state.license_service.shutdown()
+            # Before the auto-scan stops: a Hedy series ending now is kept, not sent.
+            _app.state.hedy.shutdown()
+            _app.state.autoscan.shutdown()
+            _app.state.snapshot.shutdown()
+            # Same for a walk-test: without this its daemon thread outlives the
+            # lifespan (in tests: into the next test; on a real server: killed
+            # with the process, its record left saying "running" as if it had
+            # crashed). stop() ends it as "aborted", the unfinished area's
+            # directory discarded, the finished ones kept.
+            _app.state.walktest.shutdown()
+        finally:
+            # Last, and whatever the lines above did: a listener that was
+            # told an activity began is told that it is over.
+            _app.state.scan_activity.close()
 
     app = FastAPI(
         title="Glimta",
         description="Simple, honest WiFi scanning and analysis for Linux.",
         version=version(),
         lifespan=_lifespan,
+        # No interactive documentation pages: they load their script from
+        # another host, and nothing here uses them. /openapi.json stays -
+        # serve.running_glimta knows a running Glimta by it.
+        docs_url=None,
+        redoc_url=None,
     )
     # One history shared by both services: /api/link writes the samples,
     # /api/scan writes the scan marks onto the same timeline.
@@ -1527,15 +1755,23 @@ def create_app(
     # The first page served spins the logo once (render_page's header_intro).
     app.state.first_page = FirstPage()
     # Added last runs first: the Host check, then the cross-site one, then
-    # the local-only one (account, Hedy and deletion only from this
-    # computer - glimta.web.local_only).
+    # the size of the body (glimta.web.request_body), then the local-only one
+    # (account, Hedy and deletion only from this computer -
+    # glimta.web.local_only).
     app.add_middleware(LocalOnlyActions)
+    app.add_middleware(RequestBodies)
     app.add_middleware(SameOriginWrites)
     app.add_middleware(LocalHostOnly, extra_host=host)
+    # Around all of them: a refusal carries the headers as well.
+    app.add_middleware(AnswerHeaders)
+    app.add_exception_handler(Exception, server_error)
     # Shared "who is scanning right now" flag: one scan activity at a time.
     # Auto-scan, snapshot and walk-test controllers all acquire this same
     # instance.
     app.state.scan_activity = ScanActivity()
+    listener = getattr(scanner, "activity_listener", None)
+    if listener is not None:
+        app.state.scan_activity.add_listener(listener)
     # Idle until POST /api/autoscan {"action": "start"}: no thread is spawned
     # here, so building an app - which every web test does - stays free. A
     # factory, not a single closure: which interface a session scans is
@@ -1590,26 +1826,51 @@ def create_app(
         # The closing snapshot of a capture_mode="snapshot" walk-test records
         # connection_start/_end through THE SAME reader as a direct snapshot.
         connection_reader=_read_connection,
+        block_behind=lambda exc, card: block_behind(service.scanner, exc, card),
         platform=lambda: service.scanner.platform,
     )
     # Holds view-only uploads. Lives for the process; nothing to
     # clean up on shutdown - it is in memory and TTL-swept on read.
     app.state.uploads = UploadedBytesSource()
+    app.state.kept_package = KeptPackage()
+    #: One opened file is read at a time: a large one takes hundreds of
+    #: megabytes while it is read.
+    reading_a_file = threading.Lock()
 
     def _history_registry() -> SourceRegistry:
         # Built per request: scans_root() is derived from the environment on
         # every call, and only the uploads source has to persist.
         return SourceRegistry(
-            [LocalFilesystemSource(scans_root()), app.state.uploads]
+            [LocalFilesystemSource(scans_root()), PackageStore(), app.state.uploads]
         )
 
-    def _scanner_failure(exc: ScannerError, sentence: str) -> JSONResponse:
+    def _of_delivery(ref: str, result: ScanResult) -> bool:
+        """Whether the times of this recorded scan are of its delivery
+        (scan_age.is_delivery). Asked only of what came from outside, never
+        of what was measured here (local:, manual:)."""
+        scan_ref = ScanRef.parse(ref)
+        if scan_ref.scheme not in ("imported", "upload", "package"):
+            return False
+        basis, (item, _, _number) = None, scan_ref.rest.rpartition("/")
+        try:
+            if scan_ref.scheme == "package":
+                basis = PackageStore().record(ScanRef("package", item)).item.last_heard_basis
+            elif scan_ref.scheme == "upload" and item:
+                package, place = app.state.uploads.package(ScanRef("upload", item))
+                basis = package.items[place].item.last_heard_basis
+        except (HistoryError, BrokenPackagedRecord):
+            pass  # the scan itself was read: judged without what the record says
+        return scan_age.is_delivery(result.networks, source_kind(result.source), basis)
+
+    def _scanner_failure(exc: ScannerError, sentence: str, blocked: str | None = None) -> JSONResponse:
         # The scan could not run: the server is up but cannot serve. exit_code is
         # carried through so the client can tell an interface problem (2) from a
         # scan problem (3).
         # `detail` is the raw diagnostic - the command that ran and what iw
         # said - for the page's dim line under the sentence; absent when the
         # failure has no command behind it.
+        # `blocked` names a known block outside the application, for the page
+        # to tell when it is gone; absent for every other failure.
         diagnostic = messages.diagnostic_for_web(exc)
         return JSONResponse(
             status_code=503,
@@ -1620,13 +1881,14 @@ def create_app(
                 "error": sentence,
                 "exit_code": exc.exit_code,
                 **({"detail": diagnostic} if diagnostic is not None else {}),
+                **({"blocked": blocked} if blocked is not None else {}),
                 **_ambiguity_marker(exc),
             },
         )
 
     @app.exception_handler(ScannerError)
     def _on_scanner_error(request: Request, exc: ScannerError) -> JSONResponse:
-        return _scanner_failure(exc, messages.describe_for_web(exc))
+        return _scanner_failure(exc, messages.describe_for_web(exc), _named_block(exc))
 
     @app.exception_handler(ScanInProgress)
     def _on_scan_in_progress(request: Request, exc: ScanInProgress) -> JSONResponse:
@@ -1780,7 +2042,7 @@ def create_app(
         # GET /api/walktests/<walktest_id>: the run does not exist, or its
         # walktest-meta.json is unreadable - both read as "not found" to a
         # client, same rule _on_unknown_area/_on_unknown_site already use.
-        log.warning("walk-test record broken: %s", exc)
+        log.warning("walk-test record broken: %s", kind_of(exc))
         return JSONResponse(
             status_code=404,
             content={"error": t("api.unknown_walktest"), "code": exc.code},
@@ -1792,7 +2054,7 @@ def create_app(
         # area readable_area_ids() said was safe but whose area-meta.json
         # turns out corrupt (not the aborted-directory case, which never
         # reaches this far - see readable_area_ids's own contract).
-        log.warning("walk-test record broken: %s", exc)
+        log.warning("walk-test record broken: %s", kind_of(exc))
         return JSONResponse(
             status_code=404,
             content={"error": t("api.unknown_walktest"), "code": exc.code},
@@ -1857,7 +2119,7 @@ def create_app(
 
     def _on_bad_history_ref(request: Request, exc: Exception) -> JSONResponse:
         # A malformed ref, or one that resolves outside the scans root.
-        log.warning("history ref rejected: %s", exc)
+        log.warning("history ref rejected: %s", kind_of(exc))
         return JSONResponse(
             status_code=400,
             content={"error": t("api.history_ref_invalid")},
@@ -1873,6 +2135,19 @@ def create_app(
             content={"error": t("api.history_not_found"), "ref": exc.ref},
         )
 
+    @app.exception_handler(PackageRefused)
+    def _on_package_refused(request: Request, exc: PackageRefused) -> JSONResponse:
+        # 409 while the record is still being written - later it may work -
+        # and 400 for a record no package can be made of.
+        log.warning("no package: %s", exc.code)
+        of_snapshot = request.url.path == _SNAPSHOT_PACKAGE_PATH
+        sentences = _SNAPSHOT_PACKAGE_REFUSALS if of_snapshot else _SESSION_PACKAGE_REFUSALS
+        return JSONResponse(
+            status_code=409 if exc.code == PACKAGE_RUNNING else 400,
+            content={"error": t(sentences.get(exc.code, "web.record_unknown")), "code": exc.code},
+            headers={"Cache-Control": "no-store"},
+        )
+
     @app.exception_handler(ImportRejected)
     def _on_import_rejected(request: Request, exc: ImportRejected) -> JSONResponse:
         # The reason is looked up here, in the page's language; t(exc.key)
@@ -1884,11 +2159,37 @@ def create_app(
             content={"error": t("api.import_rejected"), "reason": reason},
         )
 
+    @app.exception_handler(PackageNotStored)
+    def _on_package_not_stored(request: Request, exc: PackageNotStored) -> JSONResponse:
+        return JSONResponse(status_code=400, content={"error": t(exc.key), "reason": None, "code": "package_masked"})
+
+    @app.exception_handler(PackageStoreFull)
+    def _on_package_store_full(request: Request, exc: PackageStoreFull) -> JSONResponse:
+        # 409: the same file is taken once a record was removed.
+        return JSONResponse(
+            status_code=409,
+            content={"error": t("web.package_store_full"), "reason": None, "code": "package_store_full"},
+        )
+
+    @app.exception_handler(BrokenPackagedRecord)
+    def _on_broken_packaged_record(request: Request, exc: BrokenPackagedRecord) -> JSONResponse:
+        log.warning("package record %s broken: %s", exc.record_id, exc.code)
+        return JSONResponse(status_code=400, content={"error": t(_SESSION_PACKAGE_REFUSALS[exc.code]), "code": exc.code})
+
+    @app.exception_handler(PackageUnreadable)
+    def _on_package_unreadable(request: Request, exc: PackageUnreadable) -> JSONResponse:
+        log.warning("package not opened: %s", exc.code)
+        return JSONResponse(
+            status_code=400,
+            content={"error": t(_OPEN_PACKAGE_REFUSALS[exc.code]),
+                     "reason": t("api.import_not_json") if exc.code in _NO_PACKAGE else None, "code": exc.code},
+        )
+
     @app.exception_handler(ScanRecordError)
     def _on_bad_scan_record(request: Request, exc: ScanRecordError) -> JSONResponse:
         # The ref pointed at something, but it is not a readable scan record:
         # corrupt, wrong schema version, or not a Glimta scan at all.
-        log.warning("history record rejected: %s", exc)
+        log.warning("history record rejected: %s", kind_of(exc))
         return JSONResponse(
             status_code=400,
             content={"error": t("api.history_record_invalid")},
@@ -1962,10 +2263,10 @@ def create_app(
         if session_active:
             try:
                 app.state.autoscan.record_manual_if_active(result)
-            except OSError:
+            except OSError as exc:
                 # The scan happened; a disk that would not take its copy
                 # under manual/ must not turn it into a 500.
-                log.warning("a manual scan during an auto-scan session could not be saved", exc_info=True)
+                log.warning("a manual scan during an auto-scan session could not be saved: %s", failure(exc))
         return scan_payload(result)
 
     @app.get("/api/autoscan")
@@ -2051,6 +2352,8 @@ def create_app(
     def api_sites_command(command: SiteCommand) -> dict:
         if command.action == "create_site":
             name = _validate_new_site_name(command.name)
+            if len(command.description or "") > MAX_DESCRIPTION_LENGTH:
+                raise SiteRejected("the description is too long")
             meta = create_site(name, description=command.description)
             return _site_entry({
                 "broken": False,
@@ -2205,6 +2508,20 @@ def create_app(
         return area_report(
             resolved_site, area_id, live_snapshot_id=app.state.snapshot.live_snapshot_id
         ).to_dict()
+
+    @app.get(_SNAPSHOT_PACKAGE_PATH)
+    def api_snapshots_package(area_id: str, snapshot_id: str, site_id: str | None = None) -> Response:
+        """One finished snapshot as a package, like GET /api/history/package.
+        A walk-test's closing snapshot is not the snapshot controller's, so
+        while a walk-test runs, a snapshot that says "running" may be its."""
+        live = (snapshot_id == app.state.snapshot.live_snapshot_id
+                or app.state.scan_activity.current == "walktest")
+        site = _resolve_site_id(site_id)
+        folder = snapshot_path(site, area_id, snapshot_id)
+        # The site's name is in the package too.
+        made_of = None if folder is None else [folder, folder.parents[3] / SITE_META_NAME]
+        return _package_response(app.state.kept_package.get(
+            made_of, lambda: snapshot_package(site, area_id, snapshot_id, live=live)))
 
     @app.get("/api/snapshots/run")
     def api_snapshots_run_status() -> dict:
@@ -2362,6 +2679,26 @@ def create_app(
                 }
         return runs
 
+    @app.get("/api/walktests/package")
+    def api_walktests_package(walktest_id: str, site_id: str | None = None) -> Response:
+        """One walk-test as a package, like GET /api/history/package."""
+        site = _resolve_site_id(site_id)
+        return _package_response(app.state.kept_package.get(
+            _walktest_made_of(site, walktest_id),
+            lambda: walktest_package(site, walktest_id, live_walktest_id=app.state.walktest.live_walktest_id)))
+
+    def _walktest_made_of(site: str, walktest_id: str) -> list[Path] | None:
+        """The files and folders a walk-test's package is made of: its own, the
+        names of the site and its areas, and their closing snapshots."""
+        folder = walktest_path(site, walktest_id)
+        if not folder.is_dir():
+            return None  # walktest_package says so
+        site_dir = folder.parents[1]
+        areas = [path for path in (site_dir / AREAS_DIRNAME).glob("*") if path.is_dir()]
+        snapshots = [path for area in areas for path in (area / SNAPSHOTS_DIRNAME).glob("*") if path.is_dir()]
+        return [folder, *(path for path in folder.iterdir() if path.is_dir()), site_dir / SITE_META_NAME,
+                *areas, *snapshots]
+
     @app.get("/api/walktests")
     def api_walktests_list(site_id: str | None = None) -> dict:
         """Walk-tests, newest first (glimta.core.walktests.list_walktests) -
@@ -2404,7 +2741,7 @@ def create_app(
         delete_walktest(resolved_site, walktest_id)
         return {"deleted": walktest_id, "site_id": resolved_site}
 
-    def _walktest_area_summary(walktest_dir: Path, area_id: str, status: str | None) -> dict:
+    def _walktest_area_summary(walktest_dir: Path, area_id: str, status: str | None, ages: bool) -> dict:
         """One area's row for GET /api/walktests/<id> - called ONLY for an
         area_id readable_area_ids() already cleared (never "aborted", never
         unstarted). No directory-existence guard HERE on purpose: if
@@ -2421,9 +2758,10 @@ def create_app(
             entry = area_meta.to_dict()
             if entry.get("scan_error") and not entry.get("scan_error_code"):
                 # Recorded before failures had codes: free text, possibly a
-                # path. The page gets the general code, the text goes to the log.
-                log.warning("walk-test area %s/%s: legacy scan_error kept out of the response: %s",
-                            walktest_dir.name, area_id, entry["scan_error"])
+                # path. The page gets the general code; the log says that there
+                # is a text, which stays where it is, in area-meta.json.
+                log.warning("walk-test %s: an area's legacy scan_error is kept out of the response",
+                            own_name(walktest_dir.name))
                 entry["scan_error"] = None
                 entry["scan_error_detail"] = None
                 entry["scan_error_code"] = "run_error_legacy"
@@ -2450,19 +2788,21 @@ def create_app(
             if area_meta.snapshot_id is not None:
                 # walktest_dir is <sites root>/<site>/walktests/<id>; the
                 # snapshot sits under the same sites root, three levels up.
-                aps, scan_problem = _closing_snapshot_aps(
+                aps, scan_problem, verdicts = _closing_snapshot_aps(
                     walktest_dir.parent.parent.parent, area_meta.site_id, area_id, area_meta.snapshot_id
                 )
                 entry["report"] = walktest_report.area_report(
                     read.samples, snapshot_aps=aps, ended_at=area_meta.ended_at
                 )
             else:
-                scan_networks, scan_problem = _closing_scan_networks(area_dir)
+                scan_networks, scan_problem, verdicts = _closing_scan_networks(area_dir)
                 entry["report"] = walktest_report.area_report(
                     read.samples, scan_networks, ended_at=area_meta.ended_at
                 )
             if scan_problem:
                 entry["report"]["surroundings_error"] = scan_problem
+            if ages and verdicts:
+                entry["report"]["surroundings"]["scans_by_freshness"] = scans_by_freshness(verdicts)
             # The original result table's own three keys, kept as thin views
             # of the report so that screen keeps working: names in share
             # order, and the event kinds counted.
@@ -2476,6 +2816,7 @@ def create_app(
                 "drops": kinds.count("drop"),
                 "roams": kinds.count("roam"),
                 "reconnects": kinds.count("reconnect"),
+                "link_changes": kinds.count("link_change"),
             }
             return entry
         # status == "running": area-meta.json is written only once an area
@@ -2515,12 +2856,22 @@ def create_app(
         written here. An "aborted" area shows only its status, its data
         never attempted; a "running" one is read but marked
         ``"incomplete": true``; an area not yet started (absent from
-        area_status) shows ``"status": null``."""
-        return walktest_summary(walktest_id, site_id)
+        area_status) shows ``"status": null``.
 
-    def walktest_summary(walktest_id: str, site_id: str | None = None) -> dict:
+        ``block_error`` (WalkTestSession.block_error) comes with the run the
+        controller ran last, where it has one: it is not in the record, and
+        not in what walktest_summary gives a Hedy attachment."""
+        body = walktest_summary(walktest_id, site_id)
+        last = app.state.walktest.status()["walktest"]
+        if last is not None and (last["site_id"], last["walktest_id"]) == (body["site_id"], body["walktest_id"]):
+            body.update({key: last[key] for key in ("block_error",) if key in last})
+        return body
+
+    def walktest_summary(walktest_id: str, site_id: str | None = None, ages: bool = False) -> dict:
         """The body of GET /api/walktests/<id>, for the route and for a Hedy
-        walk-test attachment alike - one computation of the area reports."""
+        walk-test attachment alike - one computation of the area reports.
+        `ages`, for the attachment alone: what is around an area also says how
+        old its closing scans are."""
         resolved_site = _resolve_site_id(site_id)
         # The id came over HTTP: a direct child of <site>/walktests/ or 404
         # (walktests.walktest_path) - never "<site>/walktests/.." read as a
@@ -2542,7 +2893,7 @@ def create_app(
             if area_id not in readable:
                 areas.append({"area_id": area_id, "status": status})
                 continue
-            areas.append(_walktest_area_summary(walktest_dir_, area_id, status))
+            areas.append(_walktest_area_summary(walktest_dir_, area_id, status, ages))
 
         return {
             "walktest_id": meta.walktest_id,
@@ -2609,8 +2960,11 @@ def create_app(
         Any other exception while gathering the inputs - from the card list,
         the band listing, the route probe or the record check - gives the
         minimal "failed" object (failed_capabilities()) and one WARNING: a
-        scanner failure (ScannerError) as one line naming its class and
-        fields, anything else with its traceback.
+        scanner failure (ScannerError) naming its class and reason, anything
+        else with where in the program it happened (glimta.core.logline).
+        That object still says why where the scanner knows: the system can
+        refuse the card list for the reason it refuses a scan, and the route
+        names it. It is asked for no card, since none can be chosen then.
 
         `interface` names the card the page will measure on (the header's
         pick): that card is the one marked in_use. Without it, the last
@@ -2650,11 +3004,11 @@ def create_app(
             raise
         except ScannerError as exc:
             # Expected: a scanner failure says what it is in its own words.
-            log.warning("capability inputs could not be gathered: %s", _one_line(exc))
-            return failed_capabilities()
-        except Exception:  # noqa: BLE001 - see the docstring
-            log.warning("capability inputs could not be gathered", exc_info=True)
-            return failed_capabilities()
+            log.warning("capability inputs could not be gathered: %s", kind_of(exc))
+            return failed_capabilities(blocked_by=scan_route_of(scanner, None).blocked_by)
+        except Exception as exc:  # noqa: BLE001 - see the docstring
+            log.warning("capability inputs could not be gathered: %s", failure(exc))
+            return failed_capabilities(blocked_by=scan_route_of(scanner, None).blocked_by)
 
     app.state.gather_capabilities = gather_capabilities
 
@@ -2686,8 +3040,8 @@ def create_app(
         capability object numbers them. Empty when the list cannot be read."""
         try:
             return card_tokens(service.scanner.interfaces())
-        except Exception:  # noqa: BLE001 - a turn must not fail on this
-            log.warning("hedy: the card list could not be read; card names stay untokenised", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - a turn must not fail on this
+            log.warning("hedy: the card list could not be read; card names stay untokenised: %s", failure(exc))
             return {}
 
     # The records a Hedy turn can attach, read by the code that lists and
@@ -2700,7 +3054,7 @@ def create_app(
         snapshots=lambda site_id, area_id: list_snapshots(
             site_id, area_id, live_snapshot_id=app.state.snapshot.live_snapshot_id),
         walktests=lambda: api_walktests_list()["walktests"],
-        walktest_summary=lambda walktest_id, site_id: walktest_summary(walktest_id, site_id),
+        walktest_summary=walktest_summary,
         scan_payload=scan_payload,
         area_report=lambda site_id, area_id, snapshot_id: area_report(
             site_id, area_id, live_snapshot_id=app.state.snapshot.live_snapshot_id,
@@ -2714,8 +3068,18 @@ def create_app(
         service.scan(interface)
         try:
             link_service.link(None)
-        except Exception:  # noqa: BLE001 - the scan is what was asked for
-            log.warning("hedy: no link reading after the measurement scan", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - the scan is what was asked for
+            log.warning("hedy: no link reading after the measurement scan: %s", failure(exc))
+
+    def _hedy_block_is_remembered(interface: str | None) -> bool:
+        """Whether what keeps a scan from happening now is only what the last
+        scan met (ScanRoute.remembered) - so that a scan may go through."""
+        try:
+            card = route_card(interface)
+        except Exception:  # noqa: BLE001 - the block may keep the cards from being listed as well
+            card = interface
+        probe = scan_route_of(service.scanner, card)
+        return probe.blocked_by is not None and probe.remembered
 
     def _hedy_start_series(minutes, interface: str | None, count: int, on_finish) -> str:
         """A Hedy series as an auto-scan session of `count` turns, json only,
@@ -2726,13 +3090,14 @@ def create_app(
                 planned_max=count, on_finish=on_finish)
         except AutoScanBusy:
             raise measurement_unavailable("device_busy") from None
-        except (AutoScanRejected, ScannerError, StorageFailed):
-            log.warning("hedy: the series could not be started", exc_info=True)
+        except (AutoScanRejected, ScannerError, StorageFailed) as exc:
+            log.warning("hedy: the series could not be started: %s", failure(exc))
             raise measurement_unavailable("failed") from None
         return status["session"]["session_id"]
 
     hedy_measurements = Measurements(
         scan=_hedy_scan,
+        block_is_remembered=_hedy_block_is_remembered,
         # The offered intervals in seconds - nominal, whatever a test sets the
         # minute to (autoscan.SECONDS_PER_MINUTE).
         intervals_s=tuple(int(m * 60) for m in INTERVALS_MINUTES),
@@ -2814,7 +3179,8 @@ def create_app(
     def api_history() -> dict:
         """Everything on disk, read-only: the recorded auto-scan sessions, and
         the flat manual / imported records - the flat ones as individual
-        records, never wrapped as one-scan sessions.
+        records, never wrapped as one-scan sessions - and `packages`, the
+        records imported from packages (package_store.PackageStore.records).
 
         The live auto-scan session's id goes to the listing so that a
         directory still "running" on disk reads "interrupted" unless it is
@@ -2826,52 +3192,147 @@ def create_app(
             "sessions": source.list_sessions(app.state.autoscan.live_session_id),
             "manual": source.list_flat(MANUAL_DIRNAME),
             "imported": source.list_flat(IMPORTED_DIRNAME),
+            "packages": PackageStore().records(),
             "saved_to": display_dir(scans_root()),
         }
 
     @app.get("/api/history/scan")
     def api_history_scan(ref: str) -> dict:
         """One recorded scan, by opaque ref (local:<session>/<nn>,
-        imported:<file>, manual:<file>, upload:<id>).
+        imported:<file>, manual:<file>, upload:<id>, package:<record>/<nn>).
 
-        The `scan` block is byte for byte what /api/scan returns, so the
-        viewer draws it with the live components. `original_schema_version`
+        The `scan` block is what /api/scan returns, so the viewer draws it
+        with the live components; only the `ages` of a scan from outside whose
+        times are not of the hearing are all unknown (_of_delivery). `original_schema_version`
         rides in the envelope, never inside the scan - it is a fact about this
         read, not about the measurement, and on the model it would leak into
         every export.
         """
         loaded = load_record(ref, _history_registry())
         return {
-            "scan": scan_payload(loaded.result),
+            "scan": scan_payload(loaded.result, of_delivery=_of_delivery(ref, loaded.result)),
             "original_schema_version": loaded.original_schema_version,
         }
 
+    @app.get("/api/history/package")
+    def api_history_package(session_id: str) -> Response:
+        """One recorded session as a package (glimta.core.package): a zip for
+        another program. Refused while it is still recording. Not `async`: it
+        is built in a worker thread, and the page goes on."""
+        try:
+            made_of = [safe_child(scans_root(), session_id)]
+        except ValueError:
+            made_of = None  # no session's id: session_package says so
+        return _package_response(app.state.kept_package.get(made_of, lambda: session_package(
+            session_id, live_session_id=app.state.autoscan.live_session_id)))
+
     @app.post("/api/history/import")
     async def api_history_import(request: Request, mode: str = "import") -> dict:
-        """Open a scan file the user picked. JSON only.
+        """Open a file the user picked: a scan (JSON) or a package.
 
-        `mode=import` (default): copy it into `imported/`, permanently, and
-        return `imported:<file>`. `mode=view`: keep the bytes in memory for
-        15 minutes under an unguessable id, never listed, and return
-        `upload:<id>`.
+        `mode=import` (default): copy a scan into `imported/`, permanently, and
+        return `imported:<file>`. `mode=view`: keep it in memory for 15
+        minutes under an unguessable id, never listed, and return
+        `upload:<id>`. Only there may an optional text be longer than its
+        bound: it is not known then (_validate_import).
+
+        A package is looked at the same way, as `upload:package/<id>`, or
+        each snapshot, session and walk-test of it is stored as a record of its own
+        (package_store): `package` holds their `records`, each with its `ref`
+        and whether it is `new` - the one that is there already is not
+        written again - and the `notes` that belong to the package as a
+        whole; `ref` is the first. /api/history/record describes either. A
+        package that says it is masked is not stored. What is stored of
+        packages is bounded (package_store.MAX_RECORDS, MAX_BYTES): past
+        either bound nothing is written, 409 `package_store_full`.
 
         A CSV, an anonymised export, a file from a newer or a never-released
-        schema, or anything that is not a Glimta scan is rejected with the
-        reason stated.
+        schema, or anything that is not a Glimta scan is rejected, with the
+        reason stated where there is a sentence for it. A package that cannot
+        be opened is refused with the reader's `code` and its sentence.
 
-        The body is read straight off the request (`await request.body()`)
-        rather than through a `bytes` body parameter: a `Body(...)` of `bytes`
-        is parsed differently across FastAPI versions and 422s on the one the
-        distribution build uses.
+        The body is read straight off the request rather than through a
+        `bytes` body parameter: a `Body(...)` of `bytes` is parsed differently
+        across FastAPI versions and 422s on the one the distribution build
+        uses. What it holds is read in a worker thread.
         """
-        payload = await _bounded_body(request, IMPORT_MAX_BYTES)
-        _validate_import(payload)
+        payload = await _opened_file(request)
+        if mode not in ("import", "view"):
+            raise ImportRejected(text=f"unknown mode {mode!r}")
+        return await run_in_threadpool(_open_file, payload, mode)
+
+    def _open_file(raw: bytes, mode: str) -> dict:
+        with reading_a_file:
+            held = _read_file(raw, kept=mode != "view")
+        if isinstance(held, OpenedPackage) and mode == "import":
+            return _store_package(held)
         if mode == "view":
-            return {"ref": f"upload:{app.state.uploads.put(payload)}", "mode": "view"}
-        if mode == "import":
-            path = write_imported_scan(payload, datetime.now(), root=scans_root())
-            return {"ref": f"imported:{path.name}", "mode": "import"}
-        raise ImportRejected(text=f"unknown mode {mode!r}")
+            return {"ref": f"upload:{app.state.uploads.put(held)}", "mode": "view"}
+        path = write_imported_scan(held, datetime.now(), root=scans_root())
+        return {"ref": f"imported:{path.name}", "mode": "import"}
+
+    def _store_package(package: OpenedPackage) -> dict:
+        if package.says_masked:
+            raise PackageNotStored("web.package_masked" if package.masked else "web.package_open_damaged")
+        try:
+            records = PackageStore().store(package.items)
+        except OSError as exc:
+            log.warning("package not stored: %s", kind_of(exc))
+            raise StorageFailed(classify(exc)) from exc
+        return {"ref": records[0][0], "mode": "import",
+                "package": {"records": [{"ref": ref, "new": new} for ref, new in records],
+                            "notes": _package_notes(package)}}
+
+    @app.get("/api/history/record")
+    def api_history_record(ref: str) -> dict:
+        """What an opened package, or a record stored from one
+        (`package:<record>`), holds, without its scans' networks: `items`,
+        one line for each, and `item`, all that is known of the one the ref
+        names or of the only one there is, else null. A scan of it is read by
+        `<the item's ref>/<number>` (/api/history/scan). `notes` are the
+        sentences that belong beside it."""
+        scan_ref = ScanRef.parse(ref)
+        if scan_ref.scheme == "package":
+            store = PackageStore()
+            item = store.record(scan_ref).item
+            return {"ref": ref, "notes": [], "items": [_item_payload(item, ref, whole=False)],
+                    "item": _whole_payload(item, ref, functools.partial(store.area_samples, scan_ref),
+                                           functools.partial(store.scan_bytes, scan_ref))}
+        if scan_ref.scheme != "upload":
+            raise InvalidScanRef(ref)
+        package, place = app.state.uploads.package(scan_ref)
+        held = None
+        base = f"upload:{'/'.join(scan_ref.rest.split('/')[:2])}"
+        if place is None and len(package.items) == 1 and not package.left_out:
+            place = 0
+        if place is not None:
+            held = package.items[place]
+        return {
+            "ref": ref,
+            "notes": _package_notes(package),
+            "items": [_item_payload(one.item, f"{base}/{number}", whole=False)
+                      for number, one in enumerate(package.items)],
+            "item": (None if held is None
+                     else _whole_payload(held.item, f"{base}/{place}", held.area_samples, held.scan)),
+        }
+
+    @app.delete("/api/history/record")
+    def api_history_record_remove(ref: str) -> dict:
+        """Remove one record that was imported from a package, whole
+        (package_store.PackageStore.remove). `ref` is `package:<record>` and
+        nothing else: no other kind of record is removed here (400). 404 when
+        there is no such record, any more or at all; 400 with the record's
+        `code` for a folder that is not as the store wrote it; 503 with a
+        run_errors code when the disk refuses."""
+        scan_ref = ScanRef.parse(ref)
+        if scan_ref.scheme != "package":
+            raise InvalidScanRef(ref)
+        try:
+            PackageStore().remove(scan_ref)
+        except OSError as exc:
+            log.warning("package record not removed: %s", kind_of(exc))
+            raise StorageFailed(classify(exc)) from exc
+        return {"deleted": ref}
 
     @app.get("/api/link", response_model=None)
     def api_link(interface: str | None = None) -> dict | JSONResponse:
@@ -2887,12 +3348,16 @@ def create_app(
         stands alone, so the page repeats its pick on each poll.
 
         A read that fails is answered as any scanner failure is, with the
-        connection's own sentence instead of a scan's.
+        connection's own sentence instead of a scan's - or with what blocks
+        the card, where the failure or the scanner's route names a known block.
         """
         try:
             result, ambiguity = link_service.link(interface)
         except ScannerError as exc:
-            return _scanner_failure(exc, messages.describe_link_for_web(exc))
+            blocked = (_named_block(exc)
+                       or block_reason_behind(service.scanner, exc, interface or link_service.interface))
+            return _scanner_failure(exc, messages.describe_block(blocked) or messages.describe_link_for_web(exc),
+                                    blocked)
         return link_payload(result, link_service, ambiguity, requested=interface)
 
     @app.get("/api/export.json")
@@ -2988,7 +3453,7 @@ def create_app(
             "scan_route": scan_route_fields(scan_route_of(service.scanner, route_card())),
         }
 
-    def page() -> HTMLResponse:
+    def page(request: Request) -> HTMLResponse:
         # The page is read from disk on every request - for a single-user local
         # tool the cost is irrelevant. The locale it gets injected with is NOT:
         # i18n loads it once, at import, so a page newer than the process can
@@ -3005,14 +3470,15 @@ def create_app(
             INDEX_HTML.read_text(encoding="utf-8"),
             header_intro=opening.header_intro if opening else False,
             splash=opening.splash if opening else False,
+            scan_on_open=not opened_by_another_site(request.headers.get("sec-fetch-site")),
         ))
 
     @app.get("/", response_class=HTMLResponse)
-    def index() -> HTMLResponse:
-        return page()
+    def index(request: Request) -> HTMLResponse:
+        return page(request)
 
     @app.get("/history", response_class=HTMLResponse)
-    def history_page() -> HTMLResponse:
+    def history_page(request: Request) -> HTMLResponse:
         """The read-only history viewer.
 
         The SAME page as `/`, served the same way. The JavaScript switches into
@@ -3021,20 +3487,20 @@ def create_app(
         cleaner than a tab; and a cosmetic pass then touches one file, not
         two. Same precedent as the `?client=desktop` branch.
         """
-        return page()
+        return page(request)
 
     @app.get("/snapshots", response_class=HTMLResponse)
-    def snapshots_page() -> HTMLResponse:
+    def snapshots_page(request: Request) -> HTMLResponse:
         """The area list / snapshot-taking screen.
 
         The SAME page as `/`, served the same way - same precedent as
         `/history` above. The JavaScript switches into snapshots mode on
         `location.pathname`.
         """
-        return page()
+        return page(request)
 
     @app.get("/walktests", response_class=HTMLResponse)
-    def walktests_page() -> HTMLResponse:
+    def walktests_page(request: Request) -> HTMLResponse:
         """The walk-test wizard and its running/result screens.
 
         The SAME page as `/`, served the same way - same precedent as
@@ -3043,10 +3509,10 @@ def create_app(
         first: a walk-test already running is shown at its current phase,
         never the wizard's first step.
         """
-        return page()
+        return page(request)
 
     @app.get("/hedy", response_class=HTMLResponse)
-    def hedy_page() -> HTMLResponse:
+    def hedy_page(request: Request) -> HTMLResponse:
         """The AI analysis page - Hedy's conversations.
 
         The SAME page as `/`, served the same way - same precedent as the
@@ -3054,17 +3520,17 @@ def create_app(
         `location.pathname`; on the Community tier it shows what the page
         is for and makes no Hedy call at all.
         """
-        return page()
+        return page(request)
 
     @app.get("/license", response_class=HTMLResponse)
-    def license_page() -> HTMLResponse:
+    def license_page(request: Request) -> HTMLResponse:
         """The licence on this computer: status, activation, devices.
 
         The SAME page as `/`, served the same way - same precedent as the
         other views. Not in the nav: the edition badge and the footer link
         lead here.
         """
-        return page()
+        return page(request)
 
     @app.get("/favicon.ico", include_in_schema=False)
     def favicon() -> FileResponse:

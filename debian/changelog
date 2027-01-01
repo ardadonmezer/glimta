@@ -1,3 +1,14 @@
+glimta (0.2.1) unstable; urgency=medium
+
+  * Open, keep, remove and download packages: one file with the scans of a
+    recorded session, a snapshot or a walk test.
+  * Ask before the desktop window ends a walk test or a snapshot.
+  * Send the age of a scan with an AI analysis.
+  * Keep records and settings for the user's own account, and other security
+    hardening.
+
+ -- Glimta <maintainer@glimta.app>  Fri, 01 Jan 2027 09:00:00 +0000
+
 glimta (0.2.0) unstable; urgency=medium
 
   * Scan through NetworkManager where it manages the WiFi card, without a

@@ -79,6 +79,7 @@
   header nav a:hover { color: var(--text); }
   header nav a[aria-current="page"] { color: var(--text); border-bottom-color: var(--accent); }
   /* Wrapped header (layoutHeader measures it, whatever width it happens at):
+     the brand and the menu are the first row, and
      the controls take a full row of their own - the status at the brand's
      left edge, the picker and Rescan at the right - instead of landing
      wherever the first row's leftover space put them. */
@@ -222,20 +223,23 @@
   #iface-picker { display: inline-flex; align-items: center; gap: .4rem; min-width: 0; max-width: 100%; }
   /* A card's line carries its bands and the network it is connected to, and
      a translation makes it longer still ("Bänder unbekannt, verbunden mit
-     bvj", 420px): the select is capped, the browser cuts the shown text at
-     its edge, and the whole line is the select's title (renderPicker).
-     24rem, measured: in an 1860px window the German header has
-     48px to spare on one row with it, and is 25px over without a cap. A
+     bvj", 420px): the select is capped, the shown text ends in an ellipsis,
+     and the whole line is the select's title (renderPicker).
+     15rem: the name of the card and the start of its bands stay readable,
+     and the header, which needed 1496 to 1647px for one row in the four
+     languages with 24rem (measured on Windows), needs 144px less - one row
+     in the 1536px of many laptops. A
      length, not min(100%, ...): a percentage cap is ignored when the
      header sizes its rows, which then reserve the uncapped width.
      Narrower than the cap, the select shrinks as a flex item. */
-  #iface { min-width: 0; max-width: 24rem; flex: 0 1 auto; }
+  #iface { min-width: 0; max-width: 15rem; flex: 0 1 auto; text-overflow: ellipsis; }
   /* "Scan on:" is one piece: at 480px the label broke into "Scan" / "on:". */
   #iface-picker label { white-space: nowrap; }
   #link-iface-picker { display: flex; align-items: center; gap: .5rem; margin: 0 0 .9rem; }
   /* The ambiguity message is an aligned list of candidates; collapsing its
      whitespace would turn it back into an unreadable run-on line. */
   .err { white-space: pre-wrap; }
+  .asked-again { visibility: hidden; }
   /* A failed scan leaves the previous results on screen - they are still real
      data. Dimming them says they are not the answer to what was just asked;
      deleting them would throw away a measurement to make a point. */
@@ -342,6 +346,10 @@
      title), the other cells stay empty. */
   tr.broken .record-note { display: block; color: var(--bad); font-size: .78rem; white-space: normal; }
   /* Under a session's start: it recorded no json, so there is nothing to play. */
+  #history-places { overflow-wrap: anywhere; }
+  #history-notes .note, #history-frame-note { margin: 0 0 .9rem; }
+  #history-skipped, #history-items { margin: 0 0 .9rem; }
+  #history-items .places-note, #history-body .places-note { display: block; color: var(--dim); font-size: .75rem; margin-top: .15rem; white-space: normal; overflow-wrap: anywhere; }
   #history-body .no-json-note { display: block; color: var(--dim); font-size: .75rem; margin-top: .15rem; white-space: normal; }
   /* The session player: Play, a full-width slider, then the counter and the
      time at FIXED widths (tabular digits, a width in ch) so the text does
@@ -417,7 +425,7 @@
   #snapshots-list tr.broken td { color: var(--warn); }
   #snapshots-list td.reason { white-space: normal; }
   /* Under an area's name: how many of its snapshots cannot be read. */
-  #snapshots-list .unreadable-note { display: block; color: var(--warn); font-size: .75rem; margin-top: .15rem; }
+  #snapshots-list .unreadable-note, #history-areas-table .unreadable-note { display: block; color: var(--warn); font-size: .75rem; margin-top: .15rem; }
   #snapshots-new-area, #snapshots-new-site, #walktests-sites-new-site { display: flex; align-items: center; gap: .5rem; margin-top: .9rem; }
 
   /* The walk-test wizard and its running/result screens. */
@@ -437,7 +445,7 @@
   .walktest-steps span.step.now { border-color: var(--accent); color: var(--accent); }
   .walktest-clock { font-size: 1.5rem; margin: .3rem 0; }
   .walktest-clock .meta { font-size: .85rem; margin-left: .5rem; }
-  #walktests-strip, #walktests-area-chart, #walktests-site-chart { width: 100%; height: auto; display: block; }
+  #walktests-strip, #walktests-area-chart, #walktests-site-chart, #history-walk-chart { width: 100%; height: auto; display: block; }
   .walktest-actions { display: flex; align-items: center; gap: .5rem; margin: .9rem 0 .4rem; }
   #walktests-previous { margin: 1.4rem 0 .4rem; outline: none; }
   .walktest-actions .spacer { flex: 1; }
@@ -451,7 +459,7 @@
   .subpage-title h2 { font-size: 1.25rem; font-weight: 600; margin: 0; }
   .subpage-title .subpage-actions { margin-left: auto; }
   /* The dim summary line under a sub-page heading: a block of its section. */
-  #history-selected-subtitle, #snapshots-summary-subtitle, #walktests-end-meta, #walktests-area-meta { margin: 0 0 .9rem; }
+  #history-selected-subtitle, #history-package-note, #snapshots-package-note, #walktests-package-note, #snapshots-summary-subtitle, #walktests-end-meta, #walktests-area-meta { margin: 0 0 .9rem; }
   .result-strip {
     border-left: 2px solid #7fb58a; background: rgba(127, 181, 138, .12);
     padding: .4rem .7rem; margin: 0 0 .9rem;
@@ -489,17 +497,21 @@
   .tag { display: inline-block; font-size: .72rem; border: 1px solid var(--line); border-radius: 3px; padding: 0 .3rem; margin-left: .4rem; color: var(--dim); }
   .tag.same { border-color: var(--warn); color: var(--warn); }
   .tag.now { border-color: var(--accent); color: var(--accent); }
-  #walktests-end-table td.none, #walktests-area-sur td.none { color: var(--dim); }
+  #walktests-end-table td.none, #history-areas-table td.none, #walktests-area-sur td.none { color: var(--dim); }
+  /* The one column only some cards have. Where the table does not fit with it
+     (1100px, de and sv: their words are at their narrowest already) its cells
+     stand closer together instead of scrolling. */
+  :is(#walktests-end-table, #history-areas-table).squeeze:has(th.card-retries) :is(th, td) { padding-inline: .3rem; }
   /* The sites/areas table and the walk-test list's delete step. */
   #walktests-sites-table tr.site td:first-child { font-weight: 600; }
   #walktests-sites-table tr.area td:first-child { padding-left: 1.6rem; }
   #walktests-sites-table td.actions { white-space: nowrap; }
-  #walktests-sites-table td.actions button, #walktests-list td.actions button { margin-left: .3rem; }
+  #walktests-sites-table td.actions button, #walktests-list td.actions button, #history-packages-table td.actions button { margin-left: .3rem; }
   /* One width for every button in an action column - the widest (the
      locked Delete with its lock) sets it - so Rename lines up down the
      column whatever sits next to it. */
   #walktests-sites-table td.actions button, #snapshots-list td.actions button { min-width: 6.4rem; text-align: center; }
-  #walktests-sites-table tr.confirm-delete td, #walktests-list tr.confirm-delete td { color: var(--warn); white-space: normal; }
+  #walktests-sites-table tr.confirm-delete td, #walktests-list tr.confirm-delete td, #history-packages-table tr.confirm-delete td { color: var(--warn); white-space: normal; }
   #walktests-sites-table input.txt { width: 14rem; }
   .walktest-hover line { stroke: var(--text); stroke-width: 1; stroke-dasharray: 2 2; }
   .walktest-hover text { fill: var(--text); font-size: 11px; }
@@ -624,6 +636,7 @@
     text-decoration: none; white-space: nowrap;
   }
   a.download:hover { border-color: var(--accent); color: var(--accent); }
+  td a.download { display: inline-block; }  /* its row is as high as it is */
   /* The payload is shown verbatim, so it needs a box that scrolls rather than
      one that wraps a JSON line into something that no longer looks like JSON.
      A panel and not a modal: nothing here demands an answer before the page can
@@ -689,7 +702,7 @@
      columns, the two cells and the main column's floor need about 1160px
      (measured with "+1 more" and a 5 GHz area). */
   @container (max-width: 73rem) {
-    #walktests-end-table .net, #walktests-end-table .sur { width: auto; white-space: normal; }
+    :is(#walktests-end-table, #history-areas-table) :is(.net, .sur) { width: auto; white-space: normal; }
   }
   @container (max-width: 48rem) {
     table.list th:not(.main), table.list td:not(.main) { width: auto; white-space: normal; }
@@ -863,9 +876,6 @@
   footer a:hover { color: var(--accent); }
   footer button { color: var(--dim); background: none; border: none; padding: 0; font: inherit; cursor: pointer; }
   footer button:hover { color: var(--accent); }
-  #desktop-links { margin: .4rem 0 0; color: var(--dim); font-size: .78rem; }
-  #desktop-links a { color: var(--dim); }
-  #desktop-links a:hover { color: var(--accent); }
 </style>
 </head>
 <body>
@@ -1201,12 +1211,43 @@
      the list (the section further down, with the file box) and this, an
      open record; the "History" crumb is the way back. Hidden until a scan
      is actually opened; on a fresh /history load it never appears at all.
-     The actions slot stays empty on purpose: nothing downloads from here. -->
+     The actions slot holds the download of a whole session as a package;
+     what it is and what it gives away stands under the facts. Both are for
+     a session that has ended (showSessionPackage). A record imported from a
+     package has "Remove" there instead, and its question under the facts
+     (showPackageRemove). -->
 <div id="history-selected" hidden>
   <p class="meta crumbs"><a href="/history" id="history-crumb-root"></a><span id="history-crumb-sep"> / </span><span id="history-crumb-kind"></span></p>
-  <div class="subpage-title"><h2 id="history-selected-name"></h2><span class="subpage-actions"></span></div>
+  <div class="subpage-title"><h2 id="history-selected-name"></h2><span class="subpage-actions"><a class="download" id="history-package" download hidden></a><button id="history-remove" class="danger" hidden></button></span></div>
   <p class="meta" id="history-selected-subtitle"></p>
+  <p class="note" id="history-package-note" hidden></p>
+  <p class="err" id="history-package-error" hidden></p>
+  <div id="history-remove-confirm" class="walktest-confirm" hidden></div>
   <p class="err" id="history-open-error" hidden></p>
+  <!-- Of a package somebody opened (openPackage): the names of its places as
+       text, what has to be said of it, its turns that were skipped, and the
+       table of its records when it holds more than one. -->
+  <p class="meta" id="history-places" hidden></p>
+  <div id="history-notes"></div>
+  <div id="history-skipped"></div>
+  <!-- A walk-test out of a package: the parts of the walk-test's own page
+       that need nothing of this computer (renderPackagedWalktest). -->
+  <div id="history-walk" hidden>
+    <div class="panel walktest-panel" id="history-walk-graph">
+      <h3><span id="history-walk-title"></span> <span class="meta" id="history-walk-hint"></span></h3>
+      <svg id="history-walk-chart" style="display: none"></svg>
+      <ul class="meta walktest-legend" id="history-walk-legend"></ul>
+      <p class="meta walktest-gap-note" id="history-walk-gap-note" hidden></p>
+    </div>
+    <div class="panel walktest-panel">
+      <h3 id="history-areas-title"></h3>
+      <div class="table-scroll"><table id="history-areas-table" class="list">
+        <thead><tr></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </div>
+  </div>
+  <div id="history-items"></div>
   <!-- Fixed-rate play plus free scrub across a session's scans. Not
        real-time-proportional (a 60-minute session would be unwatchable) and
        not accelerated real time (a different speed per interval). The real
@@ -1218,6 +1259,7 @@
     <input type="range" id="scrub" min="1" value="1">
     <span class="meta scrub-when"><span id="scrub-counter"></span><span id="scrub-when"></span></span>
   </div>
+  <p class="note" id="history-frame-note" hidden></p>
 </div>
 
 <div id="panels"></div>
@@ -1385,6 +1427,8 @@
 
     <div id="snapshots-sources">
       <h2 id="snapshots-sources-title"></h2>
+      <p class="note" id="snapshots-package-note" hidden></p>
+      <p class="err" id="snapshots-package-error" hidden></p>
       <div class="table-scroll"><table id="snapshots-sources-table" class="list">
         <thead><tr></tr></thead>
         <tbody></tbody>
@@ -1398,6 +1442,7 @@
          rule forbids. -->
     <div id="snapshots-excluded" hidden>
       <h2 id="snapshots-excluded-title"></h2>
+      <p class="err" id="snapshots-excluded-package-error" hidden></p>
       <div class="table-scroll"><table id="snapshots-excluded-table" class="list">
         <thead><tr></tr></thead>
         <tbody></tbody>
@@ -1654,8 +1699,10 @@
        (a row opens screen 7). -->
   <div id="walktests-end" hidden>
     <p class="meta crumbs"><a href="#/walktests" id="walktests-end-crumb-root"></a> / <span id="walktests-end-crumb-test"></span></p>
-    <div class="subpage-title"><h2 id="walktests-end-title"></h2></div>
+    <div class="subpage-title"><h2 id="walktests-end-title"></h2><span class="subpage-actions"><a class="download" id="walktests-package" download hidden></a></span></div>
     <p class="meta" id="walktests-end-meta"></p>
+    <p class="note" id="walktests-package-note" hidden></p>
+    <p class="err" id="walktests-package-error" hidden></p>
     <!-- Why an aborted run stopped when it was not the person: the sentence
          for its last_error_code (run_errors), one line, hidden otherwise. -->
     <p class="err" id="walktests-end-abort" hidden></p>
@@ -1721,6 +1768,9 @@
      crumb of the open record brings it back. -->
 <section id="history" hidden>
  <div class="page-intro" id="history-intro"></div>
+ <!-- Why an imported record was not removed; above the list, which is loaded
+      again then. -->
+ <p class="err" id="history-remove-error" hidden></p>
  <div class="history-grid">
   <div id="history-body" tabindex="-1"></div>
   <aside id="history-side">
@@ -1728,14 +1778,15 @@
        server-side path input: letting the server read an arbitrary path
        would defeat the resolved-prefix defence on the local source. The
        picker gives the server the CONTENTS; the path is never discussed.
-       Import keeps a copy under imported/; View once holds it for 15 min. -->
+       Import keeps a copy under imported/; View once holds it for 15 min.
+       A package goes the same way as a scan file. -->
   <div id="history-import" class="panel">
     <h2 id="import-label"></h2>
     <div class="file-pick">
       <!-- The browser's own file box stays in the page and in the Tab
            order (visually-hidden, not display:none); the label is what
            shows and opens it - natively, through for=, no scripted click. -->
-      <input type="file" id="import-file" class="visually-hidden" accept=".json,application/json">
+      <input type="file" id="import-file" class="visually-hidden" accept=".json,.zip,application/json,application/zip">
       <label for="import-file" class="button" id="import-choose"></label>
       <span id="import-file-info" hidden></span>
       <!-- Both disabled until a file is chosen: with no file doImport() returns
@@ -1748,6 +1799,9 @@
     </div>
     <p class="saved-to" id="import-note"></p>
     <p class="err" id="import-error" hidden></p>
+    <!-- What has to be said of a package of several records once they are
+         stored: the list is on screen then, not one of them. -->
+    <div id="import-package-notes"></div>
   </div>
   <!-- Where the recordings are on disk - spelled by the server, shown as
        the "Saved to" lines are, under the file box. -->
@@ -1801,7 +1855,7 @@
           <button class="quiet" id="hedy-attachment-remove"></button>
         </p>
         <label class="visually-hidden" for="hedy-text" id="hedy-text-label"></label>
-        <textarea class="txt" id="hedy-text" rows="3"></textarea>
+        <textarea class="txt" id="hedy-text" rows="3" maxlength="4000"></textarea>
         <div class="hedy-compose-row">
           <span class="hedy-attach-wrap">
             <button id="hedy-attach-button" aria-expanded="false" aria-controls="hedy-attach-menu"></button>
@@ -1916,16 +1970,13 @@
   <button id="footer-authorize-grant" hidden></button>
   <button id="footer-authorize-revoke" hidden></button>
   <a id="footer-home" href="https://glimta.app" target="_blank" rel="noopener"></a>
+  <!-- Only inside the desktop window, which appends ?client=desktop to the
+       URL it loads. target=_blank so glimta-desktop can turn the click into a
+       system-browser launch instead of navigating its own WebView; in an
+       ordinary tab it is just a new-tab link, which is the accepted edge
+       case. The href drops the ?client=desktop mark. -->
+  <a id="open-in-browser" target="_blank" rel="noopener" hidden></a>
 </footer>
-
-<!-- Only inside the desktop window, which appends ?client=desktop to the URL
-     it loads. target=_blank so
-     glimta-desktop can turn the click into a system-browser launch instead of
-     navigating its own WebView; in an ordinary tab it is just a new-tab link,
-     which is the accepted edge case. The href drops the ?client=desktop mark. -->
-<p id="desktop-links" hidden>
-  <a id="open-in-browser" target="_blank" rel="noopener"></a>
-</p>
 
 <!--i18n-->
 <!--boot-->
@@ -1997,8 +2048,34 @@ const HEDY_MODE = location.pathname === "/hedy";
 //    stays non-committal rather than risk being confidently wrong.
 const _closeMark = new URLSearchParams(location.search);
 const CLOSING_STOPS_THE_SCAN = _closeMark.get("owns") === "server";
-const CLOSING_EFFECT_UNKNOWN =
-  _closeMark.get("client") === "desktop" && !_closeMark.has("owns");
+const IN_DESKTOP_WINDOW = _closeMark.get("client") === "desktop";
+const CLOSING_EFFECT_UNKNOWN = IN_DESKTOP_WINDOW && !_closeMark.has("owns");
+
+// The window puts the mark on the first address it loads and on no other, so
+// the page takes it along when a link leads to another of its pages. Here, for
+// every link there is or will be: the href stays the plain address, and only
+// the step taken inside the window carries the mark. A link that opens
+// elsewhere (a target, a modifier key), a download, another site and a step
+// within the page are left alone. In a browser tab nothing listens.
+function markedStep(link) {
+  if (link.target || link.hasAttribute("download") || link.getAttribute("href").startsWith("#")) return null;
+  const to = new URL(link.href);
+  if (to.origin !== location.origin || to.pathname.startsWith("/api/")) return null;
+  for (const [name, value] of _closeMark) {
+    if (name === "client" || name === "owns") to.searchParams.set(name, value);
+  }
+  return to.href;
+}
+if (IN_DESKTOP_WINDOW) {
+  window.addEventListener("click", (event) => {
+    if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest("a[href]");
+    const address = link && markedStep(link);
+    if (!address) return;
+    event.preventDefault();
+    location.assign(address);
+  });
+}
 
 const el = (id) => document.getElementById(id);
 
@@ -2149,10 +2226,19 @@ function applyRememberedInterface() {
 // list (`interfaces.all`, the same entries as /api/interfaces), so a card
 // plugged in or pulled out shows up in the "Scan on:" menu without a reload.
 // The picker is redrawn ONLY when the list changed - the key below is the
-// four things an option is made of - so a poll that brings the same cards
+// six things an option is made of - so a poll that brings the same cards
 // leaves the DOM alone and cannot undo a pick made between two ticks.
 function interfaceListKey(list) {
-  return JSON.stringify(list.map((i) => [i.name, i.bands, i.ssid, i.admin_up]));
+  return JSON.stringify(list.map((i) => [i.name, i.bands, i.ssid, i.admin_up, i.link_unread, i.connected]));
+}
+
+// The list with `connected` on a card that has a connection and no network
+// name to show for it (a network can hide its name): an entry says the name
+// alone, and which cards are connected stands beside the list, in the last
+// answer of the link poll (`interfaces.connected`).
+function withConnections(list) {
+  const connected = ((LINK && LINK.interfaces) || {}).connected || [];
+  return list.map((i) => (i.ssid === null && connected.includes(i.name) ? { ...i, connected: true } : i));
 }
 
 // The selection the live list has taken out of use, or null: the
@@ -2199,6 +2285,7 @@ function restoreSuspendedSelection() {
 function syncLiveInterfaces(list) {
   // An older server has no `all`: the list stays whatever loadInterfaces got.
   if (!Array.isArray(list)) return;
+  list = withConnections(list);
   if (interfaceListKey(list) === interfaceListKey(INTERFACES)) return;
   INTERFACES = list;
   applyRememberedInterface();  // once per page open; a no-op after the first time
@@ -2224,7 +2311,7 @@ async function loadInterfaces() {
     const response = await fetch("/api/interfaces");
     if (!response.ok) return null;
     const body = await response.json();
-    INTERFACES = body.interfaces || [];
+    INTERFACES = withConnections(body.interfaces || []);
     // The card the server would scan on unasked (--interface at startup, the
     // only card, the mock's recording) - or null when it cannot say. Seeds
     // the selection so the page does not hold a scan that needs no pick;
@@ -2291,6 +2378,14 @@ function renderLicense(license) {
 // iw's words separately as body.detail.
 let scanDiagnostic = null;
 let scanExitCode = null;
+// The block the warning on screen is about ({ reason }, the answer's own
+// `blocked`), or null: no warning, or one about anything else. A new object
+// for each refusal, so that a read can tell which one it began after.
+let scanBlock = null;
+// The block the connection's read was refused for on this page, or null. Only
+// such a block can be gone because that read works: elsewhere the read may
+// never have needed what the scan needs.
+let linkRefusedFor = null;
 
 function renderScanDiagnostic() {
   const line = el("scan-diagnostic");
@@ -2389,7 +2484,9 @@ function describeInterface(iface) {
   ];
   parts.push(iface.ssid
     ? t("web.iface_connected_to", { ssid: iface.ssid })
-    : t("error.interface_idle"));
+    : iface.connected ? t("web.walktest_tag_connected")
+    // Not read is not "not connected".
+    : iface.link_unread ? t("error.interface_unread") : t("error.interface_idle"));
   return parts.join(", ");
 }
 
@@ -2401,7 +2498,7 @@ function describeInterface(iface) {
 function renderAutoscanConnectedNote() {
   const name = selectedInterface() || (INTERFACES.length === 1 ? INTERFACES[0].name : null);
   const iface = INTERFACES.find((i) => i.name === name);
-  el("autoscan-connected-note").hidden = !(iface && iface.ssid != null);
+  el("autoscan-connected-note").hidden = !(iface && (iface.ssid != null || iface.connected));
 }
 
 // How long a scan may take before the page stops saying "scanning" - on a
@@ -2419,6 +2516,12 @@ const SLOW_SCAN_S = 15;
 function scanMayWaitForPrompt() {
   return Boolean(SCAN_ROUTE) && SCAN_ROUTE.authorisation === "per_scan";
 }
+// How long load() waits for the list of cards before the button says that this
+// is what it waits for. A list that comes at once is never spoken of.
+const CARD_LIST_WAIT_MS = 500;
+// How long a try is on screen when the warning before it was about a block: a
+// block refuses at once, with the same sentence, and nothing would be seen.
+const BLOCKED_TRY_MS = 700;
 // While true, load() owns the Rescan button; renderScanControls leaves it.
 let scanInFlight = false;
 
@@ -2450,16 +2553,34 @@ function autoscanResultDue(session) {
   return (pendingAutoscanScan || landed) && !scanInFlight;
 }
 
+// Opened by a link on another website: the status line says why nothing is
+// scanned. The first scan's own line takes its place (load, render).
+async function openWithoutScan() {
+  el("meta").textContent = t("web.opened_by_another_site");
+  await loadInterfaces();
+  renderScanControls();
+}
+
 async function load(opts) {
   const onOpen = Boolean(opts && opts.onOpen);
   const button = el("rescan");
   scanInFlight = true;
   button.disabled = true;
   button.textContent = t("web.scanning");
+  // The warning is out of sight during the try, in its place, and comes back
+  // with the answer - or does not.
+  const tried = scanBlock === null ? null : new Promise((resolve) => setTimeout(resolve, BLOCKED_TRY_MS));
+  const warned = [el("error"), el("scan-diagnostic"), el("scan-exit-code")];
+  if (tried) for (const line of warned) line.classList.add("asked-again");
+  // Nothing scans yet: the system may hold the list for as long as a person
+  // takes to answer a question of its own.
+  const listing = setTimeout(() => { button.textContent = t("web.waiting_for_cards"); }, CARD_LIST_WAIT_MS);
+  await loadInterfaces();
+  clearTimeout(listing);
+  button.textContent = t("web.scanning");
   const slow = setTimeout(() => {
     if (scanMayWaitForPrompt()) button.textContent = t("web.scanning_slow");
   }, SLOW_SCAN_S * 1000);
-  await loadInterfaces();
   try {
     // Two cards, none picked: no request at all. The list
     // already says a pick is needed, and the screen state comes from it -
@@ -2489,6 +2610,7 @@ async function load(opts) {
     }
     pendingAutoscanScan = false;
     if (!response.ok) {
+      if (tried) await tried;
       // "loading..." must not outlive the attempt it announced: with
       // nothing on screen the status goes blank; with an earlier scan on
       // screen it already reads that scan's summary, which markStale dates.
@@ -2513,7 +2635,7 @@ async function load(opts) {
       renderScanExitCode();
       showError(response.status === 409
         ? t("api.scan_in_progress")
-        : (body.error || t("web.error_scan_failed_fallback")));
+        : (body.error || t("web.error_scan_failed_fallback")), body.blocked);
       return;
     }
     hideError();
@@ -2536,6 +2658,7 @@ async function load(opts) {
     showError(t("web.error_unreachable", { message: err.message }));
   } finally {
     clearTimeout(slow);
+    if (tried) for (const line of warned) line.classList.remove("asked-again");
     scanInFlight = false;
     button.disabled = false;
     button.textContent = t("web.rescan");
@@ -2543,7 +2666,9 @@ async function load(opts) {
   }
 }
 
-function showError(message) {
+// `blocked`: the block it is about, where the server names one.
+function showError(message, blocked) {
+  scanBlock = blocked ? { reason: blocked } : null;
   const box = el("error");
   box.textContent = message;
   box.hidden = false;
@@ -2553,6 +2678,7 @@ function showError(message) {
 // The pick-a-card screen state: no red box, no command line, no exit code.
 // The hint itself is renderScanControls' (`scan-pick-note`).
 function showPickNeededState() {
+  scanBlock = null;
   el("error").hidden = true;
   scanDiagnostic = null;
   scanExitCode = null;
@@ -2561,6 +2687,7 @@ function showPickNeededState() {
 }
 
 function hideError() {
+  scanBlock = null;
   el("error").hidden = true;
   el("stale").hidden = true;
   for (const node of [el("panels"), el("table")]) node.classList.remove("stale");
@@ -3563,10 +3690,15 @@ let linkTimer = null;
 let LINK = null;
 // Which connection the panel follows when more than one is associated. The
 // user's pick from the in-panel menu; the server keeps none, so it rides on
-// every poll. Null means "let the server decide".
+// every poll. Null means "let the server decide". The page never drops a pick
+// by itself: a card that leaves the list or loses its connection for a moment
+// is the same card when it is back, and only another pick replaces it (or a
+// reload, which starts without one).
 let linkInterface = null;
 
 async function pollLink() {
+  const picked = linkInterface;
+  const standing = scanBlock;
   try {
     const query = linkInterface ? "?interface=" + encodeURIComponent(linkInterface) : "";
     const response = await fetch("/api/link" + query);
@@ -3575,17 +3707,48 @@ async function pollLink() {
       return;
     }
     const body = await response.json();
+    if (body.blocked) linkRefusedFor = body.blocked;
+    const gone = !response.ok && picked !== null && await pickedCardGone(picked);
+    // The user picked another card meanwhile: this answer is not about it.
+    if (picked !== linkInterface) return;
     if (!response.ok) {
       // The server's sentence stands alone: it already says what failed.
-      showLinkError(body.error || t("error.link_unreadable"));
+      showLinkError(gone ? t("error.interface_gone") : body.error || t("error.link_unreadable"));
       return;
     }
     LINK = body;
     el("link-error").hidden = true;
+    // A connection was read, by a read that began after the scan was refused
+    // and that the same block had refused: it is gone, and its warning with
+    // it. "Not connected" is no such reading. Nothing is scanned.
+    if (body.connected && standing !== null && standing === scanBlock && standing.reason === linkRefusedFor) {
+      hideError();
+    }
     syncLiveInterfaces((body.interfaces || {}).all);
     renderLink();
   } catch (err) {
     showLinkError(t("web.error_link", { message: err.message }));
+  }
+}
+
+// After a poll of the picked card failed: whether the card is not listed. The
+// failed answer carries no list, so it is asked for here - which also keeps
+// the menus current while the card is away. An empty list is not "the card is
+// gone" (suspendUnusableSelection).
+async function pickedCardGone(picked) {
+  try {
+    const response = await fetch("/api/interfaces");
+    if (!response.ok) return false;
+    const list = (await response.json()).interfaces || [];
+    syncLiveInterfaces(list);
+    if (list.length === 0 || list.some((i) => i.name === picked)) return false;
+    if (picked === linkInterface) {
+      renderLinkPicker(withConnections(list).filter((i) => i.type === "managed" && (i.ssid !== null || i.connected))
+        .map((i) => i.name));
+    }
+    return true;
+  } catch (err) {
+    return false;
   }
 }
 
@@ -3628,12 +3791,14 @@ function renderLink() {
   el("link-body").hidden = false;
   el("link-notes").hidden = false;
   el("link-title").textContent = t("web.link_title");
-  renderLinkPicker();
+  renderLinkPicker((LINK.interfaces || {}).connected || []);
 
   // Two interfaces connected: the orange note below says so, with the
   // remedy; a second sentence by the title would say it twice.
   const status = el("link-status");
-  const ambiguous = (LINK.interfaces || {}).choice === "ambiguous";
+  // The same for a connection that could not be read: the note says it.
+  const choice = (LINK.interfaces || {}).choice;
+  const ambiguous = choice === "ambiguous" || choice === "unread";
   status.className = "count " + (LINK.connected ? "status-on" : "status-off");
   status.hidden = ambiguous;
   status.textContent = LINK.connected
@@ -3649,18 +3814,17 @@ function renderLink() {
 }
 
 // The in-panel interface menu, shown only while there is a real choice to make
-// (two or more adapters associated). Options are exactly those connections; the
-// pick is kept client-side in linkInterface and repeated on every poll. Once
-// the choice collapses - a cable pulled, an adapter roaming off - the menu
-// hides and the pick is dropped so the panel goes back to deciding for itself.
-function renderLinkPicker() {
+// (two or more adapters associated). Options are those connections and the
+// card the user picked, which stays among them while it is away or not
+// connected: the panel goes on saying what that card does, and does not move
+// to another one by itself. The pick is kept client-side in linkInterface and
+// repeated on every poll.
+function renderLinkPicker(connected) {
   const picker = el("link-iface-picker");
-  const connected = (LINK.interfaces || {}).connected || [];
-  picker.hidden = connected.length < 2;
-  if (picker.hidden) {
-    linkInterface = null;
-    return;
-  }
+  const offered = linkInterface === null || connected.includes(linkInterface)
+    ? connected : [linkInterface, ...connected];
+  picker.hidden = offered.length < 2;
+  if (picker.hidden) return;
   el("link-iface-label").textContent = t("web.link_iface_label");
   const select = el("link-iface");
   select.textContent = "";
@@ -3671,7 +3835,7 @@ function renderLinkPicker() {
     placeholder.selected = true;
     select.appendChild(placeholder);
   }
-  for (const name of connected) {
+  for (const name of offered) {
     const option = document.createElement("option");
     option.value = name;
     option.textContent = name;
@@ -3682,8 +3846,12 @@ function renderLinkPicker() {
 
 // "Not connected" is one of two answers here (no interface at all is the
 // other); two connected is the orange note's, and the title says nothing.
+// Where the list of cards says that the radio is off - of the card this panel
+// reads, or of every card when it reads none - that is the answer.
 function disconnectedStatus() {
   const choice = (LINK.interfaces || {}).choice;
+  const cards = ((LINK.interfaces || {}).all || []).filter((i) => LINK.interface ? i.name === LINK.interface : i.type === "managed");
+  if (cards.length && cards.every((i) => i.radio_off)) return t("web.link_radio_off");
   if (choice === "none") return t("web.link_no_interface_connected");
   return t("web.link_not_connected");
 }
@@ -3693,16 +3861,27 @@ function disconnectedStatus() {
 // and no line would show nothing, and an iw build we do not recognise would
 // fill `raw` while leaving the fields empty. The original line stays as the
 // cell's tooltip, so nothing is hidden either.
+// The sign before a value that was worked out from the link rate; the rate
+// itself is the system's own and has none.
+const APPROXIMATE_SIGN = "≈ ";
 function describeBitrate(rate) {
   if (!rate) return null;
+  const about = rate.mark === "approximate" ? APPROXIMATE_SIGN : "";
   const parts = [];
   if (rate.mbps !== null) parts.push(t("bitrate.mbps", { mbps: rate.mbps }));
-  if (rate.mcs !== null) parts.push(t("bitrate.mcs", { mcs: rate.mcs }));
-  if (rate.width_mhz !== null) parts.push(t("bitrate.width", { width: rate.width_mhz }));
-  if (rate.nss !== null) parts.push(t("bitrate.nss", { nss: rate.nss }));
+  if (rate.mcs !== null) parts.push(t("bitrate.mcs", { mcs: about + rate.mcs }));
+  if (rate.width_mhz !== null) parts.push(t("bitrate.width", { width: about + rate.width_mhz }));
+  if (rate.nss !== null) parts.push(t("bitrate.nss", { nss: about + rate.nss }));
   // short_gi is true or null, never false.
   if (rate.short_gi) parts.push(t("bitrate.short_gi"));
   return parts.length ? parts.join(" ") : (rate.raw || null);
+}
+
+// The cell's hint: the system's own line, and where a value was worked out,
+// that it was.
+function bitrateHint(rate) {
+  const worked = rate.mark === "approximate" && [rate.mcs, rate.nss, rate.width_mhz].some((v) => v !== null);
+  return [rate.raw, worked ? t("web.rate_approximate_note") : null].filter(Boolean).join("\n") || null;
 }
 
 // Field order is code; only the labels are translated - the same split the CLI
@@ -3724,6 +3903,7 @@ const LINK_LABELS = Object.fromEntries([
   ["txBitrate", "link.label.tx_bitrate"],
   ["rxTotal", "link.label.rx_counters"],
   ["txTotal", "link.label.tx_counters"],
+  ["cardRetries", "link.label.card_retries"],
   ["bssFlags", "link.label.bss_flags"],
   ["dtim", "link.label.dtim"],
   ["beacon", "link.label.beacon"],
@@ -3731,9 +3911,12 @@ const LINK_LABELS = Object.fromEntries([
   ["source", "link.label.source"],
 ].map(([field, key]) => [field, t(key)]));
 
+// One of the two may be unknown - a system that counts frames and no bytes -
+// and has the unknown sign in its own place.
 function counters(bytes, packets) {
-  if (bytes === null || packets === null) return null;
-  return t("link.counters", { bytes, packets });
+  if (bytes === null && packets === null) return null;
+  const unknown = t("cell.unknown");
+  return t("link.counters", { bytes: bytes ?? unknown, packets: packets ?? unknown });
 }
 
 // The rows only a multi-link connection (WiFi 7) has: its links, one line
@@ -3743,7 +3926,8 @@ function multiLinkRows(link) {
   if (!link.mld_address) return [];
   const unknown = t("cell.unknown");
   const lines = (link.links || []).map((part) => t("link.link_row", {
-    id: part.link_id ?? unknown, band: bandLabel(part.band), ch: part.channel ?? unknown, bssid: part.bssid }));
+    id: part.link_id ?? unknown, band: bandLabel(part.band), ch: part.channel ?? unknown,
+    bssid: part.bssid ?? unknown }));
   return [
     [LINK_LABELS.links, lines.length ? { lines } : null],
     [LINK_LABELS.mldAddress, link.mld_address],
@@ -3777,10 +3961,12 @@ function linkRows() {
       ? null : t("link.signal", { signal: link.signal_avg_dbm })],
     // The bitrate lines are shown verbatim: iw's syntax varies by generation and
     // the raw text is the one thing guaranteed not to have lost anything.
-    [L.rxBitrate, describeBitrate(link.rx), link.rx.raw],
-    [L.txBitrate, describeBitrate(link.tx), link.tx.raw],
+    [L.rxBitrate, describeBitrate(link.rx), bitrateHint(link.rx)],
+    [L.txBitrate, describeBitrate(link.tx), bitrateHint(link.tx)],
     [L.rxTotal, counters(link.rx_bytes, link.rx_packets)],
     [L.txTotal, counters(link.tx_bytes, link.tx_packets)],
+    // Only a card with a counter of its own has the row; Linux gives none.
+    ...((link.retry_counter ?? null) === null ? [] : [[L.cardRetries, link.retry_counter, t("link.card_retries_note")]]),
     [L.bssFlags, link.bss_flags === null ? null : link.bss_flags.join(" ")],
     [L.dtim, link.dtim_period],
     [L.beacon, link.beacon_int_tu === null
@@ -3882,6 +4068,8 @@ function renderLinkNotes(drawn) {
       connected: formatListWords(ifaces.connected || []) }) });
   } else if (ifaces.choice === "none") {
     notes.push({ text: t("web.note_link_none") });
+  } else if (ifaces.choice === "unread") {
+    notes.push({ text: t("web.note_link_unread") });
   }
   if ((LINK.links || []).length > 1) notes.push({ text: t("web.note_link_multi") });
 
@@ -4463,11 +4651,11 @@ el("import-note").textContent = t("web.import_note");
 // Only inside the desktop window (it loads the page with ?client=desktop). The
 // link points back at the same server without that mark; glimta-desktop turns
 // the target=_blank click into a system-browser launch.
-if (new URLSearchParams(location.search).get("client") === "desktop") {
+if (IN_DESKTOP_WINDOW) {
   const link = el("open-in-browser");
   link.href = location.origin + "/";
   link.textContent = t("web.open_in_browser");
-  el("desktop-links").hidden = false;
+  link.hidden = false;
 }
 
 el("rescan").addEventListener("click", load);
@@ -5053,12 +5241,16 @@ function showHistoryRecordState(ref) {
   el("history-selected").hidden = false;
 }
 
+function hideDrawings() {
+  for (const id of ["panels", "legend", "unplaced", "table-title", "scan-age-note", "table", "vendor"]) el(id).hidden = true;
+}
+
 function showHistoryList() {
   stopPlay();
   SCRUB = null;
   el("history-selected").hidden = true;
   el("history-scrub").hidden = true;
-  for (const id of ["panels", "legend", "unplaced", "table-title", "scan-age-note", "table", "vendor"]) el(id).hidden = true;
+  hideDrawings();
   el("history").hidden = false;
   const ref = historyOpenRef;
   historyOpenRef = null;
@@ -5096,6 +5288,7 @@ let historyData = null;
 
 function historyOpenRoute(ref) {
   if (!ref) { showHistoryList(); return; }
+  if (isPackageRef(ref)) { openPackage(ref, { fromHistory: true }); return; }
   const data = historyData || { sessions: [], manual: [], imported: [] };
   const session = /^local:([^/]+)(?:\/(\d+))?$/.exec(ref);
   if (session) {
@@ -5151,10 +5344,9 @@ function localTime(iso) {
 // from a width: the break depends on what the status line and the picker
 // happen to hold. Measured with the class OFF every time: with it on,
 // the full-width controls row would always look wrapped, and the header
-// would never come back to one line when the window grows. The observer
-// is on the header itself - a resize, a longer status, a picker appearing
-// all change its box - and a toggle here re-fires it once with the same
-// answer, then stops.
+// would never come back to one line when the window grows. One observer
+// is on the header's box - a toggle here re-fires it once with the same
+// answer, then stops - and one on what the header holds.
 function layoutHeader() {
   const header = document.querySelector("header");
   const brand = header.querySelector(".brand");
@@ -5473,8 +5665,8 @@ function fitTables() {
         })
       : null,
   });
-  const tables = document.querySelectorAll("#walktests-end-table, #history-sessions-table, #history-singles-table,"
-    + " #snapshots-list table, #walktests-list table, #walktests-sites-table");
+  const tables = document.querySelectorAll("#walktests-end-table, #history-areas-table, #history-sessions-table, #history-singles-table, #history-packages-table,"
+    + " #history-items table, #snapshots-list table, #walktests-list table, #walktests-sites-table");
   for (const table of tables) {
     const box = table.parentElement;
     if (!box || !box.classList.contains("table-scroll")) continue;
@@ -5506,7 +5698,8 @@ function renderHistoryList(data) {
     ...data.manual.map((record) => ({ ...record, source: t("web.rescan") })),
     ...data.imported.map((record) => ({ ...record, source: t("web.history_source_imported") })),
   ].sort((a, b) => String(b.scanned_at || "").localeCompare(String(a.scanned_at || "")));
-  const total = data.sessions.length + singles.length;
+  const packages = data.packages || [];
+  const total = data.sessions.length + singles.length + packages.length;
   if (total === 0) {
     // Not an error - no scans directory yet, or nothing recorded. Say so, and
     // say how to change it.
@@ -5523,6 +5716,11 @@ function renderHistoryList(data) {
   body.appendChild(data.sessions.length ? _sessionsTable(data.sessions) : _groupEmpty(t("web.history_no_sessions")));
   body.appendChild(_historyHeading("history-singles-title", t("web.history_singles_title")));
   body.appendChild(singles.length ? _singlesTable(singles) : _groupEmpty(t("web.history_no_singles")));
+  // The records of packages somebody imported: there only when there are any.
+  if (packages.length) {
+    body.appendChild(_historyHeading("history-packages-title", t("web.history_source_imported")));
+    body.appendChild(_packagedTable(packages, null, "history-packages-table"));
+  }
   fitTables();
 }
 
@@ -6544,6 +6742,14 @@ function renderSnapshotSummary(data, mark = null) {
   sourcesHead.appendChild(_th(t("web.snapshots_sources_col_interface")));
   sourcesHead.appendChild(_th(t("web.snapshots_sources_col_connection")));
   sourcesHead.appendChild(_th(t("web.snapshots_sources_col_scans"), "num"));
+  sourcesHead.appendChild(_th(""));
+  // Every source is a finished snapshot, and each is a package of its own; so
+  // are some of those the report leaves out, in the list below. What they are
+  // is said once.
+  el("snapshots-package-note").textContent = packageNote(t("web.package_hint_snapshot"));
+  el("snapshots-package-note").hidden = data.sources.length === 0
+    && !data.excluded.some((item) => excludedHasPackage(item.code));
+  el("snapshots-package-error").hidden = true;
   sourcesBody.textContent = "";
   for (const source of data.sources) {
     const tr = document.createElement("tr");
@@ -6565,6 +6771,9 @@ function renderSnapshotSummary(data, mark = null) {
     tr.appendChild(cardCell);
     tr.appendChild(_cell(_connectionText(source.connection_start)));
     tr.appendChild(_cell(String(source.scan_count), "num"));
+    const packageCell = document.createElement("td");
+    packageCell.appendChild(snapshotPackageLink(data.area_id, source.snapshot_id, "snapshots-package-error"));
+    tr.appendChild(packageCell);
     if (mark && source.snapshot_id === mark) tr.classList.add("hl");
     sourcesBody.appendChild(tr);
   }
@@ -6576,11 +6785,13 @@ function renderSnapshotSummary(data, mark = null) {
   // it into the table above (a broken/unreadable/Uncomputable snapshot).
   const excludedPanel = el("snapshots-excluded");
   excludedPanel.hidden = data.excluded.length === 0;
+  el("snapshots-excluded-package-error").hidden = true;
   if (data.excluded.length) {
     const excludedHead = document.querySelector("#snapshots-excluded-table thead tr");
     excludedHead.textContent = "";
     excludedHead.appendChild(_th(t("web.snapshots_excluded_col_snapshot")));
     excludedHead.appendChild(_th(t("web.snapshots_excluded_col_reason"), "main"));
+    excludedHead.appendChild(_th(""));
     const excludedBody = document.querySelector("#snapshots-excluded-table tbody");
     excludedBody.textContent = "";
     for (const item of data.excluded) {
@@ -6591,9 +6802,22 @@ function renderSnapshotSummary(data, mark = null) {
       if (item.file) tr.title = item.file;
       tr.appendChild(_cell(item.snapshot_id));
       tr.appendChild(_cell(excludedReasonText(item.code), "reason main"));
+      const packageCell = document.createElement("td");
+      if (excludedHasPackage(item.code)) {
+        packageCell.appendChild(
+          snapshotPackageLink(data.area_id, item.snapshot_id, "snapshots-excluded-package-error"));
+      }
+      tr.appendChild(packageCell);
       excludedBody.appendChild(tr);
     }
   }
+}
+
+// Whether a snapshot the report leaves out for this code is a finished one
+// whose files can be read: nothing is wrong with the record, only the report's
+// numbers cannot be made of it. For the other codes the route has no package.
+function excludedHasPackage(code) {
+  return ["all_scans_empty", "empty_scan_in_snapshot", "missing_last_seen_boottime_s"].includes(code);
 }
 
 // One sentence per exclusion code (snapshot_report.EXCLUDED_CODES) - a
@@ -6674,6 +6898,111 @@ const PLAY_MS = 1200;  // fixed rate: predictable, does not vary per interval
 let SCRUB = null;
 let scrubTimer = null;
 
+// --- a record as a package ---------------------------------------------
+
+function packageNote(hint) {
+  return hint + " " + t("web.package_warning");
+}
+
+function packageLink(href, errorId) {
+  const link = document.createElement("a");
+  link.className = "download";
+  link.textContent = t("web.package_download");
+  link.setAttribute("download", "");
+  link.href = href;
+  bindPackageLink(link, errorId);
+  return link;
+}
+
+function snapshotPackageLink(areaId, snapshotId, errorId) {
+  const query = "?" + new URLSearchParams({ site_id: currentSiteId, area_id: areaId, snapshot_id: snapshotId });
+  return packageLink("/api/snapshots/package" + query, errorId);
+}
+
+// The server's sentence for why there is no package, or null when there is
+// one. The body of a package is not read here: the link itself saves it.
+async function packageRefusal(href) {
+  try {
+    const response = await fetch(href, { cache: "no-store" });
+    if (response.ok) {
+      if (response.body) response.body.cancel().catch(() => {});
+      return null;
+    }
+    const data = await response.json().catch(() => ({}));
+    return data.error || t("web.error_unreachable", { message: String(response.status) });
+  } catch (err) {
+    return t("web.error_unreachable", { message: err.message });
+  }
+}
+
+// A plain link with a "download" would save nothing, or the refusal itself,
+// and say so nowhere on the page. So a click asks first - the server keeps the
+// package it built for that (glimta/web/kept_package.py) - and then the link is
+// followed as the other downloads are: saved by the browser or the window,
+// under the name the server gives. A click with a modifier key, and the
+// address copied, are the link's own.
+function bindPackageLink(link, errorId) {
+  let asking = false, following = false;
+  link.addEventListener("click", async (event) => {
+    if (following || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (asking) return;
+    const href = link.href;
+    const error = el(errorId);
+    error.hidden = true;
+    asking = true;
+    link.setAttribute("aria-busy", "true");
+    const refusal = await packageRefusal(href);
+    link.removeAttribute("aria-busy");
+    asking = false;
+    // Another record, or the list, is on screen by now.
+    if (!link.isConnected || link.hidden || link.href !== href || !link.getClientRects().length) return;
+    if (refusal !== null) {
+      error.textContent = refusal;
+      error.hidden = false;
+      return;
+    }
+    following = true;
+    link.click();
+    following = false;
+  });
+}
+
+// `session`: the one that is open, or null for any other record. One that is
+// still recording has no package.
+function showSessionPackage(session) {
+  const offered = session !== null && session.status !== "running";
+  if (offered) {
+    el("history-package").href = "/api/history/package" + "?session_id=" + encodeURIComponent(session.session_id);
+    el("history-package-note").textContent = packageNote(t("web.package_hint_session"));
+  }
+  el("history-package").hidden = !offered;
+  el("history-package-note").hidden = !offered;
+  el("history-package-error").hidden = true;
+}
+
+el("history-package").textContent = t("web.package_download");
+el("history-remove").textContent = t("web.license_remove");
+bindPackageLink(el("history-package"), "history-package-error");
+
+// The walk-test that is on screen, or null while there is none: it has a
+// package when an area of it was recorded to its end and nothing is being
+// recorded any more.
+function showWalktestPackage(body) {
+  const offered = body !== null && body.status !== "running" && body.areas.some((a) => a.status === "done");
+  if (offered) {
+    const query = new URLSearchParams({ site_id: body.site_id, walktest_id: body.walktest_id });
+    el("walktests-package").href = "/api/walktests/package?" + query;
+    el("walktests-package-note").textContent = t("web.package_warning");
+  }
+  el("walktests-package").hidden = !offered;
+  el("walktests-package-note").hidden = !offered;
+  el("walktests-package-error").hidden = true;
+}
+
+el("walktests-package").textContent = t("web.package_download");
+bindPackageLink(el("walktests-package"), "walktests-package-error");
+
 // The heading's title: the recording's own timestamp in local time, the
 // ISO value in the title attribute - never a directory or file name.
 function setHistoryTitle(iso) {
@@ -6687,6 +7016,18 @@ function setHistoryCrumbKind(text) {
   el("history-crumb-sep").hidden = !text;
 }
 
+// The player over `count` scans, standing at `start` (from 1).
+function showScrub(count, start) {
+  el("history-scrub").hidden = false;
+  el("scrub-play").textContent = t("web.scrub_play");
+  // The counter's width is settled once per session, from the widest text
+  // it will hold ("NN/NN"), so it does not change as the index climbs.
+  el("scrub-counter").style.minWidth = (2 * String(count).length + 1) + "ch";
+  const range = el("scrub");
+  range.max = String(count);
+  range.value = String(start);
+}
+
 // `session` is the list's own entry for it (GET /api/history), so the
 // heading says what the row said: start, interval, count, state. Opening
 // anything switches History to its record state (the list section goes).
@@ -6697,21 +7038,16 @@ async function openSession(session, opts) {
   const count = session.scan_count;
   const start = Math.min(Math.max(1, opts.index || 1), Math.max(1, count));
   SCRUB = { session: session.session_id, count, index: start };
+  clearPackageParts();
   setHistoryCrumbKind(t("web.history_sessions_title"));
   setHistoryTitle(session.started_at);
+  showSessionPackage(session);
   el("history-selected-subtitle").textContent = t("web.history_session_subtitle", {
     interval: autoscanIntervalWords(session.interval_minutes),
     scans: t("web.count_scans", { count }),
     status: historyStatusWord(session.status),
   });
-  el("history-scrub").hidden = false;
-  el("scrub-play").textContent = t("web.scrub_play");
-  // The counter's width is settled once per session, from the widest text
-  // it will hold ("NN/NN"), so it does not change as the index climbs.
-  el("scrub-counter").style.minWidth = (2 * String(count).length + 1) + "ch";
-  const range = el("scrub");
-  range.max = String(count);
-  range.value = String(start);
+  showScrub(count, start);
   // The list stays, with its Open button saying "Opening", until the first
   // scan is in hand (or has failed - the error is in the record view).
   await drawScrubFrame();
@@ -6728,9 +7064,11 @@ async function openRecord(ref, record, opts) {
   stopPlay();
   if (!opts.fromHistory) hashNavigate(historyHash(ref));
   SCRUB = null;
+  clearPackageParts();
   el("history-scrub").hidden = true;
   const upload = ref.startsWith("upload:");
   setHistoryCrumbKind(upload ? null : t("web.history_singles_title"));
+  showSessionPackage(null);
   setHistoryTitle(record ? record.scanned_at : null);
   el("history-selected-subtitle").textContent = "";
   const loaded = await openHistoryScan(ref);
@@ -6747,7 +7085,348 @@ async function openRecord(ref, record, opts) {
         source: record ? record.source : t("web.history_source_imported"), networks });
 }
 
+// --- a package somebody opened -------------------------------------------
+
+// upload:package/<id>[/<item>]: a package that is only looked at.
+// package:<record>: one record of a package that was imported. What either
+// holds comes from /api/history/record, a scan of it from where every other
+// scan comes from. The names in it are text: nothing here is looked up by them.
+function isPackageRef(ref) {
+  return ref.startsWith("upload:package/") || ref.startsWith("package:");
+}
+
+// What only an opened package has on screen; every other record clears it.
+function clearPackageParts() {
+  for (const id of ["history-places", "history-notes", "history-skipped", "history-items", "history-frame-note"]) {
+    el(id).replaceChildren();
+  }
+  el("history-places").hidden = true;
+  el("history-frame-note").hidden = true;
+  el("history-walk").hidden = true;
+  showPackageRemove(null);
+}
+
+function packageKindWord(kind) {
+  return kind === "session" ? t("web.hedy_card_session")
+    : kind === "walktest" ? t("web.hedy_card_walktest") : t("web.hedy_card_snapshot");
+}
+
+function packageIntervalWords(seconds) {
+  return seconds % 60 ? t("web.autoscan_interval_option_seconds", { count: seconds }) : autoscanIntervalWords(seconds / 60);
+}
+
+function _placesText(item) {
+  const names = [item.site_name, item.area_name].filter(Boolean);
+  const text = document.createDocumentFragment();
+  names.forEach((name, i) => {
+    if (i) text.append(" / ");
+    const bdi = document.createElement("bdi");
+    bdi.textContent = name;
+    text.append(bdi);
+  });
+  return names.length ? text : null;
+}
+
+function _noteLine(text) {
+  const p = document.createElement("p");
+  p.className = "note";
+  p.textContent = text;
+  return p;
+}
+
+// One line of a table of packaged records: Started (and the places under it) |
+// kind | Status | Scans | Open. A snapshot has no state of its own to name; a
+// stored record that cannot be read has its sentence and nothing to open.
+// `stored` is the list of the imported ones: Remove stands beside Open there,
+// and its question takes the row's place, as a walk-test's does.
+function _packagedRow(item, openRef, stored) {
+  const tr = document.createElement("tr");
+  if (item.broken) {
+    tr.className = "broken";
+    tr.appendChild(_noteCell(recordCodeText(item.code)));
+    for (const cls of ["", "", "num", ""]) tr.appendChild(_cell("", cls));
+    return tr;
+  }
+  if (stored && item.ref === historyRemoving) {
+    tr.className = "confirm-delete";
+    const question = _cell(t("web.package_remove_confirm"), "main");
+    question.colSpan = 4;
+    const answer = _cell("", "actions");
+    answer.append(..._removeButtons(item.ref, () => askPackageRemove(null, item.ref)));
+    tr.append(question, answer);
+    return tr;
+  }
+  const started = _whenCell(localTime(item.started_at), "main", item.started_at);
+  const places = _placesText(item);
+  if (places) {
+    const note = document.createElement("span");
+    note.className = "places-note";
+    note.append(places);
+    started.appendChild(note);
+  }
+  tr.appendChild(started);
+  tr.appendChild(_cell(packageKindWord(item.kind)));
+  const status = document.createElement("td");
+  if (item.state) status.appendChild(_statusBadge(item.state));
+  tr.appendChild(status);
+  tr.appendChild(_cell(t("web.count_scans", { count: item.total }), "num"));
+  const actions = _openCell(item.ref, item.ref === openRef, () => openPackage(item.ref));
+  if (stored) {
+    actions.className = "actions";
+    const remove = document.createElement("button");
+    remove.className = "danger";
+    remove.textContent = t("web.license_remove");
+    remove.addEventListener("click", () => askPackageRemove(item.ref));
+    actions.appendChild(remove);
+  }
+  tr.appendChild(actions);
+  return tr;
+}
+
+// Removing an imported record. The question is asked on the page, in the
+// row's place or under the record's facts, with the focus on the answer that
+// removes nothing; no dialog, so it is the same in the desktop window.
+let historyRemoving = null;  // the ref whose row asks
+
+function _removeButtons(ref, keep) {
+  const yes = document.createElement("button");
+  yes.className = "danger";
+  yes.textContent = t("web.license_remove");
+  yes.addEventListener("click", () => {
+    yes.disabled = true;
+    removePackage(ref);
+  });
+  const no = document.createElement("button");
+  no.className = "keep";
+  no.textContent = t("web.walktest_keep");
+  no.addEventListener("click", keep);
+  return [yes, no];
+}
+
+// The list with the question at `ref`'s row, or without one: then the focus
+// goes back to the row it was asked at.
+function askPackageRemove(ref, askedAt) {
+  historyRemoving = ref;
+  el("history-remove-error").hidden = true;
+  renderHistoryList(historyData);
+  const at = ref ? el("history-packages-table").querySelector("tr.confirm-delete button.keep")
+    : el("history-packages-table").querySelector(`button[data-ref="${CSS.escape(askedAt)}"]`);
+  if (at) at.focus();
+}
+
+// The same on the record's own page; null for every other record.
+function showPackageRemove(ref) {
+  const button = el("history-remove"), box = el("history-remove-confirm");
+  const ask = (asking) => {
+    button.hidden = !ref || asking;
+    box.hidden = !asking;
+    box.replaceChildren();
+    if (!asking) return;
+    const question = document.createElement("p");
+    question.textContent = t("web.package_remove_confirm");
+    const buttons = _removeButtons(ref, () => { ask(false); button.focus(); });
+    box.append(question, buttons[0], " ", buttons[1]);
+    buttons[1].focus();
+  };
+  button.onclick = () => ask(true);
+  ask(false);
+}
+
+// What the server says decides: the list is asked for again after a yes,
+// whether or not the record was still there. An open record's page goes.
+async function removePackage(ref) {
+  let failed = null;
+  try {
+    const query = "?ref=" + encodeURIComponent(ref);
+    const response = await fetch("/api/history/record" + query, { method: "DELETE" });
+    if (!response.ok) failed = startErrorText(await response.json());
+  } catch (err) {
+    failed = t("web.error_unreachable", { message: err.message });
+  }
+  historyRemoving = null;
+  if (historyOpenRef === ref) { hashClear(); showHistoryList(); }
+  await loadHistoryList();
+  el("history-remove-error").textContent = failed || "";
+  el("history-remove-error").hidden = failed === null;
+  (el("history-packages-title") || el("history-sessions-title") || el("history-body")).focus();
+}
+
+let historyPackagesExpanded = false;
+
+function _packagedTable(items, openRef, id) {
+  const table = document.createElement("table");
+  table.className = "list";
+  if (id) table.id = id;
+  const head = table.createTHead().insertRow();
+  head.appendChild(_th(t("web.history_col_started"), "main"));
+  head.appendChild(_th(""));
+  head.appendChild(_th(t("web.history_col_status")));
+  head.appendChild(_th(t("web.history_col_scans"), "num"));
+  head.appendChild(_th(""));
+  return _limitedTable(table, items, (item) => _packagedRow(item, openRef, Boolean(id)), {
+    expanded: !id || historyPackagesExpanded, moreId: "history-packages-more",
+    expand: () => { historyPackagesExpanded = true; },
+    fallback: () => el("history-packages-title"),
+  });
+}
+
+// The turns of a session that made no scan: how many, then each with its
+// place in the plan, its time and, where there is a true word for it, why.
+function _skippedTurns(item) {
+  const box = document.createDocumentFragment();
+  if (!item.skipped_turns.length) return box;
+  const count = document.createElement("p");
+  count.className = "meta";
+  count.tabIndex = -1;
+  count.textContent = t("web.autoscan_skipped", { count: item.skipped_turns.length });
+  const table = document.createElement("table");
+  table.className = "list";
+  box.append(count, _limitedTable(table, item.skipped_turns, (turn) => {
+    const tr = document.createElement("tr");
+    tr.appendChild(_cell(item.planned_turns
+      ? t("web.scrub_counter", { index: turn.turn, count: item.planned_turns }) : String(turn.turn), "num"));
+    tr.appendChild(_cell(turn.at ? localTime(turn.at) : t("cell.unknown"), "main", turn.at));
+    tr.appendChild(_cell(turn.code === "scan_in_progress" ? runErrorText(turn.code) : ""));
+    return tr;
+  }, { expanded: false, moreId: "history-skipped-more", expand: () => {}, fallback: () => count }));
+  return box;
+}
+
+// `opts.notes`: what the answer to an import said of the whole package.
+async function openPackage(ref, opts) {
+  opts = opts || {};
+  stopPlay();
+  if (!opts.fromHistory) hashNavigate(historyHash(ref));
+  SCRUB = null;
+  const query = "?ref=" + encodeURIComponent(ref);
+  let data = null, failed = null;
+  try {
+    const response = await fetch("/api/history/record" + query);
+    data = await response.json();
+    if (!response.ok) failed = data.error || t("web.error_scan_failed_fallback");
+  } catch (err) {
+    failed = t("web.error_unreachable", { message: err.message });
+  }
+  clearPackageParts();
+  hideDrawings();
+  el("history-scrub").hidden = true;
+  el("history-selected-subtitle").textContent = "";
+  el("history-open-error").textContent = failed || "";
+  el("history-open-error").hidden = failed === null;
+  setHistoryCrumbKind(ref.startsWith("upload:") ? null : t("web.history_source_imported"));
+  showSessionPackage(null);
+  setHistoryTitle(null);
+  showHistoryRecordState(ref);
+  if (failed !== null) return;
+  showPackageRemove(ref.startsWith("package:") ? ref : null);
+  const item = data.item;
+  for (const note of [...(opts.notes || []), ...data.notes, ...(item ? item.notes : [])]) el("history-notes").appendChild(_noteLine(note));
+  if (data.items.length > 1 || !item) {
+    el("history-items").appendChild(_packagedTable(data.items, item ? item.ref : null));
+    fitTables();
+  }
+  if (item) { await showPackageItem(item); return; }
+  // Several records have no one start: the title says what they are.
+  el("history-selected-name").textContent =
+    formatListWords([...new Set(data.items.map((one) => packageKindWord(one.kind)))]);
+  el("history-selected-name").title = "";
+}
+
+async function showPackageItem(item) {
+  setHistoryTitle(item.started_at);
+  const scans = t("web.count_scans", { count: item.total });
+  const facts = item.kind === "session"
+    ? t("web.history_session_subtitle", {
+        interval: packageIntervalWords(item.interval_s), scans, status: historyStatusWord(item.state) })
+    : item.kind === "walktest" ? packagedWalktestFacts(item.walktest) : scans;
+  const what = t("web.history_record_subtitle", { source: packageKindWord(item.kind), networks: facts });
+  el("history-selected-subtitle").textContent = item.ref.startsWith("upload:")
+    ? t("web.history_upload_subtitle", { networks: what })
+    : t("web.history_record_subtitle", { source: t("web.history_source_imported"), networks: what });
+  const places = _placesText(item);
+  if (places) el("history-places").append(places);
+  el("history-places").hidden = !places;
+  el("history-skipped").appendChild(_skippedTurns(item));
+  if (item.kind === "walktest") renderPackagedWalktest(item.walktest);
+  // Every scan that was made has its place in the player; one that was left
+  // out says so there.
+  const frames = [...item.scans, ...item.left_out].sort((a, b) => a.number - b.number);
+  if (!frames.length) return;  // a walk-test that took no closing scan
+  SCRUB = { item, frames, count: frames.length, index: 1 };
+  showScrub(frames.length, 1);
+  await drawScrubFrame();
+}
+
+// How a walk-test out of a package ended, and its facts: the line of the
+// walk-test's own page. One that stopped by itself says why, where there is a
+// sentence for it.
+function packagedWalktestFacts(body) {
+  // Cancelled by the user: the record of a walk-test calls that aborted too.
+  const status = body.status === "stopped" ? "aborted" : body.status;
+  const { title, facts, early } = walktestEndWords({ ...body, status });
+  const said = status === "interrupted" ? historyStatusWord(status) : title;
+  return said + " \u00b7 " + (early && body.status === "completed"
+    ? t("web.walktest_site_meta_early", facts) : t("web.walktest_site_meta", facts));
+}
+
+function renderPackagedWalktest(body) {
+  const why = body.status === "aborted" ? runErrorText(body.last_error_code) : null;
+  if (why) el("history-notes").appendChild(_noteLine(why));
+  // An area that was not completed is shown as well when the package has
+  // something of it, and one without samples is not in the graph.
+  const shown = body.areas.filter((area) => area.report);
+  if (!shown.length) return;
+  el("history-walk").hidden = false;
+  el("history-walk-graph").hidden = !shown.some((area) => area.sampled);
+  el("history-walk-title").textContent = t("web.walktest_graph_title");
+  el("history-walk-hint").textContent = t("web.walktest_graph_hint");
+  el("history-areas-title").textContent = t("web.walktest_areas_title");
+  const nameOf = () => t("cell.unknown");
+  renderWalktestSiteChart(body, el("history-walk-chart"), el("history-walk-legend"), nameOf);
+  walktestGapNote(el("history-walk-gap-note"), shown.map((area) => area.report));
+  renderWalktestAreasTable(body, el("history-areas-table"), nameOf, null);
+  fitTables();
+}
+
+// Which area of a walk-test a closing scan is of, and of a closing snapshot
+// whether it is the warm-up scan.
+function _closingScanNote(body, number) {
+  const area = body.areas.find((a) => (a.closing || []).includes(number));
+  if (!area) return "";
+  const turn = area.closing.indexOf(number) + 1;
+  const name = area.area_name || t("cell.unknown");
+  return turn > area.warmup_scans ? name
+    : name + " \u00b7 " + t("web.snapshots_turn_warmup", { turn, total: area.closing.length });
+}
+
+async function drawPackageFrame() {
+  const state = SCRUB;
+  const { item, frames, count, index } = state;
+  const frame = frames[index - 1];
+  const note = el("history-frame-note");
+  el("scrub").value = String(index);
+  el("scrub-counter").textContent = t("web.scrub_counter", { index, count });
+  el("scrub-when").textContent = frame.scanned_at ? localTime(frame.scanned_at) : t("cell.unknown");
+  el("scrub-when").title = frame.scanned_at || "";
+  // Why the program that made the package could not read a scan is about that
+  // computer's folders: said here, a sentence about them would be untrue.
+  note.textContent = frame.code ? (frame.by === "reader" ? recordCodeText(frame.code) : t("web.record_unknown"))
+    : item.kind === "walktest" ? _closingScanNote(item.walktest, frame.number)
+    : frame.number < item.warmup_scans ? t("web.snapshots_turn_warmup", { turn: index, total: count }) : "";
+  note.hidden = !note.textContent;
+  if (frame.code) {
+    el("history-open-error").hidden = true;
+    hideDrawings();
+    return;
+  }
+  await openHistoryScan(item.ref + "/" + frame.number);
+  // The player moved on while this scan was on its way, and what it stands
+  // at now may have nothing to draw.
+  if (SCRUB === state && state.index !== index) await drawPackageFrame();
+}
+
 async function drawScrubFrame() {
+  if (SCRUB.frames) { await drawPackageFrame(); return; }
   const { session, count, index } = SCRUB;
   const loaded = await openHistoryScan("local:" + session + "/" + index);
   el("scrub").value = String(index);
@@ -6792,6 +7471,7 @@ function syncImportButtons() {
   info.textContent = file ? t("web.import_file_info", { name: file.name, size: formatSize(file.size) }) : "";
   info.title = file ? file.name : "";
   info.hidden = !file;
+  el("import-package-notes").replaceChildren();
 }
 
 // Bytes in decimal units, the way GNOME Files counts them (1 kB = 1000
@@ -6805,6 +7485,16 @@ function formatSize(bytes) {
   return t("web.size_mb", { n: (bytes / 1e6).toFixed(1) });
 }
 
+// A package of several records was imported: they are in the list, new or
+// there already, and the first of them has the focus.
+async function showImported(stored) {
+  historyPackagesExpanded = true;
+  await loadHistoryList();
+  for (const note of stored.notes) el("import-package-notes").appendChild(_noteLine(note));
+  const button = el("history-body").querySelector(`button[data-ref="${CSS.escape(stored.records[0].ref)}"]`);
+  if (button) button.focus();
+}
+
 async function doImport(mode) {
   const file = el("import-file").files[0];
   if (!file) return;
@@ -6813,27 +7503,30 @@ async function doImport(mode) {
   // ticking on behind its own error message.
   stopPlay();
   el("import-error").hidden = true;
+  el("import-package-notes").replaceChildren();
   const query = mode === "view" ? "?mode=view" : "?mode=import";
   try {
-    const text = await file.text();
     const response = await fetch("/api/history/import" + query, {
       method: "POST",
-      headers: { "Content-Type": "text/plain" },
-      body: text,
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file,
     });
     const data = await response.json();
     if (!response.ok) {
       // The server states WHY plainly - CSV is lossy, anon-json is share-only,
       // wrong schema version, corrupt. Show that reason, not just "rejected".
       el("import-error").textContent =
-        data.reason ? data.error + " " + data.reason : (data.error || t("web.import_failed"));
+        data.reason ? data.error + " " + data.reason
+          : (data.code && runErrorText(data.code)) || data.error || t("web.import_failed");
       el("import-error").hidden = false;
       return;
     }
     el("import-file").value = "";
     syncImportButtons();
+    if (data.package && data.package.records.length > 1) { await showImported(data.package); return; }
     if (mode === "import") loadHistoryList();
-    openRecord(data.ref, null);
+    if (isPackageRef(data.ref)) openPackage(data.ref, { notes: data.package ? data.package.notes : [] });
+    else openRecord(data.ref, null);
   } catch (err) {
     el("import-error").textContent = t("web.error_unreachable", { message: err.message });
     el("import-error").hidden = false;
@@ -8099,12 +8792,13 @@ function renderWalktestAwaiting(w, digest) {
     samples: t("web.walktest_samples", { count: n, n }),
   });
   const failed = el("walktests-env-scan-failed");
-  const closedReason = closed && (closed.scan_error || runErrorText(closed.scan_error_code));
+  const closedReason = closed && (closed.block_error || closed.scan_error || runErrorText(closed.scan_error_code));
   if (closedReason) {
     // scan_error is the sentence the runner recorded (the same
     // describe_for_web the Live page shows - what happened, what to do);
     // the command and iw's words are scan_error_detail, on the dim line.
     // With no sentence (a disk failure, a bug) the code is worded here.
+    // block_error, where the server knows it, is why the card could not be used.
     failed.textContent = t("web.walktest_env_scan_failed", { area, error: closedReason });
     failed.hidden = false;
     renderScanDiagnosticLine("walktests-env-scan-failed-detail", closed.scan_error_detail);
@@ -8221,6 +8915,7 @@ async function showWalktestEnd(siteId, walktestId, opts) {
   el("walktests-end-title").textContent = "";
   el("walktests-end-meta").replaceChildren(_loadingSign());  // the facts line, until the result is in hand
   el("walktests-end-abort").hidden = true;
+  showWalktestPackage(null);
   el("walktests-end-crumb-test").textContent = "";
   document.querySelector("#walktests-end-table thead tr").textContent = "";
   document.querySelector("#walktests-end-table tbody").textContent = "";
@@ -8282,6 +8977,10 @@ function walktestSurroundingsCell(body, area) {
   // "Connected network only" takes no closing scan: say so rather than a bare "-".
   if (!body.environment_scan) return { text: t("web.walktest_sur_cell_off"), cls: "none" };
   const sur = report.surroundings;
+  // Of a package: the walk stopped in this area, and nobody says that a scan failed.
+  if (!sur && area.status !== "done" && !area.scan_error_code && !report.surroundings_error) {
+    return { text: t("cell.unknown"), cls: "" };
+  }
   if (!sur || area.scan_error || area.scan_error_code || report.surroundings_error) return { text: t("web.walktest_env_failed"), cls: "" };
   const ch = sur.connected_channel === null || sur.connected_channel === undefined ? t("cell.unknown") : sur.connected_channel;
   const same = sur.same_channel_count
@@ -8295,7 +8994,9 @@ function walktestSurroundingsCell(body, area) {
   return { text, cls: sur.same_channel_count ? "warn" : "" };
 }
 
-function renderWalktestEnd(body) {
+// What the heading of a walk-test's result says: how it ended, and the facts
+// for the line under it.
+function walktestEndWords(body) {
   const done = body.areas.filter((a) => a.status === "done").length;
   const planned = body.planned_areas.length;
   let title;
@@ -8308,16 +9009,9 @@ function renderWalktestEnd(body) {
     title = t("web.walktest_finished_early", { done, planned: t("web.count_areas", { count: planned }) });
     early = true;
   }
-  // The heading is the run itself (its start time); the status sentence
-  // - finished, finished early, cancelled - leads the summary line.
-  el("walktests-end-title").textContent = walktestIdWords(body.walktest_id);
-  // An aborted run that stopped on its own (not the person): one line with
-  // the kind of failure, under the summary line.
-  const abortLine = el("walktests-end-abort");
-  const abortText = body.status === "aborted" ? runErrorText(body.last_error_code) : null;
-  abortLine.textContent = abortText || "";
-  abortLine.hidden = !abortText;
-  const total = body.areas.reduce((sum, a) => sum + (a.report ? a.report.connection.duration_s || 0 : 0), 0);
+  // How long one area took may be unknown in a package: then the whole is, too.
+  const times = body.areas.map((a) => a.report ? a.report.connection.duration_s : 0);
+  const total = times.includes(null) ? null : times.reduce((sum, time) => sum + (time || 0), 0);
   const facts = {
     done,
     planned: t("web.count_areas", { count: planned }),
@@ -8328,11 +9022,28 @@ function renderWalktestEnd(body) {
         ? t("web.walktest_mode_with_env_snapshot")
         : t("web.walktest_mode_with_env"),
   };
+  return { title, facts, early };
+}
+
+function renderWalktestEnd(body) {
+  const { title, facts, early } = walktestEndWords(body);
+  // The heading is the run itself (its start time); the status sentence
+  // - finished, finished early, cancelled - leads the summary line.
+  el("walktests-end-title").textContent = walktestIdWords(body.walktest_id);
+  // An aborted run that stopped on its own (not the person): one line with
+  // the kind of failure, under the summary line.
+  const abortLine = el("walktests-end-abort");
+  // block_error: what kept the card from being read, while the server knows it.
+  const abortText = body.status === "aborted" ? body.block_error || runErrorText(body.last_error_code) : null;
+  abortLine.textContent = abortText || "";
+  abortLine.hidden = !abortText;
   // "Finished after 1 of 2 areas" already carries the count: the facts
   // after it do not say it again. A finished or cancelled
   // run keeps the full line.
   el("walktests-end-meta").textContent = title + " \u00b7 "
     + (early ? t("web.walktest_site_meta_early", facts) : t("web.walktest_site_meta", facts));
+
+  showWalktestPackage(body);
 
   renderWalktestSiteChart(body, el("walktests-site-chart"), el("walktests-site-legend"), walktestAreaName);
   walktestGapNote(el("walktests-site-gap-note"), walktestDoneAreas(body).map((area) => area.report));
@@ -8350,7 +9061,16 @@ function renderWalktestEnd(body) {
       })
     : t("web.walktest_table_note");
 
-  const head = document.querySelector("#walktests-end-table thead tr");
+  renderWalktestAreasTable(body, el("walktests-end-table"), walktestAreaName,
+    (area, opts) => showWalktestArea(body.site_id, body.walktest_id, area.area_id, opts));
+  el("walktests-end-crumb-test").textContent = walktestSiteName(body.site_id);
+  fitTables();
+}
+
+// The table of a walk-test's areas. `open(area, opts)` opens one's own page;
+// null where there is none: then a row is text, with nothing to press.
+function renderWalktestAreasTable(body, table, nameOf, open) {
+  const head = table.tHead.rows[0];
   head.textContent = "";
   // Literal keys, one per column, and the numeric ones right-aligned in
   // the header too (th.num with td.num) - tests/test_i18n.py cannot see a
@@ -8362,12 +9082,18 @@ function renderWalktestEnd(body) {
   head.appendChild(_th(t("web.walktest_col_worst"), "num"));
   head.appendChild(_th(t("web.walktest_col_tx_rate"), "num"));
   head.appendChild(_th(t("web.walktest_col_retries_min"), "num"));
+  // The card's own counter has a column only where a sample has the counter.
+  const cardRetries = body.areas.some((a) => a.report && a.report.card_retries);
+  if (cardRetries) {
+    const th = head.appendChild(_th(t("web.walktest_col_card_retries_min"), "num card-retries"));
+    th.title = t("link.card_retries_note");
+  }
   head.appendChild(_th(t("web.walktest_col_drops"), "num"));
   head.appendChild(_th(t("web.walktest_col_roams"), "num"));
   head.appendChild(_th(t("web.walktest_col_surroundings"), "sur"));
-  head.appendChild(_th(""));
+  if (open) head.appendChild(_th(""));
 
-  const tbody = document.querySelector("#walktests-end-table tbody");
+  const tbody = table.tBodies[0];
   tbody.textContent = "";
   body.areas.forEach((area, index) => {
     const tr = document.createElement("tr");
@@ -8375,7 +9101,14 @@ function renderWalktestEnd(body) {
     const swatch = document.createElement("span");
     swatch.className = "swatch";
     swatch.style.background = walktestAreaColor(index);
-    nameCell.append(swatch, area.area_name || walktestAreaName(area.area_id));
+    nameCell.append(swatch, area.area_name || nameOf(area.area_id));
+    if (area.samples_code) {
+      // An opened package alone: its file of samples could not be read.
+      const bad = document.createElement("span");
+      bad.className = "unreadable-note";
+      bad.textContent = t("web.record_unknown");
+      nameCell.appendChild(bad);
+    }
     if (area.bad_line_count) {
       // samples.jsonl lines that could not be read were skipped, and said
       const bad = document.createElement("span");
@@ -8384,13 +9117,21 @@ function renderWalktestEnd(body) {
       nameCell.appendChild(bad);
     }
     tr.appendChild(nameCell);
-    if (area.status !== "done") {
+    const state = area.status === null ? t("web.walktest_not_visited")
+      : area.status === "interrupted" ? t("web.walktest_status_interrupted")
+      : area.status === "unknown" ? t("cell.unknown")
+      : t("web.walktest_status_cancelled");
+    if (area.status !== "done" && area.report) {
+      // Of a package alone: what its writer kept of an area the walk stopped in.
+      const stopped = document.createElement("span");
+      stopped.className = "unreadable-note";
+      stopped.textContent = state;
+      nameCell.appendChild(stopped);
+    } else if (area.status !== "done") {
       // Never started, cancelled, or interrupted by a crash: the name and
       // one word - there is no complete data to read for any of them.
-      const note = _cell(area.status === null ? t("web.walktest_not_visited")
-        : area.status === "interrupted" ? t("web.walktest_status_interrupted")
-        : t("web.walktest_status_cancelled"), "none");
-      note.colSpan = 10;
+      const note = _cell(state, "none");
+      note.colSpan = head.cells.length - 1;
       tr.appendChild(note);
       tbody.appendChild(tr);
       return;
@@ -8404,6 +9145,7 @@ function renderWalktestEnd(body) {
     tr.appendChild(worst);
     tr.appendChild(_cell(walktestNum(r.rate.tx_mbit_mean), "num"));
     tr.appendChild(_cell(walktestNum(r.reliability.tx_retries_per_min), "num"));
+    if (cardRetries) tr.appendChild(_cell(walktestNum(r.card_retries ? r.card_retries.per_min : null), "num"));
     const drops = _cell(walktestNum(r.connection.drops.count), "num");
     if (r.connection.drops.count > 0) drops.classList.add("bad");
     tr.appendChild(drops);
@@ -8414,29 +9156,28 @@ function renderWalktestEnd(body) {
     // A real link to the area's Surroundings panel - the cell is coloured,
     // and people click coloured things. The row click still opens the
     // area; the link wins inside its own cell.
-    const surCell = _cell("", sur.cls ? "sur " + sur.cls : "sur");
+    const surCell = _cell(open ? "" : sur.text, sur.cls ? "sur " + sur.cls : "sur");
+    tr.appendChild(surCell);
+    tbody.appendChild(tr);
+    if (!open) return;
     const link = document.createElement("a");
     link.href = walktestHash(body.site_id, body.walktest_id, area.area_id, "surroundings");
     link.textContent = sur.text;
     link.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      showWalktestArea(body.site_id, body.walktest_id, area.area_id, { scrollTo: "surroundings" });
+      open(area, { scrollTo: "surroundings" });
     });
     surCell.appendChild(link);
-    tr.appendChild(surCell);
     // The row opens the area on a click; the Open button is the keyboard's
     // way in (a row is not in the Tab order), as on the walk-test list.
     tr.appendChild(_openCell("walktest-area:" + body.site_id + "/" + body.walktest_id + "/" + area.area_id, false, (event) => {
       event.stopPropagation();
-      showWalktestArea(body.site_id, body.walktest_id, area.area_id);
+      open(area);
     }));
     tr.className = "open";
-    tr.addEventListener("click", () => showWalktestArea(body.site_id, body.walktest_id, area.area_id));
-    tbody.appendChild(tr);
+    tr.addEventListener("click", () => open(area));
   });
-  el("walktests-end-crumb-test").textContent = walktestSiteName(body.site_id);
-  fitTables();
 }
 
 // One SVG, one y axis, the areas side by side in planned order at widths
@@ -8447,7 +9188,7 @@ function renderWalktestEnd(body) {
 function renderWalktestSiteChart(body, svg = el("walktests-site-chart"), legend = el("walktests-site-legend"),
                                  nameOf = walktestAreaName) {
   svg.textContent = "";
-  const areas = body.areas.filter((a) => a.status === "done" && a.report);
+  const areas = body.areas.filter((a) => a.report && a.sampled !== false);
   svg.style.display = areas.length ? "block" : "none";
   legend.textContent = "";
   if (!areas.length) return;
@@ -8497,8 +9238,14 @@ function drawWalktestSiteChart(svg, body, areas, width, legend, nameOf) {
     chartAxisLabel(grid, x + w, plot.y + plot.h + 15, walktestClock(duration), "end", lane);
     x += w + gap;
   });
-  walktestLegend(legend, ["roam", "reconnect", "drop"]);
+  walktestLegend(legend, ["roam", "reconnect", "drop", ...walktestLinkChangeKind(areas.map((area) => area.report))]);
   walktestBindHover(svg, hoverPoints, plot, true);
+}
+
+// The legend names a change of links only where one is drawn: only a WiFi 7
+// connection over several links has any.
+function walktestLinkChangeKind(reports) {
+  return reports.some((r) => (r.events || []).some((e) => e.kind === "link_change")) ? ["link_change"] : [];
 }
 
 function walktestLegend(box, kinds) {
@@ -8508,6 +9255,7 @@ function walktestLegend(box, kinds) {
     roam: [t("web.walktest_ev_roam"), "dashed", "var(--accent)"],
     reconnect: [t("web.walktest_ev_reconnect"), "dashed", "var(--warn)"],
     drop: [t("web.walktest_ev_drop"), "fill", "var(--bad)"],
+    link_change: [t("web.walktest_ev_link_change"), "dashed", "var(--ok)"],
     // The Live strip's two marks: the neutral scan band, the red
     // line of a sample that reported no connection.
     scan: [t("web.rssi_lg_scan"), "fill band", "var(--dim)"],
@@ -8545,7 +9293,8 @@ function walktestGapNote(box, reports) {
 }
 
 // Event marks: a roam is an accent dashed line, a reconnect a warn dashed
-// line, a drop a half-transparent bad rectangle over its seconds. Labels
+// line, a change of links an ok one (the connection held), a drop a
+// half-transparent bad rectangle over its seconds. Labels
 // only on the area chart (screen 7); the site chart just marks.
 function walktestDrawEvents(svg, events, xOf, plot, withLabels) {
   for (const event of events || []) {
@@ -8559,9 +9308,12 @@ function walktestDrawEvents(svg, events, xOf, plot, withLabels) {
       }
       continue;
     }
-    const color = event.kind === "roam" ? "var(--accent)" : "var(--warn)";
+    const color = event.kind === "roam" ? "var(--accent)" : event.kind === "link_change" ? "var(--ok)" : "var(--warn)";
     svgEl("line", { x1: x0, x2: x0, y1: plot.y, y2: plot.y + plot.h, stroke: color, "stroke-dasharray": "4 3", class: "walktest-ev-" + event.kind }, svg);
-    if (withLabels) {
+    if (withLabels && event.kind === "link_change") {
+      walktestEventLabel(svg, x0, x0, plot, color, t("web.walktest_chart_link_change", {
+        from: walktestEventLinks(event, "from_"), to: walktestEventLinks(event, "to_") }), t("web.walktest_ev_link_change"));
+    } else if (withLabels) {
       // The words for a multi-link access point are longer than a narrow plot:
       // the mark then says only what happened, the events table says where.
       const named = event.kind === "roam" && !event.from_mld_address && !event.to_mld_address;
@@ -8576,11 +9328,16 @@ function walktestDrawEvents(svg, events, xOf, plot, withLabels) {
 // last label of an area ran past the right edge, Turkish "kopma" read
 // "kop"). It starts just right of the mark (x0) where it fits; where it does
 // not, it ends just left of the mark's end (x1: the line itself, or a drop's
-// right edge) - and it never starts left of the plot.
-function walktestEventLabel(svg, x0, x1, plot, color, label) {
+// right edge) - and it never starts left of the plot. `short` is said instead
+// of a label that is wider than the plot.
+function walktestEventLabel(svg, x0, x1, plot, color, label, short = null) {
   const text = svgEl("text", { x: x0 + 3, y: plot.y + 12, fill: color, "font-size": 11 }, svg);
   text.textContent = label;
-  const width = text.getComputedTextLength() || label.length * 6.6;
+  let width = text.getComputedTextLength() || label.length * 6.6;
+  if (short !== null && width > plot.w) {
+    text.textContent = short;
+    width = text.getComputedTextLength() || short.length * 6.6;
+  }
   const right = plot.x + plot.w;
   if (x0 + 3 + width > right) {
     text.setAttribute("text-anchor", "end");
@@ -8601,6 +9358,17 @@ function walktestEventAp(event, side) {
   const bssid = event[side + "bssid"];
   const whole = event[side + "mld_address"];
   return !bssid && whole ? t("web.walktest_ev_multi_ap", { tail: walktestShortBssid(whole) }) : walktestShortBssid(bssid);
+}
+
+// The links on one side of a change of links: the band of each, or the tail of
+// its BSSID where the recording does not say on which band it was. A side whose
+// links have no address has the bands alone.
+function walktestEventLinks(event, side) {
+  const bands = event[side + "bands"] || [];
+  const bssids = event[side + "link_bssids"] || [];
+  return (bssids.length ? bssids : bands)
+    .map((_, i) => bands[i] ? bandLabel(bands[i]) : bssids[i] ? walktestShortBssid(bssids[i]) : t("cell.unknown"))
+    .join(" + ") || t("cell.unknown");
 }
 
 // The BSSIDs in place of the one a multi-link network with several links has not.
@@ -8637,7 +9405,7 @@ async function showWalktestArea(siteId, walktestId, areaId, opts) {
 }
 
 // `dim` is text, or nodes when part of it must not break (walktestMcs).
-function walktestField(dl, label, value, dim) {
+function walktestField(dl, label, value, dim, hint) {
   const dt = document.createElement("dt");
   dt.textContent = label;
   const dd = document.createElement("dd");
@@ -8648,15 +9416,17 @@ function walktestField(dl, label, value, dim) {
     span.append(" ", ...(typeof dim === "string" ? [dim] : dim));
     dd.appendChild(span);
   }
+  if (hint) dd.title = hint;
   dl.append(dt, dd);
 }
 
 // "mean · MCS 0–9" with "MCS 0–9" - the word before the range and the range -
 // in one span that does not break, in whatever order a language puts them.
-function walktestMcs(a, b) {
+// `about`: an MCS of the range was worked out from the link rate.
+function walktestMcs(a, b, about) {
   if (a === null || a === undefined) return "";
   const mark = nameMarker();
-  const [head, range, tail = ""] = t("web.walktest_f_mcs", { a: mark + a, b: b + mark }).split(mark);
+  const [head, range, tail = ""] = t("web.walktest_f_mcs", { a: mark + (about ? APPROXIMATE_SIGN : "") + a, b: b + mark }).split(mark);
   if (range === undefined) return head;
   const cut = head.trimEnd().lastIndexOf(" ") + 1;
   const keep = document.createElement("span");
@@ -8752,8 +9522,10 @@ function renderWalktestArea(body, areaId) {
 
   const rate = el("walktests-fields-rate");
   rate.textContent = "";
-  walktestField(rate, t("web.walktest_f_rx"), r.rate.rx_mbit_mean === null ? t("cell.unknown") : t("web.walktest_v_mbit", { v: r.rate.rx_mbit_mean }), walktestMcs(r.rate.rx_mcs_min, r.rate.rx_mcs_max));
-  walktestField(rate, t("web.walktest_f_tx"), r.rate.tx_mbit_mean === null ? t("cell.unknown") : t("web.walktest_v_mbit", { v: r.rate.tx_mbit_mean }), walktestMcs(r.rate.tx_mcs_min, r.rate.tx_mcs_max));
+  walktestField(rate, t("web.walktest_f_rx"), r.rate.rx_mbit_mean === null ? t("cell.unknown") : t("web.walktest_v_mbit", { v: r.rate.rx_mbit_mean }), walktestMcs(r.rate.rx_mcs_min, r.rate.rx_mcs_max, r.rate.rx_mcs_approximate),
+    r.rate.rx_mcs_approximate ? t("web.rate_approximate_note") : null);
+  walktestField(rate, t("web.walktest_f_tx"), r.rate.tx_mbit_mean === null ? t("cell.unknown") : t("web.walktest_v_mbit", { v: r.rate.tx_mbit_mean }), walktestMcs(r.rate.tx_mcs_min, r.rate.tx_mcs_max, r.rate.tx_mcs_approximate),
+    r.rate.tx_mcs_approximate ? t("web.rate_approximate_note") : null);
   walktestField(rate, t("web.walktest_f_lowest_tx"), r.rate.tx_mbit_min === null ? t("cell.unknown") : t("web.walktest_v_mbit", { v: r.rate.tx_mbit_min }),
     r.rate.tx_mbit_min_at_s === null || r.rate.tx_mbit_min_at_s === undefined ? "" : t("web.walktest_f_at", { t: walktestClock(r.rate.tx_mbit_min_at_s) }));
 
@@ -8763,6 +9535,10 @@ function renderWalktestArea(body, areaId) {
   const plus = (d) => d === null ? t("cell.unknown") : t("web.walktest_v_plus", { d });
   walktestField(rel, t("web.walktest_f_retries"), plus(r.reliability.tx_retries_delta),
     walktestPerMin(r.reliability.tx_retries_per_min));
+  if (r.card_retries) {
+    walktestField(rel, t("link.label.card_retries"), plus(r.card_retries.delta), walktestPerMin(r.card_retries.per_min),
+      t("link.card_retries_note"));
+  }
   walktestField(rel, t("web.walktest_f_failed"), plus(r.reliability.tx_failed_delta));
   walktestField(rel, t("web.walktest_f_beacon"), plus(r.reliability.beacon_loss_delta));
 
@@ -8790,7 +9566,7 @@ function renderWalktestAreaChart(r, svg = el("walktests-area-chart"), legend = e
   svg.style.display = points.length ? "block" : "none";
   if (!points.length) { legend.textContent = ""; svg.textContent = ""; return; }
   chartMount(svg, (width) => drawWalktestAreaChart(svg, r, width));
-  walktestLegend(legend, ["signal", "roam", "reconnect", "drop"]);
+  walktestLegend(legend, ["signal", "roam", "reconnect", "drop", ...walktestLinkChangeKind([r])]);
 }
 
 function drawWalktestAreaChart(svg, r, width) {
@@ -8835,6 +9611,10 @@ function renderWalktestEvents(events) {
     } else if (event.kind === "drop") {
       tr.appendChild(_cell(t("web.walktest_ev_drop"), "bad"));
       tr.appendChild(_cell(t("web.walktest_ev_drop_detail", { s: walktestNum(event.duration_s) }), "main"));
+    } else if (event.kind === "link_change") {
+      tr.appendChild(_cell(t("web.walktest_ev_link_change")));
+      tr.appendChild(_cell(t("web.walktest_ev_link_change_detail", {
+        from: walktestEventLinks(event, "from_"), to: walktestEventLinks(event, "to_") }), "main"));
     } else {
       tr.appendChild(_cell(t("web.walktest_ev_reconnect"), "warn"));
       tr.appendChild(_cell(t("web.walktest_ev_reconnect_detail", { bssid: walktestEventAp(event, "") }), "main"));
@@ -9425,9 +10205,6 @@ function renderLicensePage(view) {
   // gives no AI: a new key replaces this activation.
   const newKey = view.activated && !view.ai;
   el("license-activate").hidden = dev || (view.activated && !newKey);
-  // The placeholder says what an empty device-name field sends, and its
-  // sentence names a Linux device: on any other platform the field has none.
-  el("license-device-name").placeholder = view.platform === "linux" ? t("web.license_device_placeholder") : "";
   if (newKey) {
     el("license-activate-title").textContent = t("web.license_new_key_title");
     el("license-activate-note").textContent = t("web.license_new_key_note");
@@ -10304,6 +11081,19 @@ function hedyText(node, segments, text) {
   }
 }
 
+// The address of a source as a link's, or null: https, or http to this
+// machine - the rule of glimta.core.links, applied where the link is made.
+function hedyLink(address) {
+  let url;
+  try {
+    url = new URL(String(address));
+  } catch (err) {
+    return null;
+  }
+  const here = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  return url.protocol === "https:" || (url.protocol === "http:" && here) ? url.href : null;
+}
+
 function hedyAnswerItem(node, item) {
   const badge = hedyBadge(item.label);
   if (badge) node.appendChild(badge);
@@ -10316,10 +11106,11 @@ function hedyAnswerItem(node, item) {
     sources.forEach((source, i) => {
       if (i) line.appendChild(document.createTextNode(", "));
       const words = source.publisher ? source.title + " — " + source.publisher : source.title;
-      if (source.url) {
+      const address = source.url ? hedyLink(source.url) : null;
+      if (address) {
         // target=_blank: the desktop window opens it in the system browser.
         const link = document.createElement("a");
-        link.href = source.url;
+        link.href = address;
         link.target = "_blank";
         link.rel = "noopener";
         link.textContent = words;
@@ -10814,8 +11605,14 @@ if (LICENSE_MODE) {
   // The status line says "Loading" until the first scan answers - inline
   // (a span in the header's span), and on Live only: the other pages hide
   // the line and leave it empty, so every page's header is the same markup.
-  el("meta").replaceChildren(_loadingSign(null, "span"));
-  load({ onOpen: true });
+  // Opened by a link on another website (the server decides,
+  // BOOT.scan_on_open): the card list is filled and Rescan waits.
+  if (BOOT.scan_on_open === false) {
+    openWithoutScan();
+  } else {
+    el("meta").replaceChildren(_loadingSign(null, "span"));
+    load({ onOpen: true });
+  }
   startLinkPolling();
   pollAutoscan();
   autoscanTimer = setInterval(pollAutoscan, AUTOSCAN_POLL_MS);
@@ -10825,6 +11622,11 @@ playLogoOnOpen();  // the first page this server serves spins the logo once (BOO
 if (BOOT.splash === true) playSplash();  // once per installed version, the server decides (core.intro)
 layoutHeader();
 new ResizeObserver(layoutHeader).observe(document.querySelector("header"));
+// What the header holds can change with its box as it was: a shorter status on
+// a second row, a card list that comes while the header has two rows. Only
+// "hidden" of the attributes, so that the class set here is not one of them.
+new MutationObserver(layoutHeader).observe(document.querySelector("header"),
+  { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
 window.addEventListener("resize", layoutHeader);
 </script>
 </body>

@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -55,7 +56,7 @@ def age_of(last_seen_boottime_s: float | None, read_at: float | None) -> float |
 @dataclass(frozen=True)
 class ScanRoute:
     """Which door a scan goes through, as the scanner says it: a plain
-    record of five fields. This module names no route; the examples below
+    record of six fields. This module names no route; the examples below
     are the Linux scanner's (glimta.core.scanner.real), which decides per
     scan for scan_via "auto" and "nm" and has a fixed route for the others.
 
@@ -75,6 +76,12 @@ class ScanRoute:
       value is a short opaque code the scanner chooses. It is not `reason`
       (why the NetworkManager route is not the one taken) and not
       `authorisation` (what a scan will ask for).
+    - `remembered`: `blocked_by` is what the last scan met, not what the
+      system says now, because the system does not say it without a scan.
+      It can have gone stale: the user may have fixed it since. Where the
+      user asks for a measurement, such a block is tried once before it is
+      a refusal. False - the default, and every answer of the Linux
+      scanner - says the block was looked up for this very answer.
 
     For the layers above core, `route` and `reason` are opaque text: they
     are not counted or compared, only turned into a message key or passed
@@ -93,6 +100,7 @@ class ScanRoute:
     authorisation: str = "none"
     can_grant: bool = False
     blocked_by: str | None = None
+    remembered: bool = False
 
 
 #: What probe_route answers for a scanner that goes through no door.
@@ -139,6 +147,18 @@ class Scanner(ABC):
         has one way only - the default."""
         return False
 
+    #: activity_listener(kind: str, running: bool) -> None, or None: nobody
+    #: listens, the default. For a platform that must act while Glimta
+    #: measures over a longer time (keep the system awake, say). Set it on the
+    #: scanner before the server is built: create_app() registers it once.
+    #: It is called with running=True when an activity begins and with False
+    #: when it is over; kind is "autoscan", "snapshot" or "walktest". The
+    #: calls come in pairs, never overlapping, also after an error, a stop or
+    #: a shutdown; a killed process tells nothing. The activity waits for the
+    #: call: return soon, and ask nothing of the server from inside it. An
+    #: exception is logged by its class and changes nothing.
+    activity_listener: Callable[[str, bool], None] | None = None
+
     def scan_window(self, interface: str | None = None) -> tuple[float, float | None] | None:
         """When the last scan request on the card `interface` began and
         ended, on time.monotonic(): (start, end). end is None while it runs.
@@ -174,7 +194,9 @@ class Scanner(ABC):
             with a ScanRoute (its `reason`), never with an error;
         (e) it does not change last_route;
         (f) it keeps nothing: every call answers for the state of the
-            system at that moment.
+            system at that moment. The one exception is a block the system
+            tells only to a scan: that may be answered from the last scan,
+            and the answer says so (ScanRoute.remembered).
 
         The default is a scanner that needs no door at all: route None,
         authorisation "none", nothing to grant. The mock keeps it.
@@ -316,7 +338,9 @@ class Scanner(ABC):
         try:
             bands = self.card_bands()
         except ScannerError as exc:
-            log.warning("card bands could not be read: %s", exc)
+            from glimta.core.logline import kind_of  # here: the privileged helper loads this module, not that one
+
+            log.warning("card bands could not be read: %s", kind_of(exc))
             bands = {}
         for iface in found:
             entry = bands.get(iface.name)

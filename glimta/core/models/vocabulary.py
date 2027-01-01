@@ -91,6 +91,22 @@ GENERATION_IES = (IE_EHT, IE_HE, IE_VHT, IE_HT, LEGACY_RATES, NO_GENERATION_IE)
 READ_GENERATION_IES = (*GENERATION_IES, "android-framework")
 GENERATION_IGNORED = (VHT_ON_2_4, VHT_BAND_UNKNOWN)
 
+# --- What a retry counter counts (Link.retry_counter_basis) -------------------
+
+#: The counter is the card's own total for everything it sends on the band it
+#: is on - frames that needed a retry, of any connection, since a moment
+#: nobody states. It is not Station.tx_retries, which is one connection's.
+RETRY_COUNTER_CARD_PHY_TOTAL = "card_phy_total"
+RETRY_COUNTER_BASES = (RETRY_COUNTER_CARD_PHY_TOTAL,)
+
+# --- How firm a rate's MCS, streams and width are (Bitrate.mark) --------------
+
+#: The marks of glimta.core.rates.MARKS. That module stands alone, so the
+#: words are here too; a test holds the two lists together. "approximate": the
+#: system did not report the value, it was worked out from the rate.
+RATE_APPROXIMATE = "approximate"
+RATE_MARKS = ("measured", "calculated", RATE_APPROXIMATE)
+
 # --- A card's radio state (radio) -------------------------------------------
 
 #: What glimta.core.scanner.radio.radio_state answers: on, switched off in
@@ -100,3 +116,29 @@ RADIO_OFF_SOFT = "off_soft"
 RADIO_OFF_HARD = "off_hard"
 RADIO_UNKNOWN = "unknown"
 RADIO_STATES = (RADIO_ON, RADIO_OFF_SOFT, RADIO_OFF_HARD, RADIO_UNKNOWN)
+
+# --- The kind of scanner a scan came from (the first word of its source) -----
+
+#: The word before the first colon of ScanResult.source: this package's own
+#: scanner on Linux and its mock one, the Windows package's, and the Android
+#: app's in a scan file. A scanner of another package that wants its kind to
+#: be sent adds its word here; one that is not listed is sent as not known.
+SOURCE_KIND_IW = "iw"
+SOURCE_KIND_MOCK = "mock"
+SOURCE_KIND_WLAN = "wlanapi"
+SOURCE_KIND_ANDROID = "wifimanager"
+SOURCE_KINDS = (SOURCE_KIND_IW, SOURCE_KIND_MOCK, SOURCE_KIND_WLAN, SOURCE_KIND_ANDROID)
+#: The kinds whose "last heard" is the moment the system took the network's
+#: entry from the air. The Android framework's is the moment it handed the
+#: result over: a small age of its says nothing.
+HEARD_TIME_KINDS = (SOURCE_KIND_IW, SOURCE_KIND_MOCK, SOURCE_KIND_WLAN)
+
+# --- How old a scan is as a whole (glimta.core.scan_age.freshness) ------------
+
+#: "stale": most of its networks were last heard long before it was read, what
+#: the page warns of. "unknown": too few ages are known, or they are not of
+#: the hearing. "fresh": neither.
+SCAN_FRESH = "fresh"
+SCAN_STALE = "stale"
+SCAN_FRESHNESS_UNKNOWN = "unknown"
+SCAN_FRESHNESS = (SCAN_FRESH, SCAN_STALE, SCAN_FRESHNESS_UNKNOWN)

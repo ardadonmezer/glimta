@@ -130,9 +130,9 @@ def _ranked(band, width, allowed, radar, plan_channels, foreign):
     """(main, dfs) candidate lists at one width, best first."""
     main, dfs = [], []
     for block in _blocks(band, width, plan_channels):
-        if not all(ch in allowed for ch in block):
+        if not all(part in allowed for part in block):
             continue
-        target = dfs if any(ch in radar for ch in block) else main
+        target = dfs if any(part in radar for part in block) else main
         rng = [_block_range(band, block)]
         for ch in block:
             f = _freq(band, ch)

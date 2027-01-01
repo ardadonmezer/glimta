@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Callable
 
 from glimta import messages
+from glimta.core.logline import failure
 from glimta.core.recording import FORMATS
 from glimta.core.scanner.errors import (
     ScanBusy,
@@ -74,10 +75,10 @@ def _safe_connection(reader, interface: str | None) -> ConnectionSnapshot | None
         return None
     try:
         return reader(interface)
-    except Exception:  # noqa: BLE001 - a diagnostic must not abort the snapshot
+    except Exception as exc:  # noqa: BLE001 - a diagnostic must not abort the snapshot
         # Said in the log: a regression here used to turn every
         # snapshot's connection into "not recorded" without a trace.
-        log.warning("the connection could not be read for a snapshot on %s", interface, exc_info=True)
+        log.warning("the connection could not be read for a snapshot: %s", failure(exc))
         return None
 
 #: 1 warmup turn (index 0, written as scan_00, not counted) + 10 measurement

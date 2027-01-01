@@ -85,6 +85,16 @@ def test_a_script_is_executable_and_parses(name):
     assert result.returncode == 0, result.stderr
 
 
+def test_the_apt_side_names_i386_by_default():
+    """An amd64 machine that also has i386 enabled asks every repository for
+    an i386 index, and apt prints a notice at each update about one without
+    it. The packages are in the index of "all"; the others are empty."""
+    text = (TOOLS / "build_repo.sh").read_text(encoding="utf-8")
+    assert re.findall(r"^APT_ARCHES=\$\{APT_ARCHES:-(.*)\}$", text, re.M) == ["all amd64 arm64 i386"]
+    assert re.findall(r"^#   APT_ARCHES .*\(default: (.*)\)$", text, re.M) == ["all amd64 arm64 i386"]
+    assert "APT_ARCHES" not in REPO_YML.read_text(encoding="utf-8")
+
+
 #: A tree as build_repo.sh lays it out; the contents do not matter here.
 TREE = (
     "apt/pool/main/g/glimta/glimta_1.0.0_all.deb",
@@ -547,6 +557,13 @@ def test_a_repository_is_built_and_verified_with_a_passphrase_protected_subkey(k
     assert build.returncode == 0, out
     assert f"apt 1 .deb, rpm 1 .rpm (1 signed now, 0 reused), key {key.fingerprint}" in out
     assert passphrase not in out
+    dist = site / "apt" / "dists" / "stable"
+    release = (dist / "Release").read_text(encoding="utf-8")
+    assert re.findall(r"^Architectures: (.*)$", release, re.M) == ["all amd64 arm64 i386"]
+    for arch in ("amd64", "arm64", "i386"):
+        assert (dist / "main" / f"binary-{arch}" / "Packages").read_bytes() == b"", arch
+        assert f" main/binary-{arch}/Packages\n" in release, arch
+    assert b"Package: " in (dist / "main" / "binary-all" / "Packages").read_bytes()
     # verified by a keyring of its own, holding the public key from the tree
     verify = _run([str(TOOLS / "verify_repo.sh"), str(site), key.fingerprint], _gpg_env(tmp_path / "unused",
                                                                                          REPO_URL=url))

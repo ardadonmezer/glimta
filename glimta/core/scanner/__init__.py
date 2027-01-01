@@ -14,6 +14,7 @@ from glimta.core.scanner.base import Scanner
 from glimta.core.scanner.errors import (
     AmbiguousInterface,
     AmbiguousLinkInterface,
+    LinkInterfaceUnread,
     FixtureInterfaceMismatch,
     InterfaceError,
     NoInterfaceFound,
@@ -68,6 +69,7 @@ def __dir__():
 __all__ = [
     "AmbiguousInterface",
     "AmbiguousLinkInterface",
+    "LinkInterfaceUnread",
     "FixtureInterfaceMismatch",
     "InterfaceError",
     "MockScanner",

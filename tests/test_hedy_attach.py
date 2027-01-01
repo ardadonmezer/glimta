@@ -26,6 +26,7 @@ from glimta.core.snapshots import (
     create_site,
     ensure_default_site,
     rename_site,
+    sites_root,
     write_snapshot_meta,
     write_snapshot_scan,
 )
@@ -667,6 +668,29 @@ def test_a_walktest_with_area_names_through_the_map(api, server, site):
     assert view["items"][1]["summary"][0]["text"] == "Mutfak is weaker than Ayse'nin odasi."
 
 
+def test_a_walktest_says_how_old_its_closing_scans_are_and_its_page_does_not(api, server, site):
+    """One area with a closing scan, one with a closing snapshot whose
+    reference scan is not counted, one with neither."""
+    site_id, salon, mutfak = site
+    hall = create_area(site_id, "Hol").area_id
+    walktest_id = write_walktest(site_id, [salon, mutfak, hall])
+    folder = sites_root() / site_id / "walktests" / walktest_id
+    old = [_net(HOME_AP, "Ev Agi"), _net(NEIGHBOUR_AP, "Komsu 5G"), _net(WARMUP_AP, "WARMUP-ONLY")]
+    for network in old:
+        network.age_s = 40.0
+    write_scan(folder / salon, 0, _scan(T0, old), ["json"])
+    snapshot_id = write_snapshot(site_id, mutfak)
+    meta_file = folder / mutfak / "area-meta.json"
+    meta_file.write_text(json.dumps({**json.loads(meta_file.read_text()), "snapshot_id": snapshot_id}))
+    view, body = turn(api, server, {"kind": "walktest", "site_id": site_id, "walktest_id": walktest_id})
+    areas = body["conversation"][0]["data"]["walktest"]["areas"]
+    assert [(a["surroundings"] or {}).get("scans_by_freshness") for a in areas] == [
+        {"fresh": 0, "stale": 1, "unknown": 0}, {"fresh": 0, "stale": 0, "unknown": 3}, None]
+    # The route's own answer and the card of the conversation have no such key.
+    assert "freshness" not in api.get(f"/api/walktests/{walktest_id}", params={"site_id": site_id}).text
+    assert "freshness" not in json.dumps(view)
+
+
 def test_area_tokens_continue_across_two_walktests(api, server, site):
     site_id, salon, mutfak = site
     first = write_walktest(site_id, [salon, mutfak])
@@ -850,7 +874,7 @@ def test_an_unreadable_sites_tree_refuses_the_turn(api, server, site, caplog):
             assert post(api, "/api/hedy/preview", payload).status_code == 500
     assert len(hedy_calls(server)) == 1
     assert path.read_bytes() == before and sorted(hedy_store.hedy_root().iterdir()) == files
-    assert "Input/output error" in caplog.text and "the turn was refused" in caplog.text
+    assert "OSError (EIO)" in caplog.text and "the turn was refused" in caplog.text
     for name in ("Mutfak", "Ayse", "odasi", "Salon"):
         assert name not in caplog.text
 

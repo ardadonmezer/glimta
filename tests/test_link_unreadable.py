@@ -48,10 +48,11 @@ def english(monkeypatch):
     monkeypatch.setattr(i18n, "_current", i18n.Translator("en"))
 
 
-@pytest.mark.parametrize("row", [r for r in ROWS if r[3] != "ambiguous_link_interface"],
+@pytest.mark.parametrize("row", [r for r in ROWS if r[3] not in ("ambiguous_link_interface", "link_interface_unread")],
                          ids=lambda r: f"{r[0]}-{r[1]}")
 def test_a_failed_read_of_the_connection_is_said_as_one(row, monkeypatch, capsys):
-    """AmbiguousLinkInterface is left out: the server answers it as a fact."""
+    """AmbiguousLinkInterface and LinkInterfaceUnread are left out: the
+    server answers them as a fact (the second: tests/test_card_states.py)."""
     error = row[2]()
     with TestClient(create_app(_Unreadable(error)), base_url="http://127.0.0.1") as client:
         response = client.get("/api/link")
@@ -69,7 +70,10 @@ def test_a_failed_read_of_the_connection_is_said_as_one(row, monkeypatch, capsys
         assert printed == t("cli.error_prefix", message=messages.describe(error))
     else:
         sentence = "The connection could not be read."
-        assert body["error"] == sentence
+        # The page also says why, where the failure names a known block.
+        block = messages.describe_block(error.reason_id)
+        assert (block is not None) == (error.reason_id == "location_off")
+        assert body["error"] == (block or sentence)
         assert printed == t("cli.error_prefix", message=f"{raw}\n{sentence}" if raw else sentence)
 
 

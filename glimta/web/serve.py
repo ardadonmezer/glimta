@@ -8,6 +8,8 @@ network has to be stated EXPLICITLY with --host.
 from __future__ import annotations
 
 import argparse
+import asyncio
+import copy
 import errno
 import json
 import logging
@@ -18,16 +20,22 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import urllib.request
 import webbrowser
 from pathlib import Path
 
 from glimta import i18n
 from glimta.i18n import t
+from glimta.core import streams
 from glimta.core.license import EDITIONS, license_for
+from glimta.core.logline import failure
+from glimta.core.own_dirs import require_own_dirs
 from glimta.core.scanner.choice import ScannerSettings, build_scanner, mock_default_fixture, scan_via_options
 from glimta.core.scanner.errors import NoScannerForPlatform, ScannerError
 from glimta.version import version
+
+log = logging.getLogger(__name__)
 
 #: The command's own name, not text.
 PROG = "glimta"
@@ -50,6 +58,22 @@ PROBE_MAX_BYTES = 64 * 1024
 #: notify-send blocks until the notification daemon answers, and a session with
 #: no daemon running is exactly the kind of session this is trying to reach.
 NOTIFY_TIMEOUT = 5
+
+#: How long LocalServer.stop() waits unless told otherwise. More than the
+#: application's own shutdown takes at its slowest: OPEN_REQUESTS_GRACE, then
+#: five seconds for a scan activity and a few for the licence's thread.
+STOP_TIMEOUT = 15.0
+
+#: How long the command holds its address line back for the line about the scan
+#: route (_say_the_route), so that the two stand in their usual order. On Linux
+#: the answer takes a few hundredths of a second.
+ROUTE_NOTE_WAIT = 0.5
+
+#: How long a request that is being answered may still take once stop() was
+#: called. Without a bound one long request - a scan, an analysis - would keep
+#: the server, and a walk test's record unwritten, for as long as it takes.
+#: Ctrl-C on the command line has no such bound, as before.
+OPEN_REQUESTS_GRACE = 3
 
 
 def load_watch():
@@ -86,12 +110,12 @@ def watch_and_restart(paths: list[str], watch=None) -> None:
     if watch is None:
         watch = load_watch()
     if watch is None:
-        print(t("serve.reload_unavailable"), file=sys.stderr)
+        print(t("serve.reload_unavailable"), file=streams.err())
         return
 
     for changes in watch(*paths):
         changed = sorted({Path(path).name for _, path in changes})
-        print(t("serve.reloading", files=", ".join(changed)), file=sys.stderr)
+        print(t("serve.reloading", files=", ".join(changed)), file=streams.err())
         os.execv(sys.executable, [sys.executable, *sys.argv])
 
 
@@ -132,6 +156,12 @@ def bind(host: str, port: int, backlog: int = 128) -> socket.socket:
         raise
     sock.listen(backlog)
     return sock
+
+
+def local_url(host: str, port: int) -> str:
+    """The address to load, by the name that was asked for: the one the Host
+    check knows. An IPv6 address stands in brackets there."""
+    return f"http://[{host}]:{port}/" if ":" in host else f"http://{host}:{port}/"
 
 
 def running_glimta(url: str, timeout: float | None = None) -> bool:
@@ -228,7 +258,7 @@ def notify(body: str) -> None:
     has been added for it. The real gap that measurement found was the text
     itself speaking CLI, which is what the notify.* sentences fix.
     """
-    if sys.stderr.isatty():
+    if streams.err().isatty():
         return
     notifier = shutil.which("notify-send")
     if notifier is None:
@@ -360,8 +390,14 @@ def configure_logging(stream=None) -> logging.Logger:
     it would be one more copy of every line. Idempotent: a second call
     (a re-exec under --reload, a test) adds no second handler."""
     logger = logging.getLogger("glimta")
-    if not any(getattr(h, "_glimta_stderr", False) for h in logger.handlers):
-        handler = logging.StreamHandler(stream or sys.stderr)
+    stream = stream or sys.stderr
+    if stream is None:
+        # No stream to write to: the lines go to the handlers a package adds,
+        # and without one nowhere, instead of to logging's last resort.
+        if not logger.handlers:
+            logger.addHandler(logging.NullHandler())
+    elif not any(getattr(h, "_glimta_stderr", False) for h in logger.handlers):
+        handler = logging.StreamHandler(stream)
         handler.setFormatter(logging.Formatter(LOG_FORMAT))
         handler._glimta_stderr = True  # type: ignore[attr-defined]
         logger.addHandler(handler)
@@ -369,7 +405,270 @@ def configure_logging(stream=None) -> logging.Logger:
     return logger
 
 
-def main(argv: list[str] | None = None) -> int:
+def uvicorn_log_config() -> dict:
+    """uvicorn's own logging setup, less what needs a stream this process
+    does not have: its handlers write to the two streams, and its formatters
+    ask standard output whether it is a terminal, which None cannot answer.
+    A package that wants uvicorn's lines adds a handler to the "uvicorn"
+    logger after open_server()."""
+    from uvicorn.config import LOGGING_CONFIG
+
+    config = copy.deepcopy(LOGGING_CONFIG)
+    for name, stream in (("default", sys.stderr), ("access", sys.stdout)):
+        if stream is None:
+            config["handlers"][name] = {"class": "logging.NullHandler"}
+    if sys.stderr is None or sys.stdout is None:
+        for formatter in config["formatters"].values():
+            formatter["use_colors"] = False
+    return config
+
+
+def flush_logs() -> None:
+    """Write out what the log handlers still hold, whoever added them."""
+    for name in ("", "glimta", "uvicorn", "uvicorn.error"):
+        for handler in logging.getLogger(name).handlers:
+            try:
+                handler.flush()
+            except Exception:  # noqa: BLE001, S110 - a log that cannot be written must not stop a shutdown
+                pass
+
+
+class NotStarted(Exception):
+    """open_server() has no server to hand over. `exit_code` is the command's;
+    `reason` is "no_scanner", "already_running", "port_in_use" or
+    "bind_failed"; `running_url` is the address of the Glimta that is there
+    already, for the one reason that has one."""
+
+    def __init__(self, exit_code: int, reason: str, running_url: str | None = None) -> None:
+        super().__init__(reason)
+        self.exit_code = exit_code
+        self.reason = reason
+        self.running_url = running_url
+
+
+class LocalServer:
+    """The server open_server() has bound: run() serves in this thread (the
+    command), start() in a thread of its own (a window in the same process).
+    It serves once; for another run, open_server() again.
+
+    `host` and `port` are what the socket is bound to, `url` is the address to
+    load. The methods may be called from any thread, in any order."""
+
+    def __init__(self, app, sock: socket.socket, options: argparse.Namespace) -> None:
+        # Here rather than at the top: see open_server's import of the app.
+        import uvicorn
+
+        self.app = app
+        self.options = options
+        self.host, self.port = sock.getsockname()[:2]
+        self.url = local_url(options.host, self.port)
+        self._sock = sock
+        # The socket is already bound and listening; uvicorn takes it over rather
+        # than opening its own, so nothing is announced that is not yet reachable.
+        self._server = uvicorn.Server(
+            uvicorn.Config(app, host=options.host, port=options.port, log_level="warning",
+                           log_config=uvicorn_log_config())
+        )
+        self._on_tick = self._server.on_tick
+        self._server.on_tick = self._tick
+        self._lock = threading.Lock()
+        self._begun = False
+        self._stop_asked = False
+        self._ready = False
+        self._settled = threading.Event()  # answering, or over: what wait_ready() waits for
+        self._ended = threading.Event()
+        self._serving: int | None = None  # the serving thread's ident
+        self._thread: threading.Thread | None = None
+        self._loop: object = self  # the event loop, from its first tick; no thread's until then
+
+    # -- serving --
+
+    def start(self) -> LocalServer:
+        """Serve in a thread of its own ("glimta-server") and return at once.
+        No signal handler is installed there: Ctrl-C and SIGTERM stay with
+        whoever has the main thread. A second call, or one after stop(), does
+        nothing."""
+        if self._begin():
+            self._thread = threading.Thread(target=self._serve_in_thread, name="glimta-server", daemon=True)
+            self._thread.start()
+        return self
+
+    def run(self) -> int:
+        """Serve in this thread until a signal or stop() ends it; the
+        command's exit code."""
+        if not self._begin():
+            return 0
+        try:
+            return self._serve()
+        finally:
+            self._over()
+
+    @property
+    def running(self) -> bool:
+        """Whether it has been started and has not ended."""
+        return self._begun and not self.ended
+
+    @property
+    def ended(self) -> bool:
+        return self._ended.is_set()
+
+    def wait_ready(self, timeout: float | None = None) -> bool:
+        """Wait until requests are answered. False when the time is up, or as
+        soon as the server has ended without getting there."""
+        self._settled.wait(timeout)
+        return self._ready and self.running
+
+    # -- stopping --
+
+    def stop(self, timeout: float = STOP_TIMEOUT) -> bool:
+        """End the server the way its own shutdown ends it, and wait for that:
+        a running scan activity is stopped and its record written, the
+        scanner's activity listener hears the end, the logs are flushed and
+        the port is free.
+
+        True: all of it is done, and no thread of an activity or a request is
+        left. False: not yet, when `timeout` ran out - a scan command that does
+        not return cannot be interrupted - or when the caller is the serving thread
+        itself, which cannot wait for its own end. The stop stays asked for
+        either way, and calling again waits again. Never raises."""
+        deadline = time.monotonic() + timeout
+        with self._lock:
+            self._stop_asked = True  # read by _tick, in the serving thread
+            never_begun = not self._begun
+        if never_begun:
+            self._sock.close()
+            self._over()
+            return True
+        if threading.get_ident() == self._serving:
+            return False
+        done = self._ended.wait(max(0.0, deadline - time.monotonic()))
+        thread = self._thread
+        if done and thread is not None:
+            thread.join(max(0.0, deadline - time.monotonic()))
+        # The shutdown waits a few seconds for an activity and then goes on
+        # without it. The process stays here, so its record still gets its end.
+        while done and self._work_left():
+            if time.monotonic() >= deadline:
+                done = False
+            else:
+                time.sleep(0.02)
+        flush_logs()
+        return done
+
+    def _work_left(self) -> bool:
+        """A scan activity that is still at it, or a request that was cut off
+        and whose thread (the framework's, which knows its loop) still runs."""
+        state = self.app.state
+        return any(controller.active for controller in (state.autoscan, state.snapshot, state.walktest)) or any(
+            getattr(thread, "loop", None) is self._loop for thread in threading.enumerate()
+        )
+
+    # -- inside --
+
+    def _begin(self) -> bool:
+        with self._lock:
+            if self._begun or self._stop_asked:
+                return False
+            self._begun = True
+            return True
+
+    def _over(self) -> None:
+        flush_logs()
+        self._ended.set()
+        self._settled.set()
+
+    async def _tick(self, counter: int) -> bool:
+        """uvicorn's own tick, ten times a second from the moment it answers.
+        A stop is taken up here and not through should_exit, which an old
+        uvicorn (0.27) reads between its start and its first tick as a reason
+        to leave without shutting the application down."""
+        self._loop = asyncio.get_running_loop()
+        if self._stop_asked:
+            self._server.config.timeout_graceful_shutdown = OPEN_REQUESTS_GRACE
+            return True
+        if not self._ready:
+            self._ready = True
+            self._settled.set()
+        return await self._on_tick(counter)
+
+    def _serve_in_thread(self) -> None:
+        try:
+            self._serve()
+        except SystemExit:
+            pass  # how a new uvicorn says what the line below says
+        except Exception as exc:  # noqa: BLE001 - nobody above this to tell
+            log.error("the server ended: %s", failure(exc))
+        finally:
+            if not self._ready and not self._stop_asked:
+                # The application did not start; uvicorn has logged why.
+                log.error("the server ended before it answered")
+            self._sock.close()  # closed already unless it never got to its shutdown
+            self._over()
+
+    def _serve(self) -> int:
+        self._serving = threading.get_ident()
+        server = self._server
+        # The signals uvicorn's own handler received. Every uvicorn this runs on
+        # installs server.handle_exit(sig, frame) as that handler when serve()
+        # starts, looking the method up on the instance then, so a wrapper set
+        # here sees each signal and passes it on unchanged.
+        received: list[int] = []
+        handle_exit = server.handle_exit
+
+        def record_and_handle_exit(sig, frame):
+            received.append(sig)
+            handle_exit(sig, frame)
+
+        server.handle_exit = record_and_handle_exit
+        # Windows: Ctrl-Break is the console's other stop key, and the one a
+        # process group can be sent. uvicorn catches it like SIGINT, shuts down,
+        # and then raises it again once its own handler is gone; with Python's
+        # default handler for SIGBREAK that ends the process with code 3. Given
+        # SIGINT's handler instead, the raise becomes the KeyboardInterrupt
+        # below: the same quiet stop, 130. Linux has no SIGBREAK.
+        sigbreak = getattr(signal, "SIGBREAK", None)
+        previous_break = None
+        if sigbreak is not None and threading.current_thread() is threading.main_thread():
+            previous_break = signal.signal(sigbreak, signal.default_int_handler)
+        try:
+            server.run(sockets=[self._sock])
+        except KeyboardInterrupt:
+            # Ctrl-C. uvicorn catches the SIGINT, shuts down cleanly, and then
+            # hands the interrupt back to its caller (asyncio's runner raises it
+            # once the loop has stopped) - which, left alone, is a traceback on
+            # the terminal for a deliberate, orderly stop (measured 2026-09-25,
+            # Python 3.14, uvicorn 0.38 and 0.52 alike). A stop asked for is not
+            # an error: quiet, and the shell's own code for "interrupted", 130.
+            # SIGTERM is not touched - uvicorn re-raises it after shutdown and
+            # the process ends by it, as the desktop window's terminate() expects.
+            return 130
+        finally:
+            if previous_break is not None:
+                signal.signal(sigbreak, previous_break)
+        # An older uvicorn - 0.27.1, what Ubuntu 24.04 ships - hands nothing
+        # back: run() returns after the shutdown whichever signal asked for it.
+        # Ctrl-C still ends with 130 there; SIGTERM keeps returning 0, as it
+        # always has on that version.
+        if signal.SIGINT in received or (sigbreak is not None and sigbreak in received):
+            return 130
+        return 0
+
+
+def open_server(argv: list[str] | None = None) -> LocalServer:
+    """Everything the `glimta` command does before it serves; the server it
+    would serve is returned, bound and not yet answering.
+
+    `argv` is the command's own (None: sys.argv). For a program that has the
+    server in its own process: pass --no-browser, then start() the result.
+    May be called from any thread, and again after a stop().
+    Raises NotStarted, with the command's exit code and the reason, when there
+    is nothing to serve; options argparse refuses are its SystemExit, as ever.
+    What went wrong is on stderr by then, in the words the command uses.
+    Not done here: the address line, the browser, --reload (_announce).
+    No card is asked for: the first request that needs one does that.
+    A log handler of the caller's own is made after this call: uvicorn's
+    logging setup, which happens here, closes the handlers it finds."""
+    require_own_dirs()
     configure_logging()
     # Language before the parser, so --help speaks it (see glimta.cli.main);
     # the parsed value again afterwards, for the forms requested() does not read.
@@ -404,10 +703,10 @@ def main(argv: list[str] | None = None) -> int:
         # importing this module loads nothing more than before.
         from glimta import messages
 
-        print(messages.describe(exc), file=sys.stderr)
+        print(messages.describe(exc), file=streams.err())
         if args.detached:
             notify(t("notify.start_failed"))
-        return exc.exit_code
+        raise NotStarted(exc.exit_code, "no_scanner") from exc
 
     # Imported here rather than at the top, for the same reason `import uvicorn`
     # below is: it drags in the whole web stack, and not every caller of this
@@ -424,9 +723,9 @@ def main(argv: list[str] | None = None) -> int:
         host=args.host,
     )
 
-    url = f"http://{args.host}:{args.port}/"
+    url = local_url(args.host, args.port)
     if args.host not in _LOCAL_HOSTS:
-        print(t("serve.exposed_warning", host=args.host), file=sys.stderr)
+        print(t("serve.exposed_warning", host=args.host), file=streams.err())
 
     # Bind BEFORE announcing the address. Printing the URL first and failing
     # afterwards hands the user an address that was never listening.
@@ -443,13 +742,13 @@ def main(argv: list[str] | None = None) -> int:
             # tried and quietly swapped for something else. The address asked
             # for is the address opened, the choice is still announced on
             # stderr, and the outcome is the one that was wanted.
-            print(t("serve.already_running", url=url), file=sys.stderr)
+            print(t("serve.already_running", url=url), file=streams.err())
             if not args.no_browser:
                 open_browser(url)
-            return 0
+            raise NotStarted(0, "already_running", url) from None
         print(
             t("serve.port_in_use", port=args.port, suggestion=args.port + 1),
-            file=sys.stderr,
+            file=streams.err(),
         )
         if args.detached:
             # Only the .desktop menu entry passes --detached, and it is the one
@@ -458,13 +757,13 @@ def main(argv: list[str] | None = None) -> int:
             # the message or keeps its own log, and a tray popup there is noise.
             # Its own sentence, not the stderr line: that one says --port.
             notify(t("notify.port_in_use", port=args.port))
-        return 1
+        raise NotStarted(1, "port_in_use") from None
     except OSError as exc:
         print(
             t("serve.bind_failed", 
                 host=args.host, port=args.port, reason=exc.strerror or exc
             ),
-            file=sys.stderr,
+            file=streams.err(),
         )
         if args.detached:
             # No reason is given here. The errnos this branch can carry have
@@ -472,16 +771,49 @@ def main(argv: list[str] | None = None) -> int:
             # one would be the kind of guess the project's description forbids.
             # The terminal has the reason; the notification says where.
             notify(t("notify.start_failed"))
-        return 1
+        raise NotStarted(1, "bind_failed") from exc
+
+    try:
+        return LocalServer(app, sock, args)
+    except BaseException:
+        sock.close()
+        raise
+
+
+def _say_the_route(server: LocalServer) -> None:
+    """The line with the scan setting, once the scanner has named a card. No
+    card that can be chosen - an --interface that does not exist is one -
+    gives the setting alone, and the page says what is wrong with the card at
+    its first scan. A scanner that states no route (None) gets no line, nor
+    does a server that has ended by then."""
+    scanner = server.app.state.service.scanner
+    try:
+        try:
+            card = scanner.resolve_interface(server.options.interface)
+        except ScannerError:
+            card = None
+        how = scanner.setting_with_route(card)
+    except Exception as exc:  # noqa: BLE001 - the server runs without this line
+        log.error("the scan setting could not be read: %s", failure(exc))
+        return
+    if how is not None and not server.ended:
+        print(t("serve.scan_via_note", how=how), file=streams.err())
+
+
+def _announce(server: LocalServer) -> None:
+    """What the command says and opens once the address is its own."""
+    args = server.options
+    scanner = server.app.state.service.scanner
+    url = server.url  # with the port the socket has: --port 0 asks for any
 
     if args.mock:
         # Both recordings are named: the connected-network panel reads the link
         # fixture, not the scan one, and in this repository the two were captured
         # on different adapters.
-        print(t("serve.mock_note", fixture=scanner.scan_fixture), file=sys.stderr)
+        print(t("serve.mock_note", fixture=scanner.scan_fixture), file=streams.err())
         print(
             t("serve.mock_link_note", fixture=scanner.link_fixture),
-            file=sys.stderr,
+            file=streams.err(),
         )
     else:
         # Said out loud at startup, and again in /api/interfaces: the
@@ -489,21 +821,22 @@ def main(argv: list[str] | None = None) -> int:
         # "auto", which decides per scan between NetworkManager and pkexec
         # by written rules, the route a scan would take now as well - asked
         # of the scanner, without scanning (Scanner.setting_with_route).
-        # No card that can be chosen yet: the setting alone.
-        try:
-            card = scanner.resolve_interface(args.interface)
-        except ScannerError:
-            card = None
-        print(t("serve.scan_via_note", how=scanner.setting_with_route(card)), file=sys.stderr)
-    print(t("serve.banner", url=url), file=sys.stderr)
+        # In a thread of its own: the card's name comes from the system's list
+        # of cards, and a platform may hold that call for as long as a person
+        # takes to answer a question. The server does not wait for it; a list
+        # that is there at once still has its line above the address.
+        note = threading.Thread(target=_say_the_route, args=(server,), name="glimta-route-note", daemon=True)
+        note.start()
+        note.join(ROUTE_NOTE_WAIT)
+    print(t("serve.banner", url=url), file=streams.err())
 
     if not args.no_browser and not open_browser(url):
         # The server keeps going: the page is served and the URL is one line
         # up on stderr. From the menu that line is invisible, so the address
         # is said again where it can be seen.
-        print(t("serve.no_browser", url=url), file=sys.stderr)
+        print(t("serve.no_browser", url=url), file=streams.err())
         if args.detached:
-            notify(t("notify.no_browser", port=args.port))
+            notify(t("notify.no_browser", port=server.port))
 
     if args.reload:
         # Asked before anything is announced. The other order - announce, then
@@ -512,67 +845,24 @@ def main(argv: list[str] | None = None) -> int:
         # the other, which is the server contradicting itself in two lines.
         watch = load_watch()
         if watch is None:
-            print(t("serve.reload_unavailable"), file=sys.stderr)
+            print(t("serve.reload_unavailable"), file=streams.err())
         else:
             # A daemon thread: it re-execs the whole process, so it never needs
             # to be joined or shut down cleanly.
             package = str(Path(__file__).resolve().parents[1])
-            print(t("serve.reload_note", path=package), file=sys.stderr)
+            print(t("serve.reload_note", path=package), file=streams.err())
             threading.Thread(
                 target=watch_and_restart, args=([package], watch), daemon=True
             ).start()
 
-    import uvicorn
 
-    # The socket is already bound and listening; uvicorn takes it over rather
-    # than opening its own, so nothing is announced that is not yet reachable.
-    server = uvicorn.Server(
-        uvicorn.Config(app, host=args.host, port=args.port, log_level="warning")
-    )
-    # The signals uvicorn's own handler received. Every uvicorn this runs on
-    # installs server.handle_exit(sig, frame) as that handler when serve()
-    # starts, looking the method up on the instance then, so a wrapper set
-    # here sees each signal and passes it on unchanged.
-    received: list[int] = []
-    handle_exit = server.handle_exit
-
-    def record_and_handle_exit(sig, frame):
-        received.append(sig)
-        handle_exit(sig, frame)
-
-    server.handle_exit = record_and_handle_exit
-    # Windows: Ctrl-Break is the console's other stop key, and the one a
-    # process group can be sent. uvicorn catches it like SIGINT, shuts down,
-    # and then raises it again once its own handler is gone; with Python's
-    # default handler for SIGBREAK that ends the process with code 3. Given
-    # SIGINT's handler instead, the raise becomes the KeyboardInterrupt
-    # below: the same quiet stop, 130. Linux has no SIGBREAK.
-    sigbreak = getattr(signal, "SIGBREAK", None)
-    previous_break = None
-    if sigbreak is not None and threading.current_thread() is threading.main_thread():
-        previous_break = signal.signal(sigbreak, signal.default_int_handler)
+def main(argv: list[str] | None = None) -> int:
     try:
-        server.run(sockets=[sock])
-    except KeyboardInterrupt:
-        # Ctrl-C. uvicorn catches the SIGINT, shuts down cleanly, and then
-        # hands the interrupt back to its caller (asyncio's runner raises it
-        # once the loop has stopped) - which, left alone, is a traceback on
-        # the terminal for a deliberate, orderly stop (measured 2026-09-25,
-        # Python 3.14, uvicorn 0.38 and 0.52 alike). A stop asked for is not
-        # an error: quiet, and the shell's own code for "interrupted", 130.
-        # SIGTERM is not touched - uvicorn re-raises it after shutdown and
-        # the process ends by it, as the desktop window's terminate() expects.
-        return 130
-    finally:
-        if previous_break is not None:
-            signal.signal(sigbreak, previous_break)
-    # An older uvicorn - 0.27.1, what Ubuntu 24.04 ships - hands nothing
-    # back: run() returns after the shutdown whichever signal asked for it.
-    # Ctrl-C still ends with 130 there; SIGTERM keeps returning 0, as it
-    # always has on that version.
-    if signal.SIGINT in received or (sigbreak is not None and sigbreak in received):
-        return 130
-    return 0
+        server = open_server(argv)
+    except NotStarted as refused:
+        return refused.exit_code
+    _announce(server)
+    return server.run()
 
 
 if __name__ == "__main__":  # pragma: no cover

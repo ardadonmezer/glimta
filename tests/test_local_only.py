@@ -48,6 +48,7 @@ REFUSED_REQUESTS = [
     ("DELETE", "/api/license/activations/dev", None),
     ("POST", "/api/authorize", {"action": "grant"}),
     ("DELETE", "/api/walktests/2026-01-01_00-00-00", None),
+    ("DELETE", "/api/history/record?ref=package:x", None),
     ("POST", "/api/sites", {"action": "delete_site", "site_id": "x"}),
     ("POST", "/api/snapshots", {"action": "delete_area", "area_id": "x"}),
 ]

@@ -6,11 +6,13 @@ what it asks for."""
 from __future__ import annotations
 
 import shutil
+import time
 
 import pytest
 from fastapi.testclient import TestClient
 
 from glimta import i18n
+from glimta.core import hedy_store
 from glimta.core.recording import scans_root
 from glimta.web import autoscan
 
@@ -47,6 +49,32 @@ OPEN = """
 # about 3 s of real time (7 failures in 10 runs of a test alone, on
 # Windows). So they are long: page time costs no real time while the page
 # is quick, and at most the budget when it is broken.
+#
+# How long a series takes is the machine's: with scans of 3 s even a long wait
+# ran out after a second or two of real time. A test that waits for the end of
+# one asks the server for it first (served_when): page time stands still while
+# a request is open. What the page then shows is still its own polling's.
+
+
+def served_when(app, done, limit_s=60.0) -> str:
+    """A path of `app` that answers once `done()` is true - or after
+    `limit_s`, so that a page waiting for what never comes fails by its own
+    wait. Asked for with the harness's fetch, which no test counts. A file that
+    cannot be read just now (Windows, while it is replaced) is "not yet"."""
+    def is_done() -> bool:
+        try:
+            return done()
+        except (OSError, hedy_store.ConversationUnreadable):
+            return False
+
+    @app.get("/when-done")
+    def when_done() -> dict:
+        until = time.monotonic() + limit_s
+        while not is_done() and time.monotonic() < until:
+            time.sleep(0.1)
+        return {}
+
+    return "/when-done"
 
 
 def conversation(app, server, reply, text="first", attach=None):
@@ -193,9 +221,10 @@ def test_a_series_measures_polls_and_stops_polling_when_done(server, monkeypatch
     monkeypatch.setattr(autoscan, "SECONDS_PER_MINUTE", 0.0)
     activated()
     app, _ = hedy_app()
-    conversation(app, server, measurement("series", count=3, interval_s=30))
+    cid = conversation(app, server, measurement("series", count=3, interval_s=30))
     server.answer("POST", "/v1/hedy", 200, ok(said("Steady over the series.")))
-    out = render("/hedy", OPEN + """
+    ended = served_when(app, lambda: hedy_store.load(cid).measurement is None)
+    out = render("/hedy", OPEN + f"const ended = {ended!r};" + """
     out.estimate = box().querySelector(".hedy-estimate").textContent;
     click(box(), "Approve");
     await wait(() => box() && box().querySelector(".hedy-request-state").textContent.startsWith("Measuring"));
@@ -204,6 +233,7 @@ def test_a_series_measures_polls_and_stops_polling_when_done(server, monkeypatch
     d.getElementById("hedy-text").value = "and?";
     d.getElementById("hedy-send").click();
     out.composer = d.getElementById("hedy-error").textContent;
+    await fetch(ended);
     await wait(() => d.querySelector(".hedy-answer"), 600000);
     const polls = gets();
     await new Promise((r) => setTimeout(r, 300000));
@@ -259,10 +289,13 @@ def test_result_ready_is_sent_with_send_to_hedy(server, monkeypatch):
     monkeypatch.setattr(autoscan, "SECONDS_PER_MINUTE", 0.0)
     activated()
     app, _ = hedy_app()
-    conversation(app, server, measurement("series", count=2, interval_s=30))
+    cid = conversation(app, server, measurement("series", count=2, interval_s=30))
     server.answer_in_turn("POST", "/v1/hedy", (503, error("upstream_unavailable")), (200, ok(said("Got it."))))
-    out = render("/hedy", OPEN + """
+    kept = served_when(app, lambda: hedy_store.load(cid).pending_result is not None)
+    out = render("/hedy", OPEN + f"const kept = {kept!r};" + """
     click(box(), "Approve");
+    await wait(() => box() && box().querySelector(".hedy-request-state").textContent.startsWith("Measuring"));
+    await fetch(kept);
     await wait(() => box() && box().querySelector(".hedy-request-state").textContent.startsWith("Result ready"), 300000);
     out.state = box().querySelector(".hedy-request-state").textContent;
     out.error = box().querySelector(".hedy-box-error").textContent;

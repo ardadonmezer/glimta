@@ -47,6 +47,7 @@ ROWS = [
     ("AmbiguousInterface", "-", lambda: errors.AmbiguousInterface(["synth0", "synth1"]), "ambiguous_interface"),
     ("AmbiguousLinkInterface", "-", lambda: errors.AmbiguousLinkInterface(["synth0", "synth1"]),
      "ambiguous_link_interface"),
+    ("LinkInterfaceUnread", "-", lambda: errors.LinkInterfaceUnread(), "link_interface_unread"),
     ("UnknownInterface", "-", lambda: errors.UnknownInterface("synth9", ["synth0"]), "unknown_interface"),
     ("FixtureInterfaceMismatch", "-", lambda: errors.FixtureInterfaceMismatch("synth0", "synth1"),
      "fixture_interface_mismatch"),

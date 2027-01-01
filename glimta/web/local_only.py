@@ -100,6 +100,8 @@ def deleting_action(method: str, path: str, body: bytes) -> bool:
         command = json.loads(body)
     except ValueError:
         return False
+    except RecursionError:
+        return True  # not readable here, so not known to be harmless
     return isinstance(command, dict) and command.get("action") in actions
 
 

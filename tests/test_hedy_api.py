@@ -702,7 +702,8 @@ def test_rate_limited_in_the_chat_is_worded_with_or_without_the_wait(api, server
 def test_a_payload_that_still_carries_a_real_name_or_address_is_not_sent(api, server, monkeypatch, caplog, leak, what):
     """A future rule puts the real SSID, or a MAC, under a key the tokeniser
     does not know: the request never leaves, the page sees the "our side"
-    sentence, the log names the path and not the value."""
+    sentence, the log names the path and not the value - nor the key, which is
+    no word of this program's."""
     real = hedy_service.build_scan_payload
 
     def leaking(*args, **kwargs):
@@ -720,5 +721,5 @@ def test_a_payload_that_still_carries_a_real_name_or_address_is_not_sent(api, se
     assert hedy_calls(server) == []
     assert api.get("/api/hedy/conversations").json()["conversations"] == []
     logged = " ".join(r.getMessage() for r in caplog.records)
-    assert f"{what} at conversation[0].data.findings.results.leak" in logged
+    assert f"{what} at conversation[0].data.findings.results.(key left out)" in logged
     assert "aa:bb:cc:dd:ee:ff" not in logged and SSID not in logged

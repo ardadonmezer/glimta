@@ -35,7 +35,8 @@ override_dh_auto_build:
 # shim above: build/ assembles, .install copies.
 #
 # Unlike the shim, nothing here is generated - these are byte-for-byte the
-# files in packaging/icons/. The renaming is the whole job, so this loop and
+# files in packaging/icons/, and the drawing the program itself carries in
+# glimta/web/static/, which has no copy here. The renaming is the whole job, so this loop and
 # the one in packaging/rpm/glimta.spec say the same thing twice, deliberately
 # and with a test each, exactly as the two copies of the /usr/bin helper
 # removal below do.
@@ -48,7 +49,7 @@ override_dh_auto_build:
 		install -D -m 0644 packaging/icons/png/icon-teal-$$size.png \
 			debian/generated/icons/hicolor/$${size}x$${size}/apps/net.glimta.Glimta.png; \
 	done
-	install -D -m 0644 packaging/icons/svg/icon-teal.svg \
+	install -D -m 0644 glimta/web/static/app-icon.svg \
 		debian/generated/icons/hicolor/scalable/apps/net.glimta.Glimta.svg
 
 # pybuild installs a console script for every entry in [project.scripts] into

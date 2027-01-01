@@ -12,7 +12,7 @@
 # is the automation; a CI step that rewrites this line is still worth having,
 # but it is not what stops the drift.
 Name:           glimta
-Version:        0.2.0
+Version:        0.2.1
 Release:        1%{?dist}
 Summary:        Simple, honest WiFi scanning and analysis for Linux
 
@@ -168,7 +168,8 @@ install -D -m 0644 packaging/net.glimta.Glimta.metainfo.xml %{buildroot}%{_metai
 
 # The application icon, into the theme where the .desktop file's
 # Icon=net.glimta.Glimta is looked up. Nine PNG sizes and the scalable SVG -
-# exactly the renders that exist under packaging/icons/, no more. hicolor
+# exactly the renders that exist under packaging/icons/, and the drawing the
+# program itself carries in glimta/web/static/, no more. hicolor
 # also defines 36, 72, 96 and 192; nothing is put there, because a Threshold
 # theme rescales the nearest size rather than showing no icon.
 #
@@ -193,7 +194,7 @@ for size in 16 22 24 32 48 64 128 256 512; do
     install -D -m 0644 packaging/icons/png/icon-teal-$size.png \
         %{buildroot}%{_datadir}/icons/hicolor/${size}x${size}/apps/net.glimta.Glimta.png
 done
-install -D -m 0644 packaging/icons/svg/icon-teal.svg \
+install -D -m 0644 glimta/web/static/app-icon.svg \
     %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/net.glimta.Glimta.svg
 
 # [project.scripts] makes a console script for each helper too, and both land
@@ -300,6 +301,14 @@ fi
 %{_datadir}/applications/net.glimta.Glimta.Window.desktop
 
 %changelog
+* Fri Jan 01 2027 Glimta <maintainer@glimta.app> - 0.2.1-1
+- Open, keep, remove and download packages: one file with the scans of a
+  recorded session, a snapshot or a walk test.
+- Ask before the desktop window ends a walk test or a snapshot.
+- Send the age of a scan with an AI analysis.
+- Keep records and settings for the user's own account, and other security
+  hardening.
+
 * Sun Dec 27 2026 Glimta <maintainer@glimta.app> - 0.2.0-1
 - Scan through NetworkManager where it manages the WiFi card, without a
   password; use the polkit helper elsewhere.

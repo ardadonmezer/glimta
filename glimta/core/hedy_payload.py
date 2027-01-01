@@ -19,7 +19,15 @@ import logging
 import re
 from datetime import datetime, tzinfo
 
-from glimta.core.anonymise import PAYLOAD_VERSION, Mapping, anonymise, connected_aps
+from glimta.core import scan_age
+from glimta.core.anonymise import (
+    AREA_PREFIX,
+    PAYLOAD_VERSION,
+    Mapping,
+    anonymise,
+    connected_aps,
+    source_kind,
+)
 from glimta.core.connections import CONNECTION_STATES, members_of, naming_bssid
 from glimta.core.detection_rate import UNCOMPUTABLE_REASONS, Uncomputable
 from glimta.core.models.frequency import BANDS
@@ -29,15 +37,20 @@ from glimta.core.rules.model import CLASSES, FLAGS, OWN_BASES, REASONS, STATUSES
 from glimta.core.rules.security import FLAG_FIELDS
 from glimta.core.rules.single import DFS_BASES, DFS_PARTS, SIGNAL_SOURCES
 from glimta.core.models.vocabulary import (
+    RATE_MARKS,
     CENTER_SOURCES,
     CHANNEL_SOURCES,
     GENERATION_IES,
     GENERATION_IGNORED,
+    RETRY_COUNTER_BASES,
+    SCAN_FRESHNESS,
+    SCAN_STALE,
     SECURITY_LABELS,
+    SOURCE_KINDS,
 )
 from glimta.core.vendor import VENDOR_BASES
 from glimta.core.walktest_report import EVENT_KINDS
-from glimta.core.models import ScanResult
+from glimta.core.models import Network, ScanResult
 from glimta.core.models.link import Link, LinkPart
 from glimta.core.rules import evaluate_scan, evaluate_series, evaluate_walktest
 from glimta.core.rules.model import Findings, OwnNetwork
@@ -69,6 +82,9 @@ BSSID_KEYS = frozenset({
 })
 
 
+#: The capability object's token of one card.
+_CARD_TOKEN = re.compile(r"card_\d+", re.ASCII)
+
 #: A hardware address as a value: six hex pairs with colons or dashes, in
 #: either case, standing alone. The bare twelve-hex form is not looked for -
 #: a twelve-hex string is also a prompt version, and the stores never write
@@ -93,14 +109,15 @@ FINDINGS_BASIS_LAST_SCAN = "last_scan"
 #: "2.4" must not refuse every payload that lists an open network or a 2.4
 #: GHz one. Key name -> its closed set, every set imported from the module
 #: that produces the value. Not here, deliberately: anything copied from the
-#: air or typed (names, tokens, source_kind), and numbers rendered as text
-#: (local_hhmm, started_at). A value under a key not listed, or outside its
-#: key's set, is compared as before.
+#: air or typed. The tokens and the times are looked at by _generated. A value
+#: under a key not listed, or outside its key's set, is compared as before.
 _BAND_SET = frozenset(BANDS)
 CLOSED_VALUES: dict[str, frozenset[str]] = {
     "band": _BAND_SET, "connected_band": _BAND_SET, "better_band": _BAND_SET,
+    "from_bands": _BAND_SET, "to_bands": _BAND_SET,
     "bands_seen": _BAND_SET, "bands_heard": _BAND_SET, "bands_not_heard": _BAND_SET,
-    "security": SECURITY_LABELS, "label": SECURITY_LABELS,
+    "source_kind": frozenset(SOURCE_KINDS), "scan_freshness": frozenset(SCAN_FRESHNESS),
+    "security": SECURITY_LABELS, "label": SECURITY_LABELS, "common_label": SECURITY_LABELS,
     # security.consistency's value.per_band: the labels are listed under the
     # band itself as the key.
     **{band: SECURITY_LABELS for band in BANDS},
@@ -117,6 +134,8 @@ CLOSED_VALUES: dict[str, frozenset[str]] = {
     "ie": frozenset(GENERATION_IES) | {"android-framework"}, "ignored": frozenset(GENERATION_IGNORED),
     "channel_source": frozenset(CHANNEL_SOURCES),
     "center_source": frozenset(CENTER_SOURCES) | {"android-framework"},
+    "retry_counter_basis": frozenset(RETRY_COUNTER_BASES),
+    "rx_mark": frozenset(RATE_MARKS), "tx_mark": frozenset(RATE_MARKS),
     "kind": frozenset(EVENT_KINDS) | frozenset(MISSING_KINDS), "code": frozenset(RECORD_CODES),
     "findings_basis": frozenset({FINDINGS_BASIS_ALL_SCANS, FINDINGS_BASIS_LAST_SCAN}),
     "uncomputable": frozenset(UNCOMPUTABLE_REASONS), "not_recorded": frozenset(FLAG_FIELDS),
@@ -129,9 +148,91 @@ def _closed(key: str | None, value: str) -> bool:
     return key in CLOSED_VALUES and value in CLOSED_VALUES[key]
 
 
+#: The keys this module and anonymise() put a network's, an access point's, an
+#: area's or a card's token under. For an access point these are the
+#: tokeniser's own keys, and everything below one of them (_tokenise).
+NETWORK_TOKEN_KEYS = frozenset({"token", "own_token", "tokens_seen"})
+AP_TOKEN_KEYS = BSSID_KEYS | {"connected_aps"}
+#: And the keys of the times it writes, with the form they are written in
+#: (local_time, the session summary's local_hhmm).
+_MINUTE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d[+-]\d\d:\d\d(?::\d\d)?", re.ASCII)
+_HHMM = re.compile(r"\d\d:\d\d", re.ASCII)
+TIME_FORMS = {"started_at": _MINUTE, "ended_at": _MINUTE, "scanned_at": _MINUTE,
+              "local_hhmm": _HHMM, "from_hhmm": _HHMM, "to_hhmm": _HHMM}
+
+
+def _generated(key: str | None, value: str, under_ap: bool, mapping: Mapping) -> bool:
+    """Whether this program made the value itself: a token under a key that
+    holds tokens of that kind AND given out by this very map, or a time under
+    a time's key in the form times are written in. A network may be called
+    "network_1", "ap_2" or "10:05"; the token of that word is still a token.
+
+    Both halves are needed. The same word under any other key, and a word of
+    the right shape that the map never gave out, are compared like every
+    value."""
+    if key in NETWORK_TOKEN_KEYS:
+        return value in mapping.ssids
+    if under_ap:
+        return value in mapping.aps
+    if key == "area":
+        # An area without a name has a number and no entry in the map.
+        number = re.fullmatch(rf"{AREA_PREFIX}([1-9]\d*)", value, re.ASCII)
+        return number is not None and int(number.group(1)) <= mapping.area_counter
+    if key == "card":
+        return _CARD_TOKEN.fullmatch(value) is not None
+    form = TIME_FORMS.get(key)
+    return form is not None and form.fullmatch(value) is not None
+
+
+#: Every key this program writes into a payload, for a path that may be logged
+#: (_step). A key missing here costs the path one word and nothing else.
+_PAYLOAD_KEYS = CLOSED_VALUES.keys() | NAME_EXEMPT_KEYS | NETWORK_TOKEN_KEYS | AP_TOKEN_KEYS | TIME_FORMS.keys() | set("""
+    above_floor absences adjacent_24_foreign after_s age_s all_own_absent alternative_ap alternative_dbm ap aps
+    area areas back_and_forth_count band band.better_option band.weak_high_band_tradeoff bands_heard
+    bands_not_heard bands_seen basis beacon_int_tu below_floor best best_2_4 better_band block bss bss_width_mhz
+    bssid candidates card center_freq2_mhz center_freq_mhz center_source change_worthwhile changes channel
+    channel.candidates channel.dfs channel_changes channel_source channel_utilisation_pct channels channels_seen
+    class classes_present co_channel_foreign code common_label connected connected_ap connected_aps
+    connected_band connected_channel connected_in connected_ratio connection connection_basis connection_end
+    connection_start connection_unknown connection_unknown_in count current delta_db density.band dfs
+    dfs_candidates dfs_part disconnected_s distinct_networks drops dtim_period duration_s encrypted ended_at eu
+    events excluded_unknown_signal excluded_unknown_width findings findings_basis first_seen_t_s flag flags
+    foreign_above_floor freq_mhz fresh freshness from_ap from_aps from_bands from_bssid from_channel from_dbm
+    from_dbm_unknown from_t_s gaps generation generation.connected generation_basis heard heard_count hidden
+    hidden_in_some ie ignored index interval_s_median kind label last_seen_t_s late late_count legacy link
+    link.width_vs_advertised load.connected local_hhmm locally_administered max_dbm max_signal_dbm mean_dbm
+    mean_signal_dbm min_dbm min_signal_dbm missed missing n narrower_width_option networks no_signal
+    not_connected not_recorded note on_1_5_9_13 on_1_6_11 options outages overlap.connected overlap.width_24_40
+    own.all_weak own.stronger_other_band own.stronger_same_band own.summary own_basis own_token payload_version
+    per_ap per_band per_scan per_snapshot plan.channel_24 primary_foreign primary_foreign_strong primary_own psc
+    range_db ratio reason results retry_counter_basis returns roam_count roams rssi rules_version rx_mark
+    rx_mbps rx_mcs rx_nss rx_width_mhz same_channel same_channel_count same_channel_pairs samples scan_count
+    scan_freshness scanned_at scans scans_by_freshness score secondary_only_foreign security
+    security.consistency security.own seen seen_basis series.connection series.interval series.own_absent
+    series.own_channel_change series.own_signal_range series_subject session share_1_6_11 signal
+    signal.connected signal.drop_prone signal_avg_dbm signal_dbm signal_max_dbm signal_mean_dbm signal_min_dbm
+    snapshot source source_kind ssid stale stale_after_s started_at station_count status strongest_dbm subject
+    subject_channel subject_class surroundings switches t_s to_ap to_aps to_bands to_bssid to_channel to_dbm
+    to_t_s token tokens_seen total turn tx_mark tx_mbps tx_mcs tx_nss tx_width_mhz uncomputable undecided
+    unknown unknown_count unnamed us value vendor vendor_basis visible walk.areas walk.drop_instead_of_roam
+    walk.ping_pong walk.roams walk.sticky walktest width width.narrow_high_band width_mhz width_unknown
+    window_seconds
+""".split())
+#: A channel or a count as a key.
+_NUMBER_KEY = re.compile(r"\d{1,3}", re.ASCII)
+
+
+def _step(key: object) -> str:
+    """A key as a path names it: the key when this program writes it, else a
+    fixed word. A block read back from a stored conversation can hold any."""
+    known = isinstance(key, str) and (key in _PAYLOAD_KEYS or _NUMBER_KEY.fullmatch(key))
+    return key if known else "(key left out)"
+
+
 class PayloadLeak(ValueError):
     """A payload about to leave the machine still carries a real name or
-    address. ``path`` names WHERE (the keys and indexes down to the value);
+    address. ``path`` names WHERE (the keys and indexes down to the value, a
+    key that is not this program's own left out - _step);
     the value itself is deliberately not kept - it is the thing that must
     not be logged or shown."""
 
@@ -153,22 +254,24 @@ def check_payload(payload, mapping: Mapping, names=()) -> None:
     not substring: a short network name ("home") is a word that can occur
     inside a sentence legitimately; a value that IS the name is not. A value that is a member of its key's
     closed set (CLOSED_VALUES) is a code, not a name, whatever the user
-    called an area.
+    called an area; a token or a time this program put there itself
+    (_generated) is none either.
     """
     real = {ssid for ssid in mapping.ssids.values() if ssid} | set(mapping.areas.values()) | {
         name for name in names if name}
 
-    def walk(value, path: str, key: str | None) -> None:
+    def walk(value, path: str, key: str | None, under_ap: bool = False) -> None:
         if isinstance(value, dict):
             for k, v in value.items():
-                walk(v, f"{path}.{k}" if path else str(k), k)
+                walk(v, f"{path}.{_step(k)}" if path else _step(k), k, under_ap or k in AP_TOKEN_KEYS)
         elif isinstance(value, list):
             for i, v in enumerate(value):
-                walk(v, f"{path}[{i}]", key)
+                walk(v, f"{path}[{i}]", key, under_ap)
         elif isinstance(value, str):
             if MAC_SHAPED.search(value):
                 raise PayloadLeak(path, "an address")
-            if value in real and key not in NAME_EXEMPT_KEYS and not _closed(key, value):
+            if (value in real and key not in NAME_EXEMPT_KEYS and not _closed(key, value)
+                    and not _generated(key, value, under_ap, mapping)):
                 raise PayloadLeak(path, "a name")
 
     walk(payload, "", None)
@@ -249,13 +352,33 @@ def _mark_unnamed(payload: dict, networks) -> None:
         entry.update(unnamed_key(network.ssid, network.hidden))
 
 
+def _put_ages(payload: dict, networks: list, source: str | None) -> None:
+    """How old one scan's "networks" (the same networks in the same order)
+    are: "age_s" on each whose age is known, in whole seconds, rounded down as
+    the page writes it; and the product's own verdict on the scan,
+    "scan_freshness", with "stale_after_s", the age its warning names, when
+    that is "stale". Not in anonymise(), like _mark_unnamed."""
+    for entry, network in zip(payload["networks"], networks, strict=True):
+        if network.age_s is not None:
+            entry["age_s"] = int(network.age_s)
+    payload["scan_freshness"] = scan_age.freshness(networks, source_kind(source))
+    if payload["scan_freshness"] == SCAN_STALE:
+        payload["stale_after_s"] = scan_age.OLD_AFTER_S
+
+
+def scans_by_freshness(verdicts) -> dict[str, int]:
+    """How many of several scans got each verdict: what a block built from
+    more than one says of their age."""
+    verdicts = list(verdicts)
+    return {word: verdicts.count(word) for word in SCAN_FRESHNESS}
+
+
 def _ap(mapping: Mapping, bssid: str | None) -> str | None:
     return mapping.token_for_bssid(bssid) if bssid else None
 
 
 #: "The caller does not say which card": the block gets no "card" key at all.
 NO_CARD = object()
-_CARD_TOKEN = re.compile(r"card_\d+")
 
 
 def _put_card(payload: dict, card) -> None:
@@ -315,6 +438,7 @@ def build_scan_payload(
     findings = evaluate_scan(networks, link, phy=phy, picked_ssid=picked_ssid)
     payload, mapping = anonymise(networks, link=link, rssi=rssi, source=source, mapping=mapping)
     _mark_unnamed(payload, networks)
+    _put_ages(payload, networks, source)
     when = local_time(scanned_at, tz)
     if when is not None:
         payload["scanned_at"] = when
@@ -367,6 +491,7 @@ def _session_block(summary: SessionSummary, mapping: Mapping, started_at=None, e
         "scan_count": summary.scan_count,
         "duration_s": summary.duration_s,
         "interval_s_median": summary.interval_s_median,
+        "scans_by_freshness": scans_by_freshness(s.freshness for s in summary.scans),
         "scans": [
             {"index": s.index, "t_s": s.t_s, "local_hhmm": s.local_hhmm,
              "connection": s.connection,
@@ -448,6 +573,7 @@ def build_session_payload(
 
     payload, mapping = anonymise(networks, link=last_link, source=last_scan.source, mapping=mapping)
     _mark_unnamed(payload, networks)
+    _put_ages(payload, networks, last_scan.source)
     findings = tokenise_findings(scan_findings, mapping)
     series = tokenise_findings(series_findings, mapping)
     findings["results"].update(series["results"])
@@ -459,8 +585,8 @@ def build_session_payload(
 
 
 def _connection(connection, mapping: Mapping, networks: list) -> dict | None:
-    """`networks`: every record of the snapshot's scans, among which the links
-    of a multi-link connection are looked for."""
+    """`networks`: what the snapshot's scans heard, one record per BSSID, among
+    which the links of a multi-link connection are looked for."""
     if connection is None:
         return None
     data = connection if isinstance(connection, dict) else connection.to_dict()
@@ -530,11 +656,19 @@ def build_snapshot_payload(
 
     payload, mapping = anonymise(networks, source=last.source, mapping=mapping)
     _mark_unnamed(payload, networks)
-    heard = [n for scan in reversed(scans) for n in scan.networks]
+    # One record per BSSID, a marked one where a scan has it: the same access
+    # point in several scans is not one listed more than once.
+    heard: dict[str, Network] = {}
+    for n in (net for scan in reversed(scans) for net in scan.networks):
+        if heard.setdefault(n.bssid, n).associated is not True and n.associated is True:
+            heard[n.bssid] = n
     block = {"started_at": local_time(started_at, tz), "ended_at": local_time(ended_at, tz),
              "seen_basis": "fresh", "findings_basis": basis, "n": None, "aps": [], "uncomputable": None,
-             "connection_start": _connection(connection_start, mapping, heard),
-             "connection_end": _connection(connection_end, mapping, heard)}
+             # Of the scans "n" counts: the first is the reference frame.
+             "scans_by_freshness": scans_by_freshness(
+                 scan_age.freshness(scan.networks, source_kind(scan.source)) for scan in scans[1:]),
+             "connection_start": _connection(connection_start, mapping, list(heard.values())),
+             "connection_end": _connection(connection_end, mapping, list(heard.values()))}
     if isinstance(summary, Uncomputable):
         block["uncomputable"] = summary.reason
     else:
@@ -557,7 +691,7 @@ def build_snapshot_payload(
                 "min_signal_dbm": ap.min_signal_dbm,
                 "max_signal_dbm": ap.max_signal_dbm,
                 # Per included snapshot: heard / scans; the snapshot id is dropped.
-                "per_snapshot": [{"heard": heard, "scans": n} for _, heard, n in ap.per_snapshot],
+                "per_snapshot": [{"heard": times, "scans": scans_made} for _, times, scans_made in ap.per_snapshot],
             }
             for ap in summary.aps
         ]
@@ -625,11 +759,11 @@ def build_walktest_payload(
     time with its offset, null when not given."""
     mapping = mapping if mapping is not None else Mapping()
     names = area_names or {}
-    renamed = {mapping.new_area_token(names.get(area_id)): report for area_id, report in areas.items()}
+    renamed = {mapping.new_area_token(names.get(area_id)): walked for area_id, walked in areas.items()}
     findings = evaluate_walktest(renamed, picked_ssid=picked_ssid)
     block = {"started_at": local_time(started_at, tz),
-             "areas": [{"area": name, **_walk_area(walktest_summary(report), mapping)}
-                       for name, report in renamed.items()]}
+             "areas": [{"area": name, **_walk_area(walktest_summary(walked), mapping)}
+                       for name, walked in renamed.items()]}
     payload = {"payload_version": PAYLOAD_VERSION}
     _put_card(payload, card)
     payload.update({"walktest": block, "findings": tokenise_findings(findings, mapping)})

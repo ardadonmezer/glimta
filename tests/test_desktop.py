@@ -1,8 +1,8 @@
 """glimta/desktop/main.py, checked as text.
 
 The GUI stack (python3-gi, WebKit 6.0) is not in the test virtualenv, so this
-file is never imported here - the same reason test_layering keeps `glimta.web`
-out of `glimta.core`. What can be checked without a display is the wiring: the
+file is imported here only against a stand-in for GTK (the `desktop` fixture);
+the rest is checked as text: the
 ?client=desktop mark, and the ::create -> system-browser hand-off. The real
 proof is a live run.
 """
@@ -36,7 +36,7 @@ def test_the_mark_is_appended_only_on_the_way_into_the_view():
     build = _function(MAIN, "build_window")
     assert 'view.load_uri(f"{url}{DESKTOP_MARK}&owns={owns}")' in build
     # server.url itself (probes, "already running" checks) stays unmarked
-    assert 'url = f"http://{host}:{port}/"' in MAIN
+    assert "url = local_url(window_host(host), port)" in MAIN
     assert "DESKTOP_MARK" not in _function(MAIN, "start_server")
 
 
@@ -59,6 +59,13 @@ def test_a_new_view_request_is_handed_to_the_system_browser():
     assert "return None" in handler                                # ::create gets no new WebView
 
 
+def test_only_an_openable_address_is_handed_over():
+    """The rule itself is tests/test_links.py; here: it stands before the launch."""
+    handler = _function(MAIN, "open_in_system_browser")
+    assert "from glimta.core.links import openable" in MAIN
+    assert handler.index("if not openable(uri):\n        return None") < handler.index("Gtk.UriLauncher(uri=uri)")
+
+
 def test_no_second_webkit_view_is_ever_constructed_in_the_handler():
     """The hand-off replaces the new view, it does not also make one."""
     handler = _function(MAIN, "open_in_system_browser")
@@ -68,51 +75,13 @@ def test_no_second_webkit_view_is_ever_constructed_in_the_handler():
 # --- the auto-scan-aware close dialog ---------------------------------
 
 
-def test_close_request_is_wired_and_consults_the_autoscan_status():
+def test_close_request_is_wired():
     build = _function(MAIN, "build_window")
     assert 'window.connect("close-request", lambda w: on_close_request(w, url, server))' in build
 
-    handler = _function(MAIN, "on_close_request")
-    assert "_running_session(url)" in handler
-    assert "if session is None:" in handler
-    assert "return False" in handler  # nothing running -> close normally
-    assert "return True" in handler   # dialog up -> hold the window
 
-
-def test_the_running_session_helper_reads_active_and_session_from_the_api():
-    helper = _function(MAIN, "_running_session")
-    assert "autoscan_status(url)" in helper
-    assert 'status.get("active")' in helper and 'status.get("session")' in helper
-
-
-def test_autoscan_status_is_best_effort_and_returns_none_on_any_failure():
-    helper = _function(MAIN, "autoscan_status")
-    assert '"api/autoscan"' in helper
-    assert "except Exception:" in helper and "return None" in helper
-
-
-def test_the_owned_dialog_quotes_the_count_and_closing_stops_the_server():
-    handler = _function(MAIN, "on_close_request")
-    assert 'session["scan_count"], session["planned_max"]' in handler
-    assert "_close_dialog_texts(" in handler and "if server.owned:" in handler
-    finish = _function(MAIN, "_finish_owned_close")
-    assert "window.destroy()" in finish  # "Close and stop" tears the window down
-
-
-def test_the_unowned_dialog_offers_to_leave_the_scan_running():
-    texts = _function(MAIN, "_close_dialog_texts")
-    assert 't("desktop.close_detail_unowned")' in texts
-    assert 't("desktop.close_stop_scan_and_close")' in texts
-    finish = _function(MAIN, "_finish_unowned_close")
-    assert "stop_autoscan(url)" in finish   # only on the "Stop scan and close" choice
-    assert "window.destroy()" in finish
-
-
-def test_stop_autoscan_posts_the_stop_command():
-    helper = _function(MAIN, "stop_autoscan")
-    assert 'b\'{"action": "stop"}\'' in helper
-    assert 'method="POST"' in helper
-    assert "except Exception:" in helper  # best effort
+# What the dialog says and does is tested by running it: "the close dialog"
+# below, against the stand-in GTK.
 
 
 # --- a failed start is a dialog, not a click that does nothing -------------
@@ -126,12 +95,13 @@ def test_stop_autoscan_posts_the_stop_command():
 
 import importlib
 import socket
+import subprocess
 import sys
 import types
 
 import pytest
 
-from glimta.i18n import t
+from glimta.i18n import Translator, t
 
 
 class _AlertDialog:
@@ -210,6 +180,9 @@ def desktop(monkeypatch):
     repository = types.ModuleType("gi.repository")
     repository.Gtk, repository.Gdk, repository.Gio = gtk, gdk, gio
     repository.WebKit = types.SimpleNamespace()
+    repository.GLib = types.SimpleNamespace(
+        UserDirectory=types.SimpleNamespace(DIRECTORY_DOWNLOAD=2),
+        get_user_special_dir=lambda which: seen.get("downloads"))
     gi = types.ModuleType("gi")
     gi.require_version = lambda namespace, version: None
     gi.repository = repository
@@ -336,6 +309,73 @@ def test_a_child_that_dies_with_the_port_free_gets_the_start_failed_sentence(
     assert main.port_taken("127.0.0.1", port) is False  # nothing left bound
 
 
+class _Serving:
+    """A server child that stays: it answers the probe that follows its start."""
+
+    def poll(self):
+        return None
+
+    def wait(self, timeout=None):
+        raise subprocess.TimeoutExpired("glimta", timeout)
+
+
+@pytest.mark.parametrize("asked, listens, address", [
+    ([], "127.0.0.1", "http://127.0.0.1:8123/"),
+    (["--host", "localhost"], "localhost", "http://localhost:8123/"),
+    (["--host", "192.0.2.7"], "192.0.2.7", "http://192.0.2.7:8123/"),
+    (["--host", "::1"], "::1", "http://[::1]:8123/"),
+    (["--host", "0.0.0.0"], "0.0.0.0", "http://127.0.0.1:8123/"),
+    (["--host", "::"], "::", "http://[::1]:8123/"),
+    (["--host", "0:0::0"], "0:0::0", "http://[::1]:8123/"),
+])
+def test_the_server_gets_the_host_and_the_window_an_address_it_can_open(desktop, monkeypatch, asked, listens, address):
+    """From the command line to both ends: the server listens where the user
+    said and nowhere wider, and the window, its probes included, goes to the
+    address that server answers on."""
+    main, _ = desktop
+    commands, probed, shown = [], [], []
+
+    def probe(url, timeout=None):
+        probed.append(url)
+        return bool(commands)
+
+    def run(url, server, guard):
+        shown.append((url, server.owned))
+        return 0
+
+    monkeypatch.setattr(main.shutil, "which", lambda name: "glimta")
+    monkeypatch.setattr(main.subprocess, "Popen", lambda command: commands.append(command) or _Serving())
+    monkeypatch.setattr(main, "running_glimta", probe)
+    monkeypatch.setattr(main, "run", run)
+    monkeypatch.setattr(main.signal, "signal", lambda *a: None)
+
+    assert main.main([*asked, "--port", "8123", "--mock"]) == 0
+    assert commands == [["glimta", "--host", listens, "--port", "8123", "--no-browser", "--mock"]]
+    assert set(probed) == {address} and shown == [(address, True)]
+
+
+def test_a_host_that_cannot_be_looked_up_is_left_for_the_server_to_refuse(desktop, monkeypatch):
+    main, _ = desktop
+
+    def no_such_name(*args, **kwargs):
+        raise socket.gaierror(socket.EAI_NONAME, "synth")
+
+    monkeypatch.setattr(main.socket, "getaddrinfo", no_such_name)
+    assert main.window_host("synth.invalid") == "synth.invalid"
+
+
+def test_the_port_is_asked_on_the_host_the_server_was_given(desktop, monkeypatch):
+    main, _ = desktop
+    asked = []
+    monkeypatch.setattr(main, "port_taken", lambda host, port: asked.append(host) or True)
+    monkeypatch.setattr(main, "running_glimta", lambda *a, **kw: False)
+    monkeypatch.setattr(main.subprocess, "Popen", lambda command: _DeadChild(1))
+    monkeypatch.setattr(main, "RESIDUAL_GRACE", 0.0)
+    with pytest.raises(main.StartFailed):
+        main.start_server("0.0.0.0", 8123, [], timeout=1.0)
+    assert asked == ["0.0.0.0"]
+
+
 def test_the_window_speaks_the_language_of_the_page(desktop, monkeypatch):
     """The close dialog and the notifications come out of the
     same locale the page is shown in. The window process chooses its
@@ -387,30 +427,306 @@ def test_the_dialog_text_names_no_flag_and_the_stderr_line_keeps_the_detail():
     assert '"--' not in start
 
 
-# --- the close dialog through en.json ----------------------------------------
+# --- the close dialog -------------------------------------------------------
+#
+# A stand-in server answers the three states the window asks for, in the shape
+# the real status() methods give, and records what is posted to it. The last
+# test of the section reads that shape from the server itself.
+
+import http.server
+import json
+import threading
+import time
+
+AREAS = ["kitchen", "hall", "attic", "cellar"]
 
 
-def test_the_close_dialog_texts_come_from_en_json_in_both_branches(desktop):
-    """The auto-scan close dialog's words are en.json's (desktop.close_*),
-    so the lock in test_i18n.py sees them: the owned branch has two
-    buttons, the unowned one three, in the order the _finish_* handlers
-    read. NEGATIVE CONTROL: a literal " - " sentence back in one branch
-    fails the literal check below."""
+def _autoscan(count, planned):
+    return {"api/autoscan": {"active": True, "activity": "autoscan",
+                             "session": {"scan_count": count, "planned_max": planned}}}
+
+
+def _walktest(current, phase, capture_mode="single", progress=None, status="running"):
+    return {
+        "api/autoscan": {"active": False, "session": None, "activity": "walktest"},
+        "api/walktests/status": {"active": True, "walktest": {
+            "status": status, "planned_areas": AREAS, "current_area": current,
+            "phase": phase, "capture_mode": capture_mode, "closing_progress": progress}},
+    }
+
+
+def _snapshot(turn, total=7, status="running"):
+    return {
+        "api/autoscan": {"active": False, "session": None, "activity": "snapshot"},
+        "api/snapshots/run": {"active": True, "snapshot": {
+            "status": status, "turn": turn, "total": total}},
+    }
+
+
+class _Window:
+    destroyed = 0
+
+    def destroy(self):
+        self.destroyed += 1
+
+
+@pytest.fixture()
+def close(desktop):
+    """close(states, owned) runs the close handler against a server that
+    answers `states`; gives what it returned, the dialog or None, the window
+    and the list of posts."""
+    main, seen = desktop
+    servers = []
+
+    def run(states, owned):
+        posts = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def _answer(self, code, body=b"{}"):
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                state = states.get(self.path[1:])
+                if state is None:
+                    self._answer(500)
+                else:
+                    self._answer(200, state if isinstance(state, bytes) else json.dumps(state).encode())
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                posts.append((self.path[1:], json.loads(body)))
+                self._answer(200)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+        servers.append(server)
+        url = f"http://127.0.0.1:{server.server_address[1]}/"
+        window = _Window()
+        before = len(seen["dialogs"])
+        held = main.on_close_request(window, url, main.Server(url, None, owned))
+        dialogs = seen["dialogs"][before:]
+        assert held is bool(dialogs) and len(dialogs) <= 1
+        return types.SimpleNamespace(dialog=dialogs[0] if dialogs else None, window=window, posts=posts)
+
+    yield run
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+def _answer(dialog, chosen):
+    dialog.choose_finish = lambda result: chosen
+    dialog.callback(dialog, None)
+
+
+NOT_KEPT_AREA = "Closing this window will stop it. The area being recorded is not kept."
+NOT_KEPT_SCANS = "Closing this window will stop it. The scans taken so far are not kept."
+
+
+def test_the_auto_scans_question_is_the_one_it_was(close):
+    dialog = close(_autoscan(12, 24), True).dialog
+    assert dialog.message == "Auto-scan is running (12/24)."
+    assert dialog.detail == "Closing this window will stop it."
+    assert dialog.buttons == ["Cancel", "Close and stop"]
+    dialog = close(_autoscan(3, 24), False).dialog
+    assert dialog.message == "Auto-scan is running (3/24)."
+    assert dialog.detail == "Closing this window will not stop it \u2014 the server keeps running."
+    assert dialog.buttons == ["Cancel", "Close", "Stop scan and close"]
+    assert (dialog.cancel, dialog.default) == (0, 0)
+
+
+@pytest.mark.parametrize("states, message, detail", [
+    (_walktest(None, None), "A walk test is running (area 1 of 4).", NOT_KEPT_AREA),
+    (_walktest("kitchen", "sampling"), "A walk test is running (area 1 of 4).", NOT_KEPT_AREA),
+    (_walktest("attic", "sampling", "snapshot"), "A walk test is running (area 3 of 4).", NOT_KEPT_AREA),
+    (_walktest("hall", "closing_scan", "snapshot"), "A walk test is running (area 2 of 4).", NOT_KEPT_AREA),
+    (_walktest("hall", "closing_scan", "snapshot", {"done": 5, "total": 7}),
+     "A walk test is running (area 2 of 4).", NOT_KEPT_AREA),
+    (_snapshot(0), "A snapshot is being taken (1/7).", NOT_KEPT_SCANS),
+    (_snapshot(5), "A snapshot is being taken (6/7).", NOT_KEPT_SCANS),
+])
+def test_an_owned_window_asks_while_closing_would_lose_something(close, states, message, detail):
+    asked = close(states, True)
+    assert (asked.dialog.message, asked.dialog.detail) == (message, detail)
+    assert asked.dialog.buttons == ["Cancel", "Stop it and close"]
+    assert (asked.dialog.cancel, asked.dialog.default) == (0, 0)
+    _answer(asked.dialog, 0)
+    assert asked.window.destroyed == 0
+    _answer(asked.dialog, 1)
+    assert asked.window.destroyed == 1
+    assert asked.posts == []  # the server ends with the window
+
+
+KEPT = [
+    _walktest("hall", "awaiting_next"),
+    _walktest("hall", "awaiting_next", "snapshot", {"done": 7, "total": 7}),
+    _walktest("hall", "closing_scan"),
+    _walktest("hall", "closing_scan", "snapshot", {"done": 6, "total": 7}),
+    _snapshot(6),
+]
+
+
+@pytest.mark.parametrize("states", KEPT)
+def test_an_owned_window_does_not_ask_where_the_measurement_is_kept(close, states):
+    """The sentence "is not kept" would be false there: the window closes, as
+    it did before there was a question."""
+    assert close(states, True).dialog is None
+
+
+@pytest.mark.parametrize("states, message, stop_path", [
+    (_walktest(None, None), "A walk test is running (area 1 of 4).", "api/walktests/stop"),
+    (_walktest("hall", "awaiting_next"), "A walk test is running (area 2 of 4).", "api/walktests/stop"),
+    (_walktest("hall", "closing_scan"), "A walk test is running (area 2 of 4).", "api/walktests/stop"),
+    (_snapshot(2), "A snapshot is being taken (3/7).", "api/snapshots/run"),
+    (_snapshot(6), "A snapshot is being taken (7/7).", "api/snapshots/run"),
+    (_autoscan(3, 24), "Auto-scan is running (3/24).", "api/autoscan"),
+])
+def test_a_connected_window_offers_to_leave_it_running(close, states, message, stop_path):
+    """Three answers: stay; close and leave it running; stop it, and close."""
+    asked = close(states, False)
+    assert asked.dialog.message == message
+    if stop_path != "api/autoscan":
+        # nothing about losing: closing alone stops nothing
+        assert not hasattr(asked.dialog, "detail")
+        assert asked.dialog.buttons == ["Cancel", "Close", "Stop it and close"]
+    _answer(asked.dialog, 0)
+    assert (asked.window.destroyed, asked.posts) == (0, [])
+    _answer(asked.dialog, 1)
+    assert (asked.window.destroyed, asked.posts) == (1, [])
+    _answer(asked.dialog, 2)
+    assert (asked.window.destroyed, asked.posts) == (2, [(stop_path, {"action": "stop"})])
+
+
+@pytest.mark.parametrize("owned", [True, False])
+@pytest.mark.parametrize("states", [
+    {},
+    {"api/autoscan": b"not json"},
+    {"api/autoscan": []},
+    {"api/autoscan": {"active": False, "session": None, "activity": None}},
+    {"api/autoscan": {"active": True, "session": {}}},
+    # the activity is named, its own state cannot be read, is over or is odd
+    {"api/autoscan": {"active": False, "activity": "walktest"}},
+    {"api/autoscan": {"active": False, "activity": "snapshot"}},
+    {"api/autoscan": {"active": False, "activity": "walktest"},
+     "api/walktests/status": {"active": False, "walktest": None}},
+    {"api/autoscan": {"active": False, "activity": "snapshot"},
+     "api/snapshots/run": {"active": True, "snapshot": None}},
+    _walktest("a room not in the plan", "sampling"),
+    _walktest("hall", "sampling", status="aborted"),
+    _snapshot(2, status="done"),
+])
+def test_a_state_that_cannot_be_read_closes_the_window(close, states, owned):
+    assert close(states, owned).dialog is None
+
+
+def test_no_server_closes_the_window(desktop):
+    main, seen = desktop
+    with socket.socket() as taken:  # bound, not listening: refused at once
+        taken.bind(("127.0.0.1", 0))
+        url = f"http://127.0.0.1:{taken.getsockname()[1]}/"
+        assert main.on_close_request(_Window(), url, main.Server(url, None, True)) is False
+    assert seen["dialogs"] == []
+
+
+@pytest.mark.parametrize("lang, walktest, snapshot, button", [
+    ("en", "A walk test is running (area 3 of 4).", "A snapshot is being taken (3/7).", "Stop it and close"),
+    ("tr", "Bir yürüyüş testi sürüyor (alan 3 / 4).", "Bir anlık görüntü alınıyor (3/7).", "Durdur ve kapat"),
+    ("sv", "Ett gångtest körs (område 3 av 4).", "En ögonblicksbild tas (3/7).", "Stoppa och stäng"),
+    ("de", "Ein Walk-Test läuft (Bereich 3 von 4).", "Eine Momentaufnahme läuft (3/7).", "Stoppen und schließen"),
+])
+def test_the_question_in_every_language(close, desktop, monkeypatch, lang, walktest, snapshot, button):
     main, _seen = desktop
-    message, detail, buttons = main._close_dialog_texts(True, 12, 24)
-    assert message == "Auto-scan is running (12/24)."
-    assert detail == "Closing this window will stop it."
-    assert buttons == ["Cancel", "Close and stop"]
-    message, detail, buttons = main._close_dialog_texts(False, 3, 24)
-    assert message == "Auto-scan is running (3/24)."
-    assert detail == "Closing this window will not stop it \u2014 the server keeps running."
-    assert buttons == ["Cancel", "Close", "Stop scan and close"]
-    # no user-facing English literal left in the dialog's code
-    for name in ("on_close_request", "_close_dialog_texts"):
+    said = Translator(lang)
+    monkeypatch.setattr(main, "t", said)
+    for states, message, key in (
+        (_walktest("attic", "sampling"), walktest, "desktop.close_walktest_detail"),
+        (_snapshot(2), snapshot, "desktop.close_snapshot_detail"),
+    ):
+        dialog = close(states, True).dialog
+        assert dialog.message == message
+        assert dialog.detail == said(key)
+        assert dialog.buttons == [said("desktop.close_cancel"), button]
+
+
+def test_the_question_reads_what_the_real_server_answers(desktop, monkeypatch, tmp_path):
+    """The states above are written by hand; these come from the server, with
+    the mock scanner. The stop commands go to it as the window sends them."""
+    from fastapi.testclient import TestClient
+
+    from glimta.core.scanner.mock import MockScanner
+    from glimta.web.app import create_app
+
+    main, _seen = desktop
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    app = create_app(MockScanner())
+    with TestClient(app) as client:
+        monkeypatch.setattr(main, "server_state", lambda url, path: client.get("/" + path).json())
+
+        def ask(owned):
+            question = main.close_question("", owned)
+            return question and question.message
+
+        def until(predicate):
+            deadline = time.monotonic() + 10
+            while not predicate():
+                assert time.monotonic() < deadline
+                time.sleep(0.005)
+
+        def stop():
+            path = main.close_question("", False).stop_path
+            assert client.post("/" + path, json={"action": "stop"}).status_code == 200
+            until(lambda: client.get("/api/autoscan").json()["activity"] is None)
+
+        assert ask(True) is None and ask(False) is None
+        areas = [client.post("/api/snapshots", json={"action": "create_area", "name": name}).json()["area_id"]
+                 for name in ("Hall", "Attic")]
+
+        assert client.post("/api/walktests/run", json={
+            "area_ids": areas, "ceiling_s": 100.0, "environment_scan": False, "capture_mode": "single",
+        }).status_code == 200
+        phase = lambda: client.get("/api/walktests/status").json()["walktest"]["phase"]  # noqa: E731
+        until(lambda: phase() == "sampling")
+        assert ask(True) == ask(False) == "A walk test is running (area 1 of 2)."
+        assert client.post("/api/walktests/area/done").status_code == 200
+        until(lambda: phase() == "awaiting_next")
+        assert (ask(True), ask(False)) == (None, "A walk test is running (area 1 of 2).")
+        assert client.post("/api/walktests/area/next").status_code == 200
+        until(lambda: phase() == "sampling")
+        assert ask(True) == "A walk test is running (area 2 of 2)."
+        stop()
+        kept = client.get("/api/walktests/status").json()["walktest"]["area_status"]
+        assert kept[areas[0]] == "done" and kept.get(areas[1]) != "done"
+
+        # The first scan is held until the question has been asked.
+        going = threading.Event()
+        real_scan = MockScanner.scan
+        monkeypatch.setattr(MockScanner, "scan",
+                            lambda self, *a, **kw: (going.wait(10), real_scan(self, *a, **kw))[1])
+        assert client.post("/api/snapshots/run", json={
+            "action": "start", "area_id": areas[0], "formats": ["json"]}).status_code == 200
+        total = client.get("/api/snapshots/run").json()["snapshot"]["total"]
+        assert ask(True) == ask(False) == f"A snapshot is being taken (1/{total})."
+        path = main.close_question("", True).stop_path
+        assert client.post("/" + path, json={"action": "stop"}).status_code == 200
+        going.set()
+        until(lambda: client.get("/api/autoscan").json()["activity"] is None)
+        assert client.get("/api/snapshots/run").json()["snapshot"]["status"] == "aborted"
+
+
+def test_no_english_sentence_is_left_in_the_close_dialogs_code():
+    """NEGATIVE CONTROL: a literal sentence back in one branch fails here."""
+    for name in ("on_close_request", "close_question", "_autoscan_question", "_walktest_question",
+                 "_snapshot_question", "_neutral_buttons"):
         # the code only: docstrings and comments may name the buttons
         body = re.sub(r"#[^\n]*", "", re.sub(r'"""[\s\S]*?"""', "", _function(MAIN, name)))
-        for literal in ("Auto-scan is running", "Closing this window", '"Cancel"', '"Close"',
-                        "Close and stop", "Stop scan and close", "keeps running"):
+        for literal in ("is running", "is being taken", "Closing this window", '"Cancel"', '"Close"',
+                        "Close and stop", "and close", "keeps running", "not kept"):
             assert literal not in body, (name, literal)
 
 
@@ -426,7 +742,7 @@ class _Recorder:
     def __getattr__(self, attr):
         def call(*args, **kwargs):
             self._log.append((self._name, attr, args))
-            return None
+            return _Recorder(self._log, "session") if attr == "get_network_session" else None
         return call
 
 
@@ -448,6 +764,8 @@ def test_the_view_gets_the_pages_background_before_anything_is_loaded(desktop):
     assert parsed == (main.WEB_BACKGROUND,)
     loaded = next(args for who, what, args in log if (who, what) == ("view", "load_uri"))
     assert loaded == ("http://127.0.0.1:1/?client=desktop&owns=external",)  # the address is as before
+    # every download of this view is named by the window (choose_destination)
+    assert ("session", "connect", ("download-started", main.on_download_started)) in log
 
 
 def test_the_desktop_background_is_the_stylesheets_bg_variable():
@@ -459,3 +777,50 @@ def test_the_desktop_background_is_the_stylesheets_bg_variable():
     constant = re.search(r'^WEB_BACKGROUND = "(#[0-9a-fA-F]{6})"$', MAIN, re.M).group(1)
     assert constant == bg == "#101216"
     assert MAIN.count("#101216") == 2  # the constant and its comment's measurement - nowhere else
+
+
+# --- a download under a name that is taken --------------------------------------------
+
+
+class _Download:
+    destination = None
+
+    def set_destination(self, path):
+        self.destination = path
+
+
+def test_a_second_download_of_the_same_name_gets_its_own_file(desktop, tmp_path):
+    """A record's package has the same name every time. WebKit alone fails on
+    a name that is taken, and the file that was there is gone."""
+    main, seen = desktop
+    seen["downloads"] = str(tmp_path)
+    names = []
+    for _ in range(3):
+        download = _Download()
+        assert main.choose_destination(download, "a-session.zip") is True
+        path = Path(download.destination)
+        assert path.parent == tmp_path and not path.exists()
+        path.write_bytes(b"")
+        names.append(path.name)
+    assert names == ["a-session.zip", "a-session (1).zip", "a-session (2).zip"]
+
+
+def test_a_suggested_name_is_never_a_path(desktop, tmp_path):
+    main, _seen = desktop
+    assert main.free_path(tmp_path, "../../x.zip") == tmp_path / "x.zip"
+    assert main.free_path(tmp_path, "") == tmp_path / "download"
+
+
+def test_without_a_download_folder_webkit_decides(desktop, tmp_path):
+    main, seen = desktop
+    for folder in (None, str(tmp_path / "gone")):
+        seen["downloads"] = folder
+        download = _Download()
+        assert main.choose_destination(download, "a.zip") is False and download.destination is None
+
+
+def test_a_started_download_asks_the_window_for_its_name(desktop):
+    main, _seen = desktop
+    log = []
+    main.on_download_started(object(), _Recorder(log, "download"))
+    assert log == [("download", "connect", ("decide-destination", main.choose_destination))]

@@ -987,7 +987,7 @@ def parse_scan(text: str) -> list[Network]:
     # scan alone (the scan flow has no `iw link` reading beside it), so each
     # marked record is unknown (None) - neither connected nor "not connected".
     # The others stay False: nothing in the text claims them.
-    marked = [n for n in networks if n.associated]
+    marked = [one for one in networks if one.associated]
     if len(marked) > 1:
         for n in marked:
             n.associated = None

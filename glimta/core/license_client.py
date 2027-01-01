@@ -28,6 +28,11 @@ the desktop window, which skip the proxy on purpose), and redirects refused:
 a redirected request would carry the device token to wherever the redirect
 pointed. Plain http is refused before any connection unless the host is this
 machine, which is what the test suite's local server needs and nothing else.
+
+**A call has an end.** The timeout is the whole call's, from the name lookup
+to the last byte, not the time between two bytes; and an answer is read up to
+``ANSWER_MAX_BYTES``. What goes over either is the server's failure
+(``ServerUnreachable``), like any other answer that is not one.
 """
 
 from __future__ import annotations
@@ -38,12 +43,15 @@ import json
 import os
 import socket
 import ssl
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 
+from glimta.core import jsontext
 from glimta.core import platform as _platform
+from glimta.core.links import LOCAL_HOSTS
 from glimta.version import version
 
 #: Where the server is when nothing says otherwise, and what says otherwise.
@@ -57,9 +65,6 @@ API_PREFIX = "/v1"
 #: kept here because license_state, hedy_request and the web layer import
 #: it from this module.
 PLATFORM = _platform.PLATFORM
-
-#: The hosts plain http is allowed to. Anything else must be https.
-LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 #: Contract section 6, the closed list. A code outside it is still reported
 #: as the server sent it (never renamed into one of these), so a caller can
@@ -113,6 +118,16 @@ class LicenseError(Exception):
     for a caller that maps it to a sentence."""
 
     kind = "license_error"
+
+    @property
+    def log_facts(self) -> tuple[str, ...]:
+        """For a log line (glimta.core.logline): the reason this client gave
+        or a code of the contract, and the HTTP status. A code that is not in
+        the contract is the server's own text, and is not repeated."""
+        code = getattr(self, "code", None)
+        word = getattr(self, "reason", None) if code is None else code if code in ERROR_CODES else "unknown code"
+        status = getattr(self, "http_status", None)
+        return tuple(fact for fact in (word, None if status is None else f"HTTP {status:d}") if fact)
 
 
 class NetworkUnavailable(LicenseError):
@@ -289,6 +304,10 @@ class HedyTurn:
 #: 5.7.3: what a hedy turn can be.
 HEDY_TURN_KINDS = ("answer", "tool_request", "declined")
 
+#: The most that is read of one answer. The longest is a Hedy turn, some tens
+#: of kilobytes.
+ANSWER_MAX_BYTES = 4 * 1024 * 1024
+
 #: 5.7: a model turn takes far longer than a licence call; this call alone
 #: waits this long (seconds).
 HEDY_TIMEOUT_S = 150
@@ -441,8 +460,8 @@ def _contract_error(status: int, body: object) -> ContractError | None:
 
 def _json_or_none(raw: bytes) -> object:
     try:
-        return json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+        return jsontext.loads(raw.decode("utf-8"))
+    except ValueError:  # UnicodeDecodeError and UnusableJson included
         return None
 
 
@@ -456,6 +475,97 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
         return None
+
+
+class _Connections(urllib.request.HTTPHandler, urllib.request.HTTPSHandler):
+    """The two default handlers, keeping hold of the call's socket, so that a
+    call given up on can be hung up as well (_Call). urllib itself lets go of
+    it once the headers are read."""
+
+    def __init__(self, call: "_Call") -> None:
+        urllib.request.HTTPHandler.__init__(self)
+        urllib.request.HTTPSHandler.__init__(self)
+        self._call = call
+
+    def do_open(self, http_class, req, **kwargs):
+        call = self._call
+
+        class Held(http_class):
+            def connect(self):
+                super().connect()
+                call.sock = self.sock
+
+        return super().do_open(Held, req, **kwargs)
+
+
+class _Call:
+    """One request and its whole answer, in a thread of its own: a caller
+    waits ``limit`` seconds for all of it and no longer. ``timeout`` on the
+    sockets bounds each single wait."""
+
+    def __init__(self, request: urllib.request.Request, limit: float) -> None:
+        self.sock: socket.socket | None = None
+        self._request, self._limit = request, limit
+        self._done = threading.Event()
+        self._answer: tuple[int, bytes, bool] | None = None
+        self._error: BaseException | None = None
+
+    def run(self) -> tuple[int, bytes, bool]:
+        """(status, body, whether it is an HTTP error's). Raises what urllib
+        raised, TimeoutError when the time is up, or _TooLong."""
+        threading.Thread(target=self._work, name="glimta-server-call", daemon=True).start()
+        if not self._done.wait(self._limit):
+            self._hang_up()
+            raise TimeoutError("the whole call took too long")
+        if self._error is not None:
+            raise self._error
+        return self._answer
+
+    def _work(self) -> None:
+        try:
+            self._answer = self._exchange()
+        except BaseException as exc:  # noqa: BLE001 - raised again in run()
+            self._error = exc
+        finally:
+            self._done.set()
+
+    def _exchange(self) -> tuple[int, bytes, bool]:
+        # build_opener() keeps the default ProxyHandler, which reads the
+        # environment's proxy settings; the HTTPS handler verifies
+        # certificates against the system store.
+        opener = urllib.request.build_opener(_NoRedirect(), _Connections(self))
+        try:
+            with opener.open(self._request, timeout=self._limit) as response:
+                return response.status, _read(response), False
+        except urllib.error.HTTPError as error:
+            try:
+                return error.code, _read(error), True
+            except (OSError, http.client.HTTPException, _TooLong):
+                return error.code, b"", True
+            finally:
+                error.close()
+
+    def _hang_up(self) -> None:
+        """End the thread too: its next read finds the connection closed."""
+        if self.sock is not None:
+            try:
+                self.sock.shutdown(socket.SHUT_RDWR)
+            except (OSError, ValueError):
+                pass
+
+
+class _TooLong(Exception):
+    """An answer over ANSWER_MAX_BYTES."""
+
+
+def _read(response) -> bytes:
+    raw = response.read(ANSWER_MAX_BYTES + 1)
+    if len(raw) > ANSWER_MAX_BYTES:
+        raise _TooLong()
+    left = getattr(response, "length", None)
+    if left:  # read(n) does not say so itself, as read() does
+        raise http.client.IncompleteRead(raw, left)
+    return raw
 
 
 def _classify(error: BaseException) -> LicenseError:
@@ -528,10 +638,6 @@ class LicenseClient:
         self.base_url = check_server_url(base_url or server_url())
         self.timeout = timeout
         self.user_agent = user_agent or default_user_agent()
-        # build_opener() keeps the default ProxyHandler, which reads the
-        # environment's proxy settings; the default HTTPS handler verifies
-        # certificates against the system store.
-        self._opener = urllib.request.build_opener(_NoRedirect())
 
     # -- the endpoints --
 
@@ -628,22 +734,16 @@ class LicenseClient:
             # locks on the one header that must not leave for another host.
             request.add_unredirected_header("Authorization", f"Bearer {token}")
         try:
-            with self._opener.open(request, timeout=timeout or self.timeout) as response:
-                status, raw = response.status, response.read()
-        except urllib.error.HTTPError as error:
-            status = error.code
-            try:
-                raw = error.read()
-            except (OSError, http.client.HTTPException):
-                raw = b""
-            finally:
-                error.close()
+            status, raw, is_error = _Call(request, timeout or self.timeout).run()
+        except _TooLong:
+            raise ServerUnreachable("unexpected_response", "the answer is too long") from None
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as error:
+            raise _classify(error) from None
+        if is_error:
             contract = _contract_error(status, _json_or_none(raw))
             if contract is not None:
                 raise contract from None
             raise ServerUnreachable("unexpected_response", "not our server's error", status) from None
-        except (urllib.error.URLError, OSError, http.client.HTTPException) as error:
-            raise _classify(error) from None
         body = _json_or_none(raw)
         if not isinstance(body, dict):
             raise ServerUnreachable("unexpected_response", "body is not a JSON object", status)

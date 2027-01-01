@@ -281,6 +281,7 @@ def test_a_busy_radio_is_not_told_to_use_sudo():
     (errors.NoWirelessHardware("x"), 2),
     (errors.AmbiguousInterface(["a", "b"]), 2),
     (errors.AmbiguousLinkInterface(["a", "b"]), 2),
+    (errors.LinkInterfaceUnread(), 2),
     (errors.UnknownInterface("a", []), 2),
     (errors.FixtureInterfaceMismatch("a", "b"), 2),
     (errors.ScanFailed(), 3),
@@ -495,7 +496,7 @@ def test_the_page_composes_the_rate_and_keeps_the_line_as_a_tooltip():
     from glimta.web.app import INDEX_HTML
 
     script = INDEX_HTML.read_text(encoding="utf-8")
-    assert "describeBitrate(link.rx), link.rx.raw" in script
+    assert "describeBitrate(link.rx), bitrateHint(link.rx)" in script and "return [rate.raw, " in script
     assert "[L.rxBitrate, link.rx.raw]" not in script
 
 
@@ -689,6 +690,7 @@ _WEB_SHOWN_ERRORS = [
     errors.NoWirelessHardware("x"),
     errors.AmbiguousInterface(["a", "b"]),
     errors.AmbiguousLinkInterface(["a", "b"]),
+    errors.LinkInterfaceUnread(),
     errors.UnknownInterface("a", ["b"]),
     errors.FixtureInterfaceMismatch("a", "b"),
     errors.ScanFailed(),

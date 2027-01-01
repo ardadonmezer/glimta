@@ -88,6 +88,27 @@ def test_a_folder_that_survives_the_first_removal_is_removed_by_the_second(monke
     assert not folder.exists() and len(calls) == 2
 
 
+def test_a_page_with_text_outside_ascii_must_say_its_encoding(monkeypatch):
+    """A file:// page has no server to name its encoding, and a browser that
+    has to guess may read UTF-8 as cp1252. ASCII reads the same either way."""
+    built = []
+
+    def run(command, *args, **kwargs):  # never started: what is checked is whether it would be
+        built.append(command)
+        return subprocess.CompletedProcess(command, 0, b"", b"")
+
+    monkeypatch.setattr(browser_run, "browser", lambda: "/bin/true")
+    monkeypatch.setattr(browser_run.subprocess, "run", run)
+    said = "<!doctype html><meta charset=utf-8><body>0\u201311</body>"
+    for page in ("<!doctype html><body>0\u201311</body>", "<!doctype html><!--" + "x" * 1024 + "-->" + said):
+        with pytest.raises(AssertionError, match="charset"):
+            launch(page_html=page, budget=500, timeout=60)
+    assert built == []
+    launch(page_html=said, budget=500, timeout=60)
+    launch(page_html="<!doctype html><body>0-11</body>", budget=500, timeout=60)
+    assert len(built) == 2
+
+
 def test_every_launch_states_the_motion_preference(monkeypatch):
     """The page plays no animation under prefers-reduced-motion: reduce, so
     the motion preference is not left to the machine: on a Windows runner

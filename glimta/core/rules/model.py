@@ -19,7 +19,7 @@ from glimta.core.models import Network
 from glimta.core.models.link import Link
 from glimta.core.network_name import HIDDEN, UNNAMED
 
-RULES_VERSION = 5
+RULES_VERSION = 6
 
 # Status values (section 1a). Closed list.
 COMPUTED = "computed"
@@ -36,6 +36,7 @@ OWN_NETWORK_HIDDEN = "own_network_hidden"
 OWN_NETWORK_UNNAMED = "own_network_unnamed"
 SIGNAL_UNKNOWN = "signal_unknown"
 WIDTH_UNKNOWN = "width_unknown"
+WIDTH_APPROXIMATE = "width_approximate"
 GENERATION_UNKNOWN = "generation_unknown"
 NO_BSS_LOAD = "no_bss_load"
 FIELD_NOT_RECORDED = "field_not_recorded"
@@ -51,6 +52,7 @@ REASONS = (
     OWN_NETWORK_UNNAMED,
     SIGNAL_UNKNOWN,
     WIDTH_UNKNOWN,
+    WIDTH_APPROXIMATE,
     GENERATION_UNKNOWN,
     NO_BSS_LOAD,
     FIELD_NOT_RECORDED,
@@ -172,7 +174,8 @@ class Subject:
     BSS counted as the user's network. `own_ssid` is None for an own network
     without a name (and then `own` is `members` alone) as well as when there
     is no own network; `own_nameless` is then why: OWN_NETWORK_HIDDEN or
-    OWN_NETWORK_UNNAMED.
+    OWN_NETWORK_UNNAMED. `record_unclear`: the scan lists the connected BSSID
+    more than once and marks none (glimta.core.connections.record_unclear).
     """
 
     bss: Network | None = None
@@ -182,6 +185,7 @@ class Subject:
     own_ssid: str | None = None
     own_basis: str = OWN_BASIS_NONE
     own_nameless: str | None = None
+    record_unclear: bool = False
 
     @property
     def connected(self) -> bool:
@@ -198,8 +202,9 @@ class Subject:
 
     @property
     def link_unknown(self) -> bool:
-        """Connected over several links, and which one is in use is not known."""
-        return self.connected and self.link.link_unknown
+        """Connected, and which access point - which link, or which of several
+        records with the same BSSID - is in use is not known."""
+        return self.connected and (self.link.link_unknown or self.record_unclear)
 
     @property
     def no_bss_reason(self) -> str:
@@ -214,13 +219,13 @@ class Subject:
     def bssid(self) -> str | None:
         if self.bss is not None:
             return self.bss.bssid
-        return self.link.bssid if self.connected else None
+        return self.link.bssid if self.connected and not self.link_unknown else None
 
     @property
     def band(self) -> str | None:
         if self.bss is not None and self.bss.band is not None:
             return self.bss.band
-        return self.link.band if self.connected else None
+        return self.link.band if self.connected and not self.link_unknown else None
 
     def to_dict(self) -> dict:
         # The catalogue's keys; the values become tokens in the payload.

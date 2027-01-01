@@ -25,7 +25,8 @@ or made the polkit password window appear. So every method is checked under
 ``/api/``, by ``Sec-Fetch-Site`` alone: a browser sends it on an image, a
 script or a fetch alike, and does not send ``Origin`` on a GET. The pages
 (``/``, ``/history``, ...) stay open to a GET from anywhere - a link to
-Glimta on another site has to work - and a request without the header (not
+Glimta on another site has to work, and the page it opens does not start its
+scan by itself (``opened_by_another_site``) - and a request without the header (not
 a browser) is never refused. 403: the server understood the request and will
 not do it for this caller.
 """
@@ -42,6 +43,14 @@ API_PREFIX = "/api/"
 STATUS = 403
 
 
+def opened_by_another_site(fetch_site: str | None) -> bool:
+    """Whether a page load came from a link, a script or a form on another
+    website, by its ``Sec-Fetch-Site``. An address typed or handed over by the
+    system says ``none``, the page's own links and its reload say
+    ``same-origin``; a browser window that sends nothing is not one."""
+    return fetch_site is not None and fetch_site.strip().lower() not in SAME_SITE_VALUES
+
+
 def cross_site(method: str, path: str, headers: dict[bytes, bytes]) -> bool:
     """Whether this request is one another website made that is not to be
     served: any method under ``/api/``, or a state-changing one anywhere."""
@@ -49,7 +58,7 @@ def cross_site(method: str, path: str, headers: dict[bytes, bytes]) -> bool:
     if not state_changing and not path.startswith(API_PREFIX):
         return False
     fetch_site = headers.get(b"sec-fetch-site")
-    if fetch_site is not None and fetch_site.decode("latin-1").strip().lower() not in SAME_SITE_VALUES:
+    if fetch_site is not None and opened_by_another_site(fetch_site.decode("latin-1")):
         return True
     if not state_changing:
         return False

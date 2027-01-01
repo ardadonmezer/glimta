@@ -38,6 +38,11 @@ class InvalidTurns(ValueError):
         self.reason = reason
         self.index = index
 
+    @property
+    def log_facts(self) -> tuple[str, ...]:
+        """For a log line (glimta.core.logline): which turn."""
+        return () if self.index is None else (f"turn {self.index:d}",)
+
 
 class PayloadTooLarge(Exception):
     """Over the limit even with every data block but the newest omitted."""

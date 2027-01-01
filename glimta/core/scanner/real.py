@@ -59,7 +59,7 @@ import time
 from collections.abc import Sequence
 
 from glimta.core import authorize, card_label
-from glimta.core.logline import one_line
+from glimta.core.logline import failure
 from glimta.core.models.interface import WirelessInterface
 from glimta.core.models.vocabulary import RADIO_OFF_HARD, RADIO_OFF_SOFT, RADIO_UNKNOWN
 from glimta.core.models.network import ScanResult
@@ -272,7 +272,7 @@ def _log_text_fallback(why: nl80211.TableUnusable) -> None:
     if not _text_warning_logged:
         _text_warning_logged = True
         log.warning("the kernel's scan table cannot be read on this system (%s); "
-                    "scan results are read from the text iw prints", one_line(why))
+                    "scan results are read from the text iw prints", failure(why))
 
 
 def _running_as_root() -> bool:

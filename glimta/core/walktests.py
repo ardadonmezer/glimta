@@ -47,22 +47,27 @@ Three decisions worth stating:
 A multi-link (WiFi 7) connection has several links and says of none that the
 sample's signal is its own: ``bssid`` is null, and ``mld_address`` (the address
 of the whole connection, which is no BSSID) and ``link_bssids`` say which
-connection it is. Both keys are written only for such a connection. What tells
-one connection from another is ``key`` (glimta.core.models.link), so a change
-of its links is no roam.
+connection it is. Both keys are written only for such a connection, and with
+them ``link_freqs_mhz``, the frequencies of those links (kept also when the
+address of a link is not known, and ``link_bssids`` is empty). What tells one
+connection from another is ``key`` (glimta.core.models.link), so a change of
+its links is no roam but an event of its own (``link_changes``).
 """
 
 from __future__ import annotations
 
 import json
 import logging
+from collections import Counter
 from dataclasses import dataclass, fields
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Sequence
 
+from glimta.core import jsontext
 from glimta.core.card_label import without_card_names, wrote
 from glimta.core.inplace import put_in_place, remove_tree
+from glimta.core.logline import kind_of, own_name
 from glimta.core.models import ScanResult
 from glimta.core.models.frequency import band_for_freq
 from glimta.core.models.link import ConnectionIdentity, Link
@@ -70,8 +75,9 @@ from glimta.core.models.station import Station
 from glimta.core.network_name import hidden_key
 from glimta.core.recording import write_scan as _write_recording_scan
 from glimta.core.snapshots import SNAPSHOT_STATUSES, UnknownSite, known_fields, safe_child, sites_root
-from glimta.core.record_codes import load_meta
+from glimta.core.record_codes import load_meta, wrong_field
 from glimta.core.run_state import displayed_status
+from glimta.core.securefile import make_dir, private_opener, write_tmp
 
 log = logging.getLogger(__name__)
 
@@ -97,6 +103,9 @@ ENDED_BY_VALUES = ("user", "ceiling")
 #: periodic full scans. "snapshot" because a periodic full scan is written the
 #: same way a Snapshot's is: scan_NN.json, warmup at 00.
 CAPTURE_MODES = ("single", "snapshot")
+
+#: How often an area is sampled. No record says it: it has never been another.
+SAMPLE_INTERVAL_S = 1.0
 
 _JSON_DUMP = dict(indent=2, ensure_ascii=False)
 
@@ -138,7 +147,7 @@ def create_walktest_dir(
     counter = 2
     while True:
         try:
-            candidate.mkdir(parents=True, exist_ok=False)
+            make_dir(candidate, exist_ok=False)
             return candidate
         except FileExistsError:
             candidate = base.with_name(f"{base.name}-{counter}")
@@ -158,7 +167,7 @@ def create_walktest_area_dir(walktest_dir: Path, area_id: str) -> Path:
     answers by guessing.
     """
     area_dir = Path(walktest_dir) / area_id
-    area_dir.mkdir(parents=True, exist_ok=False)
+    make_dir(area_dir, exist_ok=False)
     return area_dir
 
 
@@ -379,10 +388,7 @@ def write_walktest_meta(walktest_dir: Path, meta: WalktestMeta) -> Path:
     """Write walktest-meta.json atomically: temp file + ``os.replace`` - same
     reasoning as ``snapshots.write_snapshot_meta``."""
     target = Path(walktest_dir) / WALKTEST_META_NAME
-    tmp = Path(walktest_dir) / (WALKTEST_META_NAME + ".tmp")
-    tmp.write_text(json.dumps(without_card_names(meta.to_dict()), **_JSON_DUMP) + "\n",
-                   encoding="utf-8", newline="\n")
-    put_in_place(tmp, target)
+    put_in_place(write_tmp(target, json.dumps(without_card_names(meta.to_dict()), **_JSON_DUMP) + "\n"), target)
     wrote(target, meta.interface)
     return target
 
@@ -461,7 +467,7 @@ def list_walktests(
         try:
             meta = read_walktest_meta(entry)
         except BrokenWalktestMeta as exc:
-            log.warning("walk-test %s/%s broken: %s", site_id, entry.name, exc.reason)
+            log.warning("walk-test %s broken: %s", own_name(entry.name), exc.code)
             entries.append({"walktest_id": entry.name, "broken": True, "code": exc.code})
             continue
         entries.append(
@@ -618,10 +624,7 @@ def write_walktest_area_meta(area_dir: Path, meta: WalktestAreaMeta) -> Path:
     """Write area-meta.json atomically - same reasoning as
     ``write_walktest_meta``/``snapshots.write_snapshot_meta``."""
     target = Path(area_dir) / WALKTEST_AREA_META_NAME
-    tmp = Path(area_dir) / (WALKTEST_AREA_META_NAME + ".tmp")
-    tmp.write_text(json.dumps(without_card_names(meta.to_dict()), **_JSON_DUMP) + "\n",
-                   encoding="utf-8", newline="\n")
-    put_in_place(tmp, target)
+    put_in_place(write_tmp(target, json.dumps(without_card_names(meta.to_dict()), **_JSON_DUMP) + "\n"), target)
     return target
 
 
@@ -678,6 +681,11 @@ class WalkSample(ConnectionIdentity):
     #: iw printed a legacy rate with no MCS.
     rx_mcs: int | None = None
     tx_mcs: int | None = None
+    #: How firm each of the two is, one of glimta.core.rates.MARKS
+    #: (Bitrate.mark). Written only beside an MCS that has one: a sample
+    #: without it, and every older one, holds an MCS as the system said it.
+    rx_mark: str | None = None
+    tx_mark: str | None = None
     #: A scan of this process ran while the sample was read (Scanner.
     #: scan_window). The scan can take the radio off the connection, so a
     #: marked sample that is not connected is no drop (walktest_report).
@@ -692,6 +700,17 @@ class WalkSample(ConnectionIdentity):
     #: of its links (Link.mld_address, Link.link_bssids). Written only for one.
     mld_address: str | None = None
     link_bssids: tuple[str, ...] = ()
+    #: The frequencies of those links, in the same order; None where the
+    #: system did not say. Kept also where link_bssids is () because the
+    #: address of a link is not known: they are then of the links in the
+    #: system's order, and no BSSID goes with them. () in a sample recorded
+    #: before it was: not known.
+    link_freqs_mhz: tuple[int | None, ...] = ()
+    #: The card's own retry counter and what it counts (Link.retry_counter):
+    #: RAW and CUMULATIVE like the others, and not this connection's, so
+    #: nothing reads it as tx_retries. Written only where the card gives one.
+    retry_counter: int | None = None
+    retry_counter_basis: str | None = None
     #: The bands of those links, for the live row of a recording screen.
     #: Never written: a sample read back has none.
     link_bands: tuple[str, ...] = ()
@@ -716,11 +735,20 @@ class WalkSample(ConnectionIdentity):
             "tx_bytes": self.tx_bytes,
             "associated_at_boottime_s": self.associated_at_boottime_s,
         }
+        for side in ("rx", "tx"):
+            mark = getattr(self, f"{side}_mark")
+            if mark is not None and data[f"{side}_mcs"] is not None:
+                data[f"{side}_mark"] = mark
+        if self.retry_counter is not None:
+            data["retry_counter"] = self.retry_counter
+            data["retry_counter_basis"] = self.retry_counter_basis
         if self.during_scan:
             data["during_scan"] = True
         if self.connected:
             data.update(hidden_key(self.ssid, self.hidden))
             data.update(self.multi_link_keys())
+            if self.link_freqs_mhz:
+                data["link_freqs_mhz"] = list(self.link_freqs_mhz)
         return data
 
     @classmethod
@@ -788,11 +816,14 @@ def build_walk_sample(
     station = next(
         (s for s in stations if link.key is not None and s.mac == link.key), None
     )
-    multi = {} if link.mld_address is None else {
+    extra = {} if link.mld_address is None else {
         "mld_address": link.mld_address,
         "link_bssids": link.link_bssids,
+        "link_freqs_mhz": tuple(part.freq_mhz for part in link.links),
         "link_bands": tuple(dict.fromkeys(band for part in link.links if (band := band_for_freq(part.freq_mhz)))),
     }
+    # Of the reading, not of the station entry: it is the card's.
+    extra.update(link.retry_counter_keys())
     if station is None:
         return WalkSample(
             at_utc=resolved_at,
@@ -810,7 +841,7 @@ def build_walk_sample(
             associated_at_boottime_s=None,
             ssid=link.ssid,
             freq_mhz=link.freq_mhz,
-            **multi,
+            **extra,
             **hidden_key(link.ssid, link.hidden),
         )
 
@@ -832,7 +863,9 @@ def build_walk_sample(
         freq_mhz=link.freq_mhz,
         rx_mcs=station.rx_bitrate.mcs,
         tx_mcs=station.tx_bitrate.mcs,
-        **multi,
+        rx_mark=station.rx_bitrate.mark,
+        tx_mark=station.tx_bitrate.mark,
+        **extra,
         **hidden_key(link.ssid, link.hidden),
     )
 
@@ -850,7 +883,7 @@ def append_walk_sample(area_dir: Path, sample: WalkSample) -> None:
     path = Path(area_dir) / SAMPLES_NAME
     # newline="\n": one "\n" per line on every platform, as Linux writes it
     # (text mode on Windows would write "\r\n").
-    with open(path, "a", encoding="utf-8", newline="\n") as fh:
+    with open(path, "a", encoding="utf-8", newline="\n", opener=private_opener) as fh:
         fh.write(json.dumps(sample.to_dict(), ensure_ascii=False) + "\n")
         fh.flush()
 
@@ -891,42 +924,50 @@ def read_walk_samples(area_dir: Path) -> SamplesRead:
     every COMPLETE line was written by ``append_walk_sample`` as ``json +
     "\\n"`` and flushed before the next write started, so the file's raw
     text ends with a newline unless the process died mid-write. When it
-    does not, the final ``splitlines()`` entry is that unterminated
-    fragment - dropped before parsing, never handed to ``json.loads``, and
-    reported back via ``SamplesRead.truncated`` rather than silently. A
-    malformed line ANYWHERE ELSE in the file (not the trailing one) is a
-    different, unusual kind of corruption this does not paper over -
-    json.loads raises and the caller sees it, the same as
-    ``snapshots.read_snapshot_meta`` lets a genuinely broken file raise
-    rather than guessing.
+    does not, what follows the last newline is that unterminated fragment -
+    dropped before parsing, never handed to the JSON reader, and reported
+    back via ``SamplesRead.truncated`` rather than silently. A line ANYWHERE
+    ELSE in the file that is not a sample - no JSON, no JSON object, not
+    UTF-8 - is a different, unusual kind of corruption: it is skipped, logged
+    and counted in ``bad_line_count``.
     """
     area_dir = Path(area_dir)
     if not area_dir.is_dir():
         raise FileNotFoundError(f"no such walk-test area directory: {area_dir}")
     path = area_dir / SAMPLES_NAME
     try:
-        raw = path.read_text(encoding="utf-8")
+        # Bytes that are not UTF-8 come through as marks that no line passes
+        # with (jsontext.loads): the line is a bad one, not the whole file.
+        raw = path.read_text(encoding="utf-8", errors="surrogateescape")
     except FileNotFoundError:
         return SamplesRead(samples=[], truncated=False)
     if not raw:
         return SamplesRead(samples=[], truncated=False)
 
-    lines = raw.splitlines()
-    truncated = not raw.endswith("\n")
-    if truncated:
-        lines = lines[:-1]
+    # "\n" alone ends a line: str.splitlines would also cut at a line
+    # separator (U+2028) inside a network's name, which JSON leaves as it is.
+    # What follows the last one is empty, or the fragment.
+    *lines, rest = raw.split("\n")
+    truncated = rest != ""
 
     samples: list[WalkSample] = []
     bad = 0
-    for line in lines:
+    for number, line in enumerate(lines, start=1):
         try:
-            samples.append(WalkSample.from_dict(json.loads(line)))
-        except (ValueError, TypeError, KeyError) as exc:
+            data = jsontext.loads(line)
+            if not isinstance(data, dict):
+                raise ValueError("not a JSON object")
+            sample = WalkSample.from_dict(data)
+            wrong = wrong_field(sample)
+            if wrong is not None:
+                raise ValueError(f"the value of {wrong}")
+            samples.append(sample)
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
             # A malformed line in the MIDDLE used to raise here and take the
             # whole summary down with a 500 (measured 2026-09-25). The line is
             # skipped and counted; the good lines around it are the walk.
             bad += 1
-            log.warning("%s: skipped an unreadable sample line: %s", path, exc)
+            log.warning("%s: skipped an unreadable sample, line %d: %s", SAMPLES_NAME, number, kind_of(exc))
     return SamplesRead(samples=samples, truncated=truncated, bad_line_count=bad)
 
 
@@ -1084,3 +1125,62 @@ def derive_connection_segments(samples: Sequence[WalkSample]) -> list[Connection
             stretch.append(sample)
     close()
     return segments
+
+
+# --- derived: changes of the links of one connection -----------------------
+
+
+def _other_links(before: WalkSample, after: WalkSample) -> bool:
+    """Whether two samples of one connection are certainly over different
+    links. By the addresses where both samples have them. Else by what a
+    sample keeps of links whose address is not known: how many there are and
+    the band of each - not the frequency, since an access point can move a
+    link to another channel, and a sample does not keep the link ids that
+    would tell that from another link. A band that is not known can be any."""
+    if before.link_bssids and after.link_bssids:
+        return set(before.link_bssids) != set(after.link_bssids)
+    counts = [len(s.link_bssids or s.link_freqs_mhz) for s in (before, after)]
+    if 0 in counts:
+        return False
+    if counts[0] != counts[1]:
+        return True
+    known = [Counter(band for freq in s.link_freqs_mhz if (band := band_for_freq(freq))) for s in (before, after)]
+    return (known[0] - known[1]).total() > counts[1] - known[1].total()
+
+
+def link_changes(samples: Sequence[WalkSample]) -> list[tuple[int, int]]:
+    """Where one multi-link connection went on over another set of links, as
+    ``(before, after)`` sample indexes: the last sample that named the old set
+    and the first that names the new one.
+
+    Between the two any number of samples may name no link - that is what a
+    system says while it changes them - as long as the connection stays the
+    same one (``key``). Another connection, or a drop, ends the comparison:
+    what is different after it is the roam's or the drop's. A connection that
+    is off only while a scan runs is no drop (walktest_report) and does not.
+    The order of the links says nothing, so it is no change.
+
+    A sample may name its links without all of their addresses (``_other_links``).
+    One that differs from the last only in how much it says is no change; the
+    last addresses are kept beside it, so that a later sample that has them
+    again is still compared with those."""
+    changes: list[tuple[int, int]] = []
+    named: int | None = None
+    addressed: int | None = None
+    for i, sample in enumerate(samples):
+        if not sample.connected:
+            if not sample.during_scan:
+                named = addressed = None
+            continue
+        if named is not None and sample.key != samples[named].key:
+            named = addressed = None
+        if sample.mld_address is None or not (sample.link_bssids or sample.link_freqs_mhz):
+            continue
+        before = next((k for k in (named, addressed) if k is not None and _other_links(samples[k], sample)), None)
+        if before is not None:
+            changes.append((before, i))
+            addressed = None
+        named = i
+        if sample.link_bssids:
+            addressed = i
+    return changes

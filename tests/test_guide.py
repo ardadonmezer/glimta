@@ -137,7 +137,7 @@ GUIDE_QUOTES_NOT_IN_EN = {
     "Hedy requests today": "composed: the start of web.license_daily, before its values",
     "Devices in use": "composed: the start of web.license_slots, before its values",
     "Trial — ends <date>": "composed: license.trial_active with <date> for {date}, without its full stop",
-    "v0.2.0": "composed: web.footer_version with the version filled in",
+    "v0.2.1": "composed: web.footer_version with the version filled in",
 }
 
 
@@ -192,17 +192,19 @@ def test_every_quoted_string_in_the_guide_is_on_the_screen():
 
 
 def test_the_composed_quotes_are_the_name_tables_recipes():
-    """tools/ui_names.py builds each of these from its key for every language."""
-    from tools.ui_names import COMPOSED
+    """tools/ui_names.py builds each of these from its key for every language,
+    and keeps the old names of a label that was renamed."""
+    from tools.ui_names import COMPOSED, RENAMED
 
-    assert set(COMPOSED) == set(GUIDE_QUOTES_NOT_IN_EN)
+    assert set(COMPOSED) == {quote for quote, why in GUIDE_QUOTES_NOT_IN_EN.items() if why.startswith("composed: ")}
+    assert set(RENAMED) == {quote for quote, why in GUIDE_QUOTES_NOT_IN_EN.items() if why.startswith("STALE?: ")}
 
 
 def test_an_option_is_quoted_with_its_number():
     known, filled = _en_forms(), _en_filled()
     for quote in ("5 min", "60 min", "30 seconds", "Signal, last 60 seconds"):
         assert _on_screen(quote, known, filled), quote
-    for quote in ("five min", "5 minutes", "v0.2.0", "Auto-scan: n/24"):
+    for quote in ("five min", "5 minutes", "v0.2.1", "Auto-scan: n/24"):
         assert not _on_screen(quote, known, filled), quote
 
 

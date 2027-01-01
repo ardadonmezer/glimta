@@ -11,6 +11,15 @@ from __future__ import annotations
 # missed poll (jitter, a slow response) and comfortably less than the pause a
 # switched-away tab produces.
 GAP_SECONDS = 5.0
+#: Another program may sample less often. For the two seconds above, this many
+#: planned distances are those 5 s.
+GAP_INTERVALS = 2.5
+
+
+def gap_seconds_for(interval_s: float) -> float:
+    """From where on a time without samples is a gap when they were to come
+    every `interval_s` seconds: never below GAP_SECONDS."""
+    return max(GAP_SECONDS, GAP_INTERVALS * interval_s)
 
 
 def is_hole(earlier: float, later: float, gap_seconds: float = GAP_SECONDS) -> bool:

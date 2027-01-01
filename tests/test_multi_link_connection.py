@@ -8,6 +8,7 @@ import json
 import pytest
 
 from glimta.core.models.link import Link, LinkPart
+from glimta.web.app import connection_record
 from multi_link import BSSIDS, MLD, link, parts, plain_link
 
 
@@ -25,6 +26,16 @@ def test_with_one_link_everything_is_that_links():
     assert read.channel_source == "freq" and read.signal_dbm == -69.0
     assert read.key == read.mld_address == MLD
     assert read.bssids == (BSSIDS[1],) and not read.link_unknown
+
+
+def test_a_link_whose_address_is_not_known_is_listed_and_names_nothing():
+    unknown = LinkPart(None, 0, 2412)
+    read = link(links=(unknown, *parts(only=[1])))
+    assert read.to_dict()["links"][0] == {"link_id": 0, "bssid": None, "freq_mhz": 2412}
+    assert read.link_bssids == () and read.bssids == (BSSIDS[1],) and read.key == MLD
+    alone = link(links=(unknown,))
+    assert (alone.bssid, alone.bssids, alone.freq_mhz, alone.band) == (None, (), 2412, "2.4")
+    assert connection_record(read).to_dict()["link_bssids"] == []
 
 
 def test_without_a_list_of_links_no_bssid_is_made_up():

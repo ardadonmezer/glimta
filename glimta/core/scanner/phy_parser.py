@@ -141,7 +141,7 @@ def parse_iw_phy(text: str) -> list[PhyBands]:
     for phy in phys:
         # Order by frequency, so a card reads "2.4/5" rather than "5/2.4".
         phy.bands = sorted(
-            (band for band, c in phy.counts.items() if c["usable"]),
+            (one_band for one_band, c in phy.counts.items() if c["usable"]),
             key=lambda b: float(b),
         )
     return phys

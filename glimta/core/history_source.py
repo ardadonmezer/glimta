@@ -15,13 +15,14 @@ no path, and neither will a cloud object.
 A ``ScanRef`` is ``<scheme>:<rest>``::
 
     local:<session>/<nn>    imported:<filename>    manual:<filename>    upload:<id>
+    upload:package/<id>/<item>/<number>     a scan of a package that is looked at
+    package:<record>/<number>               one of a record stored from a package
 
 ``<rest>`` is opaque to everything except the source that owns the scheme.
 """
 
 from __future__ import annotations
 
-import json
 import logging
 import secrets
 import threading
@@ -31,6 +32,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from glimta.core import jsontext
+from glimta.core.logline import kind_of, own_name
+from glimta.core.package_items import OpenedPackage
 from glimta.core.recording import (
     ANON_SUFFIX,
     IMPORTED_DIRNAME,
@@ -60,7 +64,7 @@ UPLOAD_TTL_SECONDS = 15 * 60
 UPLOAD_MAX_ITEMS = 32
 UPLOAD_MAX_BYTES = 64 * 1024 * 1024
 
-_SCHEMES = ("local", "imported", "manual", "upload")
+_SCHEMES = ("local", "imported", "manual", "upload", "package")
 
 
 class HistoryError(Exception):
@@ -141,7 +145,11 @@ class Source(ABC):
 
 class UploadedBytesSource(Source):
     """View-only uploads: bytes held in memory under an unguessable id for at
-    most ``ttl_seconds``. Not listed anywhere; gone when the process ends."""
+    most ``ttl_seconds``. Not listed anywhere; gone when the process ends.
+
+    A package that is looked at is one of them, whatever it holds: its id
+    stands behind ``package/``, and a ref of one of its scans goes on with the
+    item's place and the scan's number."""
 
     schemes = ("upload",)
 
@@ -159,11 +167,11 @@ class UploadedBytesSource(Source):
         self._max_bytes = max_bytes
         #: Oldest first: a dict keeps insertion order, and eviction pops
         #: from the front.
-        self._items: dict[str, tuple[bytes, float]] = {}
+        self._items: dict[str, tuple[bytes | OpenedPackage, float]] = {}
         self._lock = threading.Lock()
 
-    def put(self, raw: bytes) -> str:
-        token = secrets.token_urlsafe(16)
+    def put(self, raw: bytes | OpenedPackage) -> str:
+        token = ("package/" if isinstance(raw, OpenedPackage) else "") + secrets.token_urlsafe(16)
         with self._lock:
             now = self._clock()
             for key in [k for k, (_raw, expires_at) in self._items.items() if now >= expires_at]:
@@ -175,16 +183,48 @@ class UploadedBytesSource(Source):
                 total -= len(self._items.pop(oldest)[0])
         return token
 
-    def read_bytes(self, ref: ScanRef) -> bytes:
+    def _held(self, key: str, ref: ScanRef) -> bytes | OpenedPackage:
         with self._lock:
-            entry = self._items.get(ref.rest)
+            entry = self._items.get(key)
             if entry is None:
                 raise ScanNotFound(str(ref))
             raw, expires_at = entry
             if self._clock() >= expires_at:
-                del self._items[ref.rest]
+                del self._items[key]
                 raise ScanNotFound(str(ref))
             return raw
+
+    def package(self, ref: ScanRef) -> tuple[OpenedPackage, int | None]:
+        """The package behind ``upload:package/<id>``, or behind one of its
+        items (``.../<item>``): then the item's place too."""
+        parts = ref.rest.split("/")
+        if parts[0] != "package" or len(parts) not in (2, 3):
+            raise ScanNotFound(str(ref))
+        held = self._held("/".join(parts[:2]), ref)
+        place = _number(parts[2], ref) if len(parts) == 3 else None
+        if place is not None and place >= len(held.items):
+            raise ScanNotFound(str(ref))
+        return held, place
+
+    def read_bytes(self, ref: ScanRef) -> bytes:
+        item, _, number = ref.rest.rpartition("/")
+        if not item.startswith("package/"):
+            held = self._held(ref.rest, ref)
+            if isinstance(held, bytes):
+                return held
+            raise ScanNotFound(str(ref))
+        held, place = self.package(ScanRef(ref.scheme, item))
+        raw = None if place is None else held.items[place].scan(_number(number, ref))
+        if raw is None:
+            raise ScanNotFound(str(ref))
+        return raw
+
+
+def _number(text: str, ref: ScanRef) -> int:
+    """A place or a number in a ref: a few plain digits, or nothing is there."""
+    if not (text.isascii() and text.isdigit() and len(text) <= 6):
+        raise ScanNotFound(str(ref))
+    return int(text)
 
 
 class LocalFilesystemSource(Source):
@@ -243,7 +283,7 @@ class LocalFilesystemSource(Source):
             try:
                 meta = read_session_meta(entry)
             except BrokenSessionMeta as exc:
-                log.warning("session %s broken: %s", entry.name, exc.reason)
+                log.warning("session %s broken: %s", own_name(entry.name), exc.code)
                 sessions.append({"session_id": entry.name, "broken": True, "code": exc.code})
                 continue
             sessions.append(
@@ -293,12 +333,12 @@ class LocalFilesystemSource(Source):
                 continue
             entry = {"ref": f"{subdir}:{path.name}", "filename": path.name}
             try:
-                loaded = read_record(json.loads(path.read_bytes()))
+                loaded = read_record(jsontext.loads(path.read_bytes()))
             except Exception as exc:  # noqa: BLE001 - re-raised unless it is a listed kind
                 code = _flat_record_code(exc)
                 if code is None:
                     raise
-                log.warning("%s/%s broken: %s", subdir, path.name, exc)
+                log.warning("%s/%s broken: %s, %s", subdir, own_name(path.name), code, kind_of(exc))
                 records.append({**entry, "broken": True, "code": code})
                 continue
             result = loaded.result
@@ -345,7 +385,7 @@ def _flat_record_code(exc: BaseException) -> str | None:
         return "record_schema"
     if isinstance(exc, ScanRecordError):
         return "record_invalid"
-    if isinstance(exc, ValueError):  # json.JSONDecodeError, UnicodeDecodeError
+    if isinstance(exc, ValueError):  # not JSON, not UTF-8, or not usable (jsontext)
         return "record_not_json"
     return None
 
@@ -380,7 +420,7 @@ def load_record(ref: str, registry: SourceRegistry) -> LoadedRecord:
     scan_ref = ScanRef.parse(ref)
     raw = registry.read_bytes(scan_ref)
     try:
-        data = json.loads(raw)
+        data = jsontext.loads(raw)
     except ValueError as exc:  # includes json.JSONDecodeError
         raise InvalidScanRecord([f"not valid JSON: {exc}"]) from exc
     return read_record(data)

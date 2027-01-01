@@ -1,5 +1,199 @@
 # Changelog
 
+## [0.2.1] - 2027-01-01
+
+### In short
+
+- A recorded session, a snapshot or a walk test can be downloaded as one file, a package.
+- A package opens on the History page: look at it once, or keep its records in the list "Imported", where each can be removed again.
+- Imported records of packages stay out of an area's result and out of the AI analysis.
+- The desktop window asks before it ends a walk test or a snapshot.
+- The AI analysis is told how old a scan is.
+- A walk test shows when a WiFi 7 connection goes on over other links, and does not count that as a reconnect.
+- "Last heard" is empty for a scan file from a phone that only gives the time it handed the list over.
+- Live keeps the card you picked while it is missing, and says when a connection could not be read.
+- Records and settings are kept for your user account only. Glimta is hardened in other places too; the update is recommended to everyone.
+- When you upgrade, your records, settings and licence stay. Restart Glimta if it was running.
+- If you go back to 0.2.0, what 0.2.1 saved still opens there, except the imported records of packages; they show again in 0.2.1.
+
+### Added
+
+- A package opens on the History page, through the same box as a scan file: one
+  made by Glimta, or the single file a phone writes. "View once" shows it
+  without saving anything; "Import" keeps each session, snapshot and walk test in
+  it as a record of its own, in a list called "Imported". The same record is not
+  kept twice. What could not be read is left out and named. An imported snapshot
+  belongs to no area here and is in no area's result, and nothing of a package
+  can be attached to an AI analysis. A masked package can be looked at, not
+  imported.
+- At most 500 records of packages are kept, and at most 2 GB of them. An import
+  that would pass either writes nothing and says that there is no room; the
+  same package can still be looked at.
+- An imported record of a package can be removed again, from the list in
+  History or on its own page, after a question. The package file is not
+  touched. Recordings made on this computer and imported scan files have no
+  such button.
+- "Download package": a recorded session, or one snapshot of an area, as one
+  file with all its scans, for another program to read. The link is on the
+  session's page in History and in the table of an area's snapshots, also
+  beside a finished snapshot that the area's report leaves out. The file
+  holds real network names, addresses and place names, and the page says so
+  beside the link. A record that is still being written has no package yet.
+- "Download package" on a walk test: all its areas with their samples and
+  closing scans, as one file. Such a package opens on the History page like the
+  others, once or imported, with the signal along the walk, the areas and how it
+  ended. An imported walk test is shown on its own: it joins no site and no
+  comparison, and cannot be attached to an AI analysis.
+- A walk test shows when a WiFi 7 connection goes on over another set of links:
+  "link change", with both sets, in the event list and on the charts. It is
+  counted by itself. Until now it counted as a reconnect, or was not shown.
+- Where the card keeps a retry counter of its own, Live shows it as "Card
+  retries" and a walk test as "Card retries / min". It counts everything the
+  card sends on the band, not this connection alone. No card gives one on
+  Linux.
+- A value that was worked out from the link rate has the sign ≈ before it:
+  MCS, streams and channel width in Live, and the MCS range of a walk test. On
+  Linux the system reports these values and nothing changes.
+- The data sent for an analysis says how old a scan is: `age_s` for each
+  network, and the verdict that decides the warning on the page
+  (`scan_freshness`). A session, a snapshot and what is around a walk test's
+  area say how many of their scans were old.
+- The desktop window asks before it ends a walk test or a snapshot, as it did
+  for an auto-scan, and says what is not kept. A window connected to a server
+  that something else started offers to leave the measurement running.
+- For developers: with `GLIMTA_REQUIRE_OWN_DIRS` set, no Glimta program starts
+  unless its data and settings folders were given for that start. Without it
+  nothing changes.
+- For packagers: a scanner can set `activity_listener` and is told when an
+  auto-scan, a snapshot or a walk test begins and ends.
+- For packagers: a scanner can say of a card in its list that the connection
+  could not be read (`link_unread`) or that the radio is off (`radio_off`), and
+  of its scan route that a reason is only remembered (`remembered`).
+- For packagers: the application icon as a drawing is a file of the installed
+  package, `glimta/web/static/app-icon.svg`: two filled paths, nothing else.
+- For packagers: `glimta.web.serve.open_server()` gives the server to a program
+  that has it in its own process: start it, wait until it answers, stop it.
+
+### Changed
+
+- "Last heard" is empty for an imported or opened scan whose times are those
+  of the moment the phone handed its list over, and not of the hearing. Until
+  now such a scan showed them as ages. Scans made on this computer are as they
+  were.
+- The choice of card in the page's header is narrower. A longer line ends in an
+  ellipsis (in the desktop window it is cut without one); the whole line is in
+  its title. Where the header does not fit one row it has
+  the same two at every width: the menu above, the status, the card and
+  "Rescan" below.
+- Where the system blocks scans because location access is off, a press on
+  "Rescan" is seen although the answer is the same, and the warning goes by
+  itself when the connection can be read again. Nothing changes on Linux.
+- Live keeps the card you picked while it is missing from the system's list,
+  says so, and returns to it when it is back. A picked card that lost its
+  connection stays on screen too; until now Live went to another card.
+- Live and `glimta-scan --link` show the frame count of RX and TX total when
+  the bytes are not known.
+- A card whose connection could not be read is listed as "could not be read",
+  not as "not connected", and Live says so instead of taking it for an idle
+  adapter.
+- When a scan is refused for a reason that is only remembered, the approval of
+  a measurement for the AI analysis tries once before it refuses.
+- Log lines at WARNING and above say what was wrong and where, and quote no
+  network name, address or file path. INFO and DEBUG lines are as they were.
+- With several cards, none known to be connected and one whose connection could
+  not be read, `glimta-scan --link` says so and ends with exit code 2; until now
+  it said "not connected".
+- Four error messages name Glimta's log, not a server log, and the field for
+  the device name suggests "Name for this computer" on every system.
+- The data sent for an analysis has the new values: the event `link_change`,
+  the card's retry counter and the mark of worked out values. `rules_version`
+  is 6.
+- In the desktop window, "Open in web browser" is the last item of the footer
+  row instead of a line of its own below it.
+- The Turkish text for a run that ended with an error reads better.
+- The server answers before the system has listed its wireless cards. The line
+  "Scans go through" follows the address when the list takes long.
+- While that list takes long, "Rescan" says that it waits for the list of
+  wireless cards; until now it said "Scanning...".
+- A scan file that is only looked at opens when an optional text in it is far
+  too long: that field reads as unknown. A file that is kept is still refused.
+- When the list of cards is refused, what the server says about scans names the
+  known reason (`blocked_by`) instead of a general failure.
+- Where the system's location access is off, Live and a walk test say so
+  instead of "could not be read". Nothing changes on Linux, which has no such
+  setting for scans.
+- For packagers: the texts of a page that asks for location access are in all
+  four languages (`windows.location_*`). Nothing in the Linux packages shows
+  them.
+- For packagers: the texts for a window that cannot start, is already running
+  or is not ready in time are in all four languages (`notify.window_*`).
+  Nothing in the Linux packages shows them.
+
+### Fixed
+
+- The desktop window saves a second download of the same name beside the first,
+  as "name (1)". Until now it saved nothing, and the first file was gone.
+- `glimta-desktop --host` reaches the server it starts; until now the server
+  listened on 127.0.0.1 whatever was asked. The window opens with an IPv6
+  address, and on this computer when the server listens on every interface.
+- The line "Scans go through" is not printed at start when the scanner names no
+  route; it said "None".
+- A scan file whose text cannot be written back is refused at import, and a
+  record that cannot be read is listed as broken without stopping the list.
+- An AI analysis is made whatever the networks around are called.
+- A walk test's sample line that is not a sample is skipped.
+- A walk test shows a change of links also where the system does not give the
+  address of every link, when their number or their bands differ. On Linux
+  every address is known and nothing changes.
+- The data sent for an analysis names every link of a WiFi 7 connection that the
+  scan marks as connected, also when the system gives the address of only some.
+- Where a scan has more than one entry for the connected access point, the
+  entry of the connection is used. Where it is not known which one that is, the
+  access point is said to be not known.
+- A card connected to a network that hides its name is listed as "connected",
+  not as "not connected".
+- In the desktop window, "Open in web browser" and the note that closing the
+  window ends an auto-scan stay when you go from Live to another page.
+- Glimta starts without standard output and standard error, and a warning no
+  longer goes to standard output when only standard error is missing.
+- The address printed at start is the one the server answers at, also with
+  `--port 0` and with an IPv6 address.
+
+### Security
+
+- Recordings, snapshots, walk tests and settings are kept for your user account
+  only. Those that exist are brought in line when Glimta starts.
+- When another website opened the page, Live says so and waits for "Rescan".
+- Glimta's page does not open inside a page of another site.
+- Limits apply to scan files that are opened, to requests to the local server
+  and to calls to the Glimta server. They are far above normal use. Records that
+  are stored already open as before. A description can have 1000 characters.
+- The source of an answer is a link where its address is https, or on this
+  computer.
+- The local server has no interactive API documentation any more.
+- What an analysis is told about where a scan file comes from, and about a
+  device's maker, has a fixed form.
+- The two helpers that run with administrator rights are hardened.
+
+### For programs that read the files
+
+- No file format number has changed.
+- In `session-meta.json`, a skipped turn can have a `code`: `scan_failed` or
+  `scan_in_progress`.
+- In `samples.jsonl` of a walk test, a sample of a multi-link connection has
+  `link_freqs_mhz`, the frequency of each link. Where the card keeps a retry
+  counter of its own, `retry_counter` and `retry_counter_basis` hold it; no card
+  does on Linux.
+- Imported records of packages are in `scans/imported`, a folder for each, named
+  `package-` and an identifier.
+
+### Going back to 0.2.0
+
+- 0.2.0 opens the scans, sessions, snapshots, walk tests and conversations that
+  0.2.1 saved.
+- 0.2.0 does not show imported records of packages. The files stay where they
+  are, and 0.2.1 shows them again.
+
 ## [0.2.0] - 2026-12-27
 
 ### In short

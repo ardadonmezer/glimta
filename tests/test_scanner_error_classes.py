@@ -55,6 +55,9 @@ PINNED = {
         ("AmbiguousLinkInterface", "_Candidates", "InterfaceError", "ScannerError"), 2, ("candidates",),
         lambda: errors.AmbiguousLinkInterface(["synth0", "synth1"]),
         "AmbiguousLinkInterface(candidates=['synth0', 'synth1'])"),
+    "LinkInterfaceUnread": (
+        ("LinkInterfaceUnread", "InterfaceError", "ScannerError"), 2, (),
+        lambda: errors.LinkInterfaceUnread(), "LinkInterfaceUnread()"),
     "UnknownInterface": (
         ("UnknownInterface", "InterfaceError", "ScannerError"), 2, ("requested", "available"),
         lambda: errors.UnknownInterface("synth9", ["synth0"]),
@@ -175,7 +178,7 @@ def test_a_scanner_error_keeps_its_developer_view(name):
 
 
 def test_the_table_names_classes_that_exist():
-    assert len(PINNED) == 32
+    assert len(PINNED) == 33
     for name in PINNED:
         cls = getattr(errors, name)
         assert isinstance(cls, type) and issubclass(cls, errors.ScannerError)

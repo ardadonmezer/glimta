@@ -49,8 +49,11 @@ def describe_interfaces(interfaces) -> str:
         name = getattr(item, "name", item)
         addr = getattr(item, "addr", None) or ""
         ssid = getattr(item, "ssid", None)
-        if ssid is None:
-            state = t("error.interface_idle")
+        if ssid is None and getattr(item, "connected", False):
+            # Connected to a network that hides its name, or has none to show.
+            state = t("web.walktest_tag_connected")
+        elif ssid is None:
+            state = t("error.interface_unread" if getattr(item, "link_unread", False) else "error.interface_idle")
         else:
             channel = getattr(item, "channel", None)
             state = t("error.interface_connected", 
@@ -65,9 +68,9 @@ def describe_interfaces(interfaces) -> str:
     addr_width = max((len(r[1]) for r in rows), default=0)
     return "\n".join(
         t("error.interface_line", 
-            name=name.ljust(name_width), addr=addr.ljust(addr_width), state=state
+            name=card.ljust(name_width), addr=address.ljust(addr_width), state=its_state
         ).rstrip()
-        for name, addr, state in rows
+        for card, address, its_state in rows
     )
 
 
@@ -88,15 +91,17 @@ def bitrate(rate) -> str | None:
     if rate is None:
         return None
 
+    # The sign before a value worked out from the rate, not reported.
+    about = "≈ " if rate.approximate else ""
     parts = []
     if rate.mbps is not None:
         parts.append(t("bitrate.mbps", mbps=f"{rate.mbps:g}"))
     if rate.mcs is not None:
-        parts.append(t("bitrate.mcs", mcs=rate.mcs))
+        parts.append(t("bitrate.mcs", mcs=f"{about}{rate.mcs}"))
     if rate.width_mhz is not None:
-        parts.append(t("bitrate.width", width=rate.width_mhz))
+        parts.append(t("bitrate.width", width=f"{about}{rate.width_mhz}"))
     if rate.nss is not None:
-        parts.append(t("bitrate.nss", nss=rate.nss))
+        parts.append(t("bitrate.nss", nss=f"{about}{rate.nss}"))
     # short_gi is True or None, never False: absence is not evidence of a long
     # guard interval, so nothing is said when it is unknown.
     if rate.short_gi:
@@ -240,6 +245,7 @@ _CLI: dict[str, _Sentence] = {
     "scan_failed": lambda p: t("error.scan_failed"),
     "ambiguous_interface": lambda p: t("error.ambiguous_interface", listing=_listing(p)),
     "ambiguous_link_interface": lambda p: t("error.ambiguous_link_interface", listing=_listing(p)),
+    "link_interface_unread": lambda p: t("error.link_unreadable"),
     "unknown_interface": lambda p: t("error.unknown_interface", requested=p["requested"], available=_available(p)),
     "fixture_interface_mismatch": lambda p: t(
         "error.fixture_interface_mismatch", requested=p["requested"], recorded=p["recorded"]),
@@ -465,6 +471,28 @@ def describe_link(error: ScannerError) -> str:
 def describe_link_for_web(error: ScannerError) -> str:
     """`describe_for_web` for the page's connection panel."""
     return t("error.link_unreadable") if _failed_link_read(error) else describe_for_web(error)
+
+
+#: Why the connection cannot be read, for a block outside the application: a
+#: reason of the capability object's table (glimta.core.capability). No word of
+#: scanning again: nothing was scanned.
+_BLOCKED_READ: dict[str, Callable[[], str]] = {
+    "location_off": lambda: t("error.location_off"),
+}
+
+
+def describe_block(reason: str | None) -> str | None:
+    """The sentence for a block that keeps the connection from being read;
+    None for a reason that has none."""
+    sentence = _BLOCKED_READ.get(reason) if isinstance(reason, str) else None
+    return None if sentence is None else sentence()
+
+
+def names_no_cause(error: ScannerError) -> bool:
+    """Whether a scanner failure leaves open what kept the card from being
+    read. Not so where it says that there is no card to ask, that the card is
+    gone, or names the block itself."""
+    return _failed_link_read(error) and describe_block(getattr(error, "reason_id", None)) is None
 
 
 def describe_for_panel(error: ScannerError, *, transient: bool) -> str:

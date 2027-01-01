@@ -49,6 +49,7 @@
     "Done with this area": "Bereich abschließen",
     "Download CSV": "CSV herunterladen",
     "Download JSON": "JSON herunterladen",
+    "Download package": "Paket herunterladen",
     "End each area with": "Abschluss jedes Bereichs",
     "Every": "Intervall",
     "Finish test here": "Test hier beenden",
@@ -61,6 +62,7 @@
     "Hedy requests today": "Hedy-Anfragen heute",
     "History": "Verlauf",
     "Import": "Importieren",
+    "Imported": "Importiert",
     "Last heard": "Zuletzt erfasst",
     "Latest scan": "Letzter Scan",
     "Licence": "Lizenz",
@@ -79,7 +81,6 @@
     "Next": "Weiter",
     "Next area: ...": "Nächster Bereich: ...",
     "Open": "Öffnen",
-    "Open a scan file": "Scan-Datei öffnen",
     "Open in its page": "Auf eigener Seite öffnen",
     "Pause": "Pausieren",
     "Pick a card to scan.": "Wählen Sie eine Karte zum Scannen.",
@@ -131,7 +132,7 @@
     "glimta.app": "glimta.app",
     "hidden": "versteckt",
     "old": "alt",
-    "v0.2.0": "v0.2.0"
+    "v0.2.1": "v0.2.1"
   },
   "en": {
     "-": "-",
@@ -183,6 +184,7 @@
     "Done with this area": "Done with this area",
     "Download CSV": "Download CSV",
     "Download JSON": "Download JSON",
+    "Download package": "Download package",
     "End each area with": "End each area with",
     "Every": "Every",
     "Finish test here": "Finish test here",
@@ -195,6 +197,7 @@
     "Hedy requests today": "Hedy requests today",
     "History": "History",
     "Import": "Import",
+    "Imported": "Imported",
     "Last heard": "Last heard",
     "Latest scan": "Latest scan",
     "Licence": "Licence",
@@ -213,7 +216,6 @@
     "Next": "Next",
     "Next area: ...": "Next area: ...",
     "Open": "Open",
-    "Open a scan file": "Open a scan file",
     "Open in its page": "Open in its page",
     "Pause": "Pause",
     "Pick a card to scan.": "Pick a card to scan.",
@@ -265,7 +267,7 @@
     "glimta.app": "glimta.app",
     "hidden": "hidden",
     "old": "old",
-    "v0.2.0": "v0.2.0"
+    "v0.2.1": "v0.2.1"
   },
   "sv": {
     "-": "-",
@@ -317,6 +319,7 @@
     "Done with this area": "Klar med det här området",
     "Download CSV": "Ladda ned CSV",
     "Download JSON": "Ladda ned JSON",
+    "Download package": "Ladda ned paket",
     "End each area with": "Avsluta varje område med",
     "Every": "Intervall",
     "Finish test here": "Avsluta testet här",
@@ -329,6 +332,7 @@
     "Hedy requests today": "Hedy-begäranden i dag",
     "History": "Historik",
     "Import": "Importera",
+    "Imported": "Importerad",
     "Last heard": "Senast hörd",
     "Latest scan": "Senaste skanningen",
     "Licence": "Licens",
@@ -347,7 +351,6 @@
     "Next": "Nästa",
     "Next area: ...": "Nästa område: ...",
     "Open": "Öppna",
-    "Open a scan file": "Öppna en skanningsfil",
     "Open in its page": "Öppna på sin egen sida",
     "Pause": "Pausa",
     "Pick a card to scan.": "Välj ett kort att skanna med.",
@@ -399,7 +402,7 @@
     "glimta.app": "glimta.app",
     "hidden": "dolt",
     "old": "gammal",
-    "v0.2.0": "v0.2.0"
+    "v0.2.1": "v0.2.1"
   },
   "tr": {
     "-": "-",
@@ -451,6 +454,7 @@
     "Done with this area": "Bu alan bitti",
     "Download CSV": "CSV indir",
     "Download JSON": "JSON indir",
+    "Download package": "Paketi indir",
     "End each area with": "Her alanı şununla bitir",
     "Every": "Aralık",
     "Finish test here": "Testi burada bitir",
@@ -463,6 +467,7 @@
     "Hedy requests today": "Bugünkü Hedy istekleri",
     "History": "Geçmiş",
     "Import": "İçe aktar",
+    "Imported": "İçe aktarıldı",
     "Last heard": "Son duyulma",
     "Latest scan": "Son tarama",
     "Licence": "Lisans",
@@ -481,7 +486,6 @@
     "Next": "İleri",
     "Next area: ...": "Sonraki alan: ...",
     "Open": "Aç",
-    "Open a scan file": "Tarama dosyası aç",
     "Open in its page": "Kendi sayfasında aç",
     "Pause": "Duraklat",
     "Pick a card to scan.": "Taranacak bir kart seçin.",
@@ -533,6 +537,6 @@
     "glimta.app": "glimta.app",
     "hidden": "gizli",
     "old": "eski",
-    "v0.2.0": "v0.2.0"
+    "v0.2.1": "v0.2.1"
   }
 }

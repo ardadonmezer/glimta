@@ -13,7 +13,7 @@ from glimta.core.hedy_payload import (
     build_scan_payload, build_session_payload, build_snapshot_payload, build_walktest_payload, check_payload,
 )
 from glimta.core.models import ScanResult
-from glimta.core.models.link import Link
+from glimta.core.models.link import Link, LinkPart
 from glimta.core.snapshot_report import _connection_key
 from glimta.core.snapshots import ConnectionSnapshot
 from glimta.core.vendor import vendors_for_scan
@@ -54,6 +54,42 @@ def test_the_link_names_its_access_points_and_no_single_one():
     clean(payload, mapping)
 
 
+def test_a_link_whose_address_is_not_known_is_no_access_point():
+    partly = link(links=(LinkPart(None, 0, 2412), *parts(only=[1])))
+    payload, mapping = build_scan_payload(scan(), partly)
+    # The one it names, and the marked record that is the other: the link id
+    # says so. The third marked record is neither.
+    assert payload["link"]["connected_aps"] == aps(mapping, (BSSIDS[1], BSSIDS[0])) and payload["link"]["ap"] is None
+    clean(payload, mapping)
+    # None of them known: the marked records with the address of the whole.
+    payload, mapping = build_scan_payload(scan(), link(links=(LinkPart(None, 1, 5500),)))
+    assert payload["link"]["connected_aps"] == aps(mapping, BSSIDS) and payload["link"]["ap"] is None
+    clean(payload, mapping)
+
+
+@pytest.mark.parametrize("part, found", [
+    (LinkPart(None, 0, 2412), [0]), (LinkPart(None, 0), [0]), (LinkPart(None, None, 2412), [0]),
+    (LinkPart(None, 0, 2437), [0]),              # the id says which: the link moved to another channel
+    (LinkPart(None, 9, 2412), []), (LinkPart(None, None, 2437), []),
+    (LinkPart(None), [0, 2]),                    # nothing speaks against either
+], ids=repr)
+def test_the_marks_name_the_links_the_reading_has_no_address_of(part, found):
+    payload, mapping = build_scan_payload(scan(), link(links=(part, *parts(only=[1]))))
+    assert payload["link"]["connected_aps"] == aps(mapping, [BSSIDS[1], *(BSSIDS[i] for i in found)])
+    clean(payload, mapping)
+
+
+@pytest.mark.parametrize("mark", [False, None])
+def test_a_record_without_the_mark_is_not_taken_for_a_link(mark):
+    networks = [replace(n, associated=mark) if n.bssid == BSSIDS[0] else n for n in scan()]
+    partly = link(links=(LinkPart(None, 0, 2412), *parts(only=[1])))
+    payload, mapping = build_scan_payload(networks, partly)
+    assert payload["link"]["connected_aps"] == aps(mapping, BSSIDS[1:2])
+    # Of a reading that has every address the marks say nothing.
+    known, mapping = build_scan_payload(scan(), link(links=parts(only=[0, 1])))
+    assert known["link"]["connected_aps"] == aps(mapping, BSSIDS[:2])
+
+
 def test_only_links_the_scan_has_are_listed():
     payload, mapping = build_scan_payload(scan()[1:], link())
     assert payload["link"]["connected_aps"] == aps(mapping, BSSIDS[1:])
@@ -69,6 +105,26 @@ def test_one_link_is_the_access_point():
     assert (sent["band"], sent["channel"]) == ("5", 100)
     assert payload["findings"]["subject"]["connected_ap"] == own
     clean(payload, mapping)
+
+
+@pytest.mark.parametrize("mark", [False, None])
+def test_a_link_listed_twice_with_no_mark_is_sent_as_not_known(mark):
+    here = network(PLAIN, 5180, -60.0, associated=mark)
+    twice = [here, replace(here, ssid="example-2", signal_dbm=-40.0)]
+    payload, mapping = build_scan_payload(twice, plain_link())
+    sent, subject = payload["link"], payload["findings"]["subject"]
+    assert (sent["ap"], sent["locally_administered"]) == (None, None) and "connected_aps" not in sent
+    assert (subject["connected_ap"], subject["connected_band"]) == (None, None)
+    assert sent["connected"] is True and sent["token"] == payload["networks"][0]["token"] == subject["own_token"]
+    clean(payload, mapping)
+    marked, mapping = build_scan_payload([twice[1], replace(here, associated=True)], plain_link())
+    assert marked["link"]["ap"] == marked["findings"]["subject"]["connected_ap"] == aps(mapping, [PLAIN])[0]
+
+
+def test_a_link_heard_in_every_scan_of_a_snapshot_is_not_listed_twice():
+    scans = [ScanResult(networks=scan(associated=None, mld=None), interface="wifi7") for _ in range(3)]
+    payload, mapping = build_snapshot_payload(scans, "s", connection_end=connection_record(link()))
+    assert payload["snapshot"]["connection_end"]["connected_aps"] == aps(mapping, BSSIDS)
 
 
 def test_an_ordinary_link_has_no_list():
@@ -166,6 +222,28 @@ def test_a_reconnect_over_several_links_lists_them_beside_the_null():
     clean(payload, mapping)
 
 
+def test_a_change_of_links_is_sent_as_its_own_kind_and_feeds_no_rule():
+    two, others = link(links=parts(only=[0, 2])), link(links=parts(only=[1]))
+    payload, mapping = walk_payload(two, link(links=(), dbm=None), others)
+    (event,) = payload["walktest"]["areas"][0]["events"]
+    assert event == {"t_s": 2.0, "kind": "link_change", "from_ap": None, "to_ap": aps(mapping, [BSSIDS[1]])[0],
+                     "from_aps": aps(mapping, [BSSIDS[0], BSSIDS[2]]), "to_aps": aps(mapping, [BSSIDS[1]]),
+                     "from_bands": ["2.4", "6"], "to_bands": ["5"]}
+    results = payload["findings"]["results"]
+    assert results["walk.roams"]["value"] == {"roams": [], "late_count": 0}
+    assert results["walk.ping_pong"]["value"] == {"returns": []}
+    assert results["walk.drop_instead_of_roam"]["value"] == {"drops": [], "undecided": []}
+    assert results["walk.sticky"]["value"]["roam_count"] == 0
+    clean(payload, mapping)
+
+
+def test_an_area_named_like_a_band_does_not_refuse_a_change_of_links():
+    samples = [build_walk_sample(read, [station(read.key)], f"2026-01-02T10:00:0{at}.000+00:00")
+               for at, read in enumerate((link(), link(links=parts(only=[0]))))]
+    payload, mapping = build_walktest_payload({"a": area_report(samples)}, area_names={"a": "2.4"})
+    clean(payload, mapping)
+
+
 @pytest.mark.parametrize("connection, address", [(plain_link(), PLAIN), (link(links=parts(only=[1])), BSSIDS[1])],
                          ids=["ordinary", "one link"])
 def test_a_reconnect_to_one_known_access_point_has_no_list(connection, address):
@@ -217,3 +295,14 @@ def test_other_links_are_no_other_connection():
 def test_the_neighbours_stay_neighbours():
     payload, mapping = build_scan_payload(scan(), link())
     assert not set(aps(mapping, NEIGHBOURS)) & set(payload["link"]["connected_aps"])
+
+
+def test_a_change_of_links_without_addresses_is_sent_with_the_bands():
+    def nameless(*numbers):
+        return link(links=tuple(replace(part, bssid=None) for part in parts(only=numbers)))
+
+    payload, mapping = walk_payload(nameless(0, 2), nameless(1, 2))
+    (event,) = payload["walktest"]["areas"][0]["events"]
+    assert event == {"t_s": 1.0, "kind": "link_change", "from_ap": None, "to_ap": None, "from_aps": [], "to_aps": [],
+                     "from_bands": ["2.4", "6"], "to_bands": ["5", "6"]}
+    clean(payload, mapping)

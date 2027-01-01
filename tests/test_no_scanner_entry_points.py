@@ -231,6 +231,9 @@ class _FakeSocket:
     def close(self):
         pass
 
+    def getsockname(self):
+        return "127.0.0.1", serve.DEFAULT_PORT
+
 
 @pytest.fixture
 def served_without_a_port(monkeypatch):
@@ -247,6 +250,9 @@ def served_without_a_port(monkeypatch):
 
         def handle_exit(self, sig, frame):
             pass
+
+        async def on_tick(self, counter):
+            return True
 
     monkeypatch.setattr(serve, "bind", lambda host, port, backlog=128: _FakeSocket())
     monkeypatch.setattr(uvicorn, "Server", FakeServer)

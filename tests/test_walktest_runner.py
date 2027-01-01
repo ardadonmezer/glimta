@@ -1111,7 +1111,7 @@ def test_a_failing_connection_read_leaves_both_fields_none_and_the_closing_compl
 
 
 def test_a_failing_connection_read_is_said_in_the_log(caplog):
-    """The read degrades to None as before, and says why."""
+    """The read degrades to None as before, and says what kind of failure and where."""
     from glimta.web.snapshot_runner import _safe_connection
 
     def broken(interface):
@@ -1120,7 +1120,9 @@ def test_a_failing_connection_read_is_said_in_the_log(caplog):
     with caplog.at_level("WARNING", logger="glimta.web.snapshot_runner"):
         assert _safe_connection(broken, "wlp2s0") is None
     [record] = [r for r in caplog.records if r.name == "glimta.web.snapshot_runner"]
-    assert "wlp2s0" in record.getMessage() and record.exc_info[0] is RuntimeError
+    message = record.getMessage()
+    assert message.startswith("the connection could not be read for a snapshot: RuntimeError at glimta.web.snapshot_runner:")
+    assert "wlp2s0" not in message and "exploded" not in message and not record.exc_info
 
 
 def test_without_a_reader_the_closing_snapshot_records_nothing_and_runs_as_before():

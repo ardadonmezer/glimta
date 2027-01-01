@@ -83,6 +83,7 @@ trap cleanup EXIT
 
 # HOME is the scratch home, so the page's "Saved to" lines read ~/.local/share/...
 export HOME="$SCRATCH/home"
+unset GLIMTA_REQUIRE_OWN_DIRS    # the default places of this scratch home are the ones wanted here
 export XDG_DATA_HOME="$HOME/.local/share" XDG_CONFIG_HOME="$HOME/.config"
 export XDG_CACHE_HOME="$HOME/.cache" XDG_STATE_HOME="$HOME/.local/state"
 export GLIMTA_SERVER_URL=http://127.0.0.1:9    # refuses at once: no licence server is reached

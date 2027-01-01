@@ -240,7 +240,7 @@ jobs:
     # would change what this file builds without anybody editing it.
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       # Before anything is built: refuse syntax that only Python 3.12 reads.
       # pyproject.toml says requires-python >=3.11, but every suite run here
@@ -253,12 +253,12 @@ jobs:
       # I/O errors only; --no-cache leaves no .ruff_cache in the workspace
       # the build reads next. A venv rather than `pip install --user`: the
       # runner's apt Python is externally managed (PEP 668) and refuses the
-      # latter. Pinned to what the development venv runs (ruff 0.16.10,
-      # 2026-10-08).
+      # latter. The version is what the development venv runs, pinned
+      # with the hash of its wheel in .github/ruff-requirements.txt.
       - name: Refuse syntax Python 3.11 cannot read
         run: |
           python3 -m venv "$RUNNER_TEMP/ruff"
-          "$RUNNER_TEMP/ruff/bin/pip" install --quiet ruff==0.16.10
+          "$RUNNER_TEMP/ruff/bin/pip" install --quiet --require-hashes -r .github/ruff-requirements.txt
           "$RUNNER_TEMP/ruff/bin/ruff" check --no-cache --isolated --select E9 --target-version py311 glimta
 
       # Step 1 of the injection order. Fail-fast, BEFORE the value reaches a
@@ -440,7 +440,7 @@ jobs:
               || { echo "::error::${path} is not in ${DESKTOP}"; cat desktop-deb-paths.txt; exit 1; }
           done
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: deb
           path: dist/*.deb
@@ -474,7 +474,7 @@ jobs:
         run: dnf -y install git-core
 
       # (unknown 1, closed in run 1: the node mount works here. See Plan B.)
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       # The .deb job's step, and the reason is written there; the one
       # difference is the python3 the fedora image does not ship (builddep
@@ -484,7 +484,7 @@ jobs:
         run: |
           dnf -y install python3
           python3 -m venv "$RUNNER_TEMP/ruff"
-          "$RUNNER_TEMP/ruff/bin/pip" install --quiet ruff==0.16.10
+          "$RUNNER_TEMP/ruff/bin/pip" install --quiet --require-hashes -r .github/ruff-requirements.txt
           "$RUNNER_TEMP/ruff/bin/ruff" check --no-cache --isolated --select E9 --target-version py311 glimta
 
       # Immediately after checkout, and as a step of its own rather than a line
@@ -780,7 +780,7 @@ jobs:
               || { echo "::error::${path} is not in ${DESKTOP}"; cat desktop-rpm-paths.txt; exit 1; }
           done
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: rpm
           path: dist/*.rpm
@@ -790,7 +790,7 @@ jobs:
       # artifact is globbed as dist/*.rpm and would not carry a .tar.gz, and
       # keeping them separate means the release job's download names what it
       # is collecting.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: source
           path: dist/*.tar.gz
@@ -817,7 +817,7 @@ jobs:
     steps:
       # The tag's own tree, for CHANGELOG.md and tools/release_notes.py. The
       # token is not kept in the checkout: nothing below pushes anything.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
@@ -834,7 +834,7 @@ jobs:
             || { echo "::error::CHANGELOG.md has no released section for ${VERSION}; date its heading first"; exit 1; }
           echo "release notes for ${VERSION}: $(wc -l < "${RUNNER_TEMP}/release-notes.md") lines"
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           path: dist
           merge-multiple: true

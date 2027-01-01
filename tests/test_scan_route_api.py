@@ -358,6 +358,13 @@ def test_the_startup_line_says_the_setting_and_for_auto_the_route(started, capsy
     assert not system.asked("RequestScan")
 
 
+def test_a_scanner_that_states_no_route_has_no_startup_line(started, monkeypatch, capsys):
+    monkeypatch.setattr(RealScanner, "setting_with_route", lambda self, interface: None)
+    assert started(Machine()) == 0
+    err = capsys.readouterr().err
+    assert "Scans go through" not in err and "None" not in err and "http://127.0.0.1:" in err
+
+
 def test_the_startup_line_probes_the_card_named(started, capsys):
     system = Machine("iw-dev-two-cards-none-connected.txt")
     card = next(line.split()[1] for line in system.dev.splitlines() if line.strip().startswith("Interface"))

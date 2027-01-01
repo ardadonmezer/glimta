@@ -74,6 +74,18 @@ def test_a_link_without_an_id_or_a_frequency_has_the_unknown_sign():
     assert shown["rows"]["Links"] == [f"Link -: -, channel -, {BSSIDS[0]}", ROWS[1]]
 
 
+def test_a_link_without_an_address_has_the_unknown_sign():
+    read = link(links=(LinkPart(None, 0, 2412), *parts(only=[1])))
+    shown = panel(read)
+    assert shown["rows"]["Links"] == ["Link 0: 2.4 GHz, channel 1, -", ROWS[1]]
+    assert "Link 0: 2.4 GHz, channel 1, -" in cli.render_link(read)
+    # The one link there is, and its address not known.
+    alone = panel(link(links=(LinkPart(None, 1, 5500),)))
+    assert alone["rows"]["Links"] == "Link 1: 5 GHz, channel 100, -" or alone["rows"]["Links"] == [
+        "Link 1: 5 GHz, channel 100, -"]
+    assert (alone["rows"]["BSSID"], alone["rows"]["Band"], alone["rows"]["Channel"]) == ("-", "5 GHz", "100")
+
+
 def test_a_connection_that_names_no_link_says_so():
     shown = panel(link(links=()))
     assert shown["rows"]["Links"] == "-" and shown["notes"] == []
@@ -143,13 +155,15 @@ def area(*reads) -> dict:
                 "area_id": "a", "area_name": "A", "status": "done", "incomplete": False, "sample_count": len(samples),
                 "scan_error": None, "truncated": False, "report": area_report(samples, scan())}]}
     shown = _full_page_js(
-        f"const BODY = {json.dumps(body)}; walktestSurShowAll = true; renderWalktestArea(BODY, 'a'); renderWalktestEnd(BODY);",
+        f"const BODY = {json.dumps(body)}; walktestSurShowAll = true; renderWalktestArea(BODY, 'a'); renderWalktestEnd(BODY);"
+        "drawWalktestSiteChart(el('walktests-site-chart'), BODY, BODY.areas, 900, el('walktests-site-legend'), walktestAreaName);",
         "{ name: el('walktests-area-net').textContent, meta: el('walktests-area-net-meta').textContent,"
         "  list: [...el('walktests-area-net-list').children].map((n) => n.textContent),"
         "  events: [...document.querySelectorAll('#walktests-area-events tbody tr')].map((tr) => tr.lastElementChild.textContent),"
         "  marks: (() => { const svg = svgEl('svg', {}); document.body.appendChild(svg);"
         "    walktestDrawEvents(svg, BODY.areas[0].report.events, (t) => 50 * t, { x: 40, y: 0, w: 400, h: 90 }, true);"
         "    return [...svg.querySelectorAll('text')].map((n) => n.textContent); })(),"
+        "  legends: ['area', 'end'].map((name) => [...el(name === 'area' ? 'walktests-area-legend' : 'walktests-site-legend').children].map((n) => n.textContent)),"
         "  connected: [...document.querySelectorAll('#walktests-area-sur tbody tr')].filter((tr) => tr.querySelector('.tag.now')).length,"
         "  table: document.querySelector('#walktests-end-table tbody tr').textContent }", 1400)
     clean(shown)
@@ -177,10 +191,34 @@ def test_a_reconnect_names_the_access_point():
     assert area((link(), 10.0), (link(), 20.0))["events"] == [f"{FIRST} · same network"]
 
 
+def test_a_change_of_links_is_named_with_the_bands_of_both_sets():
+    before, after = link(links=parts(only=[0, 2])), link(links=parts(only=[1]))
+    shown = area((before, 10.0), (after, 20.0))
+    assert shown["events"] == ["2.4 GHz + 6 GHz → 5 GHz · same connection"]
+    assert shown["marks"] == ["links 2.4 GHz + 6 GHz → 5 GHz"]
+    assert shown["legends"] == [["signal", "roam", "reconnect", "drop", "link change"], ["roam", "reconnect", "drop", "link change"]]
+    unknown = area((link(links=(LinkPart(BSSIDS[0]), LinkPart(BSSIDS[1], 1, 5500))), 10.0), (after, 10.0))
+    assert unknown["events"] == [f"{BSSIDS[0][-5:]} + 5 GHz → 5 GHz · same connection"]
+    # A side whose links have no address: their bands, one of them not known.
+    nameless = area((link(links=(LinkPart(None, 0, 2412), LinkPart(None, 2))), 10.0), (after, 10.0))
+    assert nameless["events"] == ["2.4 GHz + - → 5 GHz · same connection"]
+
+
+def test_a_mark_too_narrow_for_the_two_sets_says_what_happened():
+    event = {"kind": "link_change", "t_s": 1, "from_link_bssids": list(BSSIDS), "to_link_bssids": list(BSSIDS[:1]),
+             "from_bands": ["2.4", "5", "6"], "to_bands": ["2.4"]}
+    shown = _full_page_js(
+        "const svg = svgEl('svg', {}); document.body.appendChild(svg);"
+        f"walktestDrawEvents(svg, [{json.dumps(event)}], (t) => 50 * t, {{ x: 40, y: 0, w: 120, h: 90 }}, true);",
+        "[...svg.querySelectorAll('text')].map((n) => n.textContent)", 1400)
+    assert shown == ["link change"]
+
+
 def test_an_ordinary_walk_is_shown_as_before():
     shown = area((plain_link(BSSIDS[1], 5500), 10.0), (plain_link(), 20.0), (plain_link(), 30.0))
     assert shown["events"] == [f"{BSSIDS[1][-5:]} → {PLAIN[-5:]} · -69 → -69 dBm", f"{PLAIN[-5:]} · same network"]
     assert shown["marks"] == [f"roam {BSSIDS[1][-5:]} → {PLAIN[-5:]}", "reconnect"]
+    assert shown["legends"] == [["signal", "roam", "reconnect", "drop"], ["roam", "reconnect", "drop"]]
     assert shown["meta"] == f"5 GHz · ch 36 · {PLAIN}"
     assert "multi-link" not in json.dumps(shown)
     assert area((plain_link(BSSIDS[1], 5500), 10.0))["connected"] == 1

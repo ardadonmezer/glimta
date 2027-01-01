@@ -34,7 +34,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from glimta.core import dirs
+from glimta.core import dirs, jsontext
 from glimta.core.inplace import read_bytes, remove_file
 from glimta.core.license import TIER_AI, TIER_COMMUNITY, LicenseChecker
 from glimta.core.license_client import (
@@ -179,8 +179,8 @@ def load(path: Path | None = None) -> LoadedState:
     except OSError:
         return LoadedState(LicenseState(), STATE_UNREADABLE)
     try:
-        data = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+        data = jsontext.loads(raw.decode("utf-8"))
+    except ValueError:  # UnicodeDecodeError and UnusableJson included
         return LoadedState(LicenseState(), STATE_CORRUPT)
     if isinstance(data, dict) and data.get("schema_version") != SCHEMA_VERSION:
         return LoadedState(LicenseState(), STATE_SCHEMA_UNKNOWN)

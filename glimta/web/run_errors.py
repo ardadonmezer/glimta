@@ -7,8 +7,8 @@ Everything else a runner can hit - the data folder refusing a write, the
 disk full, a bug - used to reach the page as ``str(exc)``: "[Errno 28] No
 space left on device: '/home/.../scan_00.json'", path and all (measured
 2026-09-25). Now it is one of ``RUN_ERROR_CODES``, the page has a sentence
-per code, and the exception itself - with its path - goes to the server log
-through ``log_run_error``. Same rule, same shape as glimta.core.record_codes
+per code, and the kind of failure and its place in the program go to the
+server log through ``log_run_error``. Same rule, same shape as glimta.core.record_codes
 for a record that cannot be read.
 """
 
@@ -19,6 +19,7 @@ import logging
 from dataclasses import dataclass
 
 from glimta import messages
+from glimta.core.logline import failure, kind_of
 from glimta.core.scanner.errors import ScannerError
 
 class ScanInProgress(Exception):
@@ -99,16 +100,16 @@ def run_error(exc: BaseException) -> RunError:
 
 
 def log_run_error(log: logging.Logger, what: str, exc: BaseException) -> None:
-    """The full account, to the log. A scan failure is a warning with the
-    exception's own words (it is expected, and worded for the page
-    anyway); anything else - a disk or a bug - is logged with its traceback,
-    since the page will only say which kind it was."""
+    """The failure, to the log, in codes and never in its own words, which can
+    hold a path or a network's name (glimta.core.logline). A scan failure is
+    a warning with its class and reason (it is expected, and worded for the
+    page anyway); anything else - a disk or a bug - is an error that also
+    says where in the program it happened, since the page will only say
+    which kind it was."""
     if classify(exc) == "scan_failed":
-        log.warning("%s: %s", what, exc)
+        log.warning("%s: %s", what, kind_of(exc))
     else:
-        # str(exc), not repr: an OSError's repr drops the filename, and the
-        # path is exactly what the log is for.
-        log.error("%s: %s: %s", what, type(exc).__name__, exc, exc_info=exc)
+        log.error("%s: %s", what, failure(exc))
 
 
 class StorageFailed(Exception):

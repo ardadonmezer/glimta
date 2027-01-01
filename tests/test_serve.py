@@ -51,6 +51,9 @@ def fake_uvicorn(monkeypatch):
         def handle_exit(self, sig, frame):  # main() wraps it to see Ctrl-C
             pass
 
+        async def on_tick(self, counter):  # LocalServer wraps it to see stop()
+            return True
+
     monkeypatch.setattr(uvicorn, "Server", FakeServer)
     return handed_over
 
@@ -188,11 +191,12 @@ def test_main_binds_and_hands_the_socket_to_uvicorn(fake_uvicorn, no_browser, ca
 
     sockets = fake_uvicorn["sockets"]
     assert len(sockets) == 1
-    assert sockets[0].getsockname()[0] == "127.0.0.1"
+    address, port = sockets[0].getsockname()
+    assert address == "127.0.0.1" and port != 0
     sockets[0].close()
 
     err = capsys.readouterr().err
-    assert "Glimta: http://127.0.0.1:0/" in err
+    assert f"Glimta: http://127.0.0.1:{port}/\n" in err  # the port it got, not the 0 that was asked for
     # Mock mode names both recordings, since the two views read different ones.
     assert "mock mode:" in err and "mock link:" in err
     assert no_browser == []
@@ -511,8 +515,8 @@ def test_a_browser_that_cannot_be_opened_is_notified_and_the_server_goes_on(
     assert serve.main(["--mock", "--detached", "--port", "0"]) == 0
 
     assert fake_uvicorn["sockets"], "the server was not started"
-    port = fake_uvicorn["config"].port
-    assert len(calls) == 1
+    port = fake_uvicorn["sockets"][0].getsockname()[1]
+    assert port != 0 and len(calls) == 1
     assert calls[0][-2:] == ["Glimta", t("notify.no_browser", port=port)]
     assert "--" not in calls[0][-1]
     err = capsys.readouterr().err
@@ -537,7 +541,7 @@ def test_no_notification_sentence_names_a_command_line_flag():
     keys = [key for key in i18n.load("en") if key.startswith("notify.")]
     assert keys, "no notify.* keys in en.json"
     for key in keys:
-        sentence = t(key, port=8765)
+        sentence = t(key, port=8765, path="PATH")
         assert "--" not in sentence, f"{key}: {sentence}"
         assert "{" not in sentence, f"{key} has a placeholder left over"
 
@@ -633,8 +637,23 @@ def test_a_non_local_host_warns_before_anything_else(fake_uvicorn, no_browser, c
 
 def test_the_browser_opens_unless_told_not_to(fake_uvicorn, no_browser):
     assert serve.main(["--mock", "--port", "0"]) == 0
+    port = fake_uvicorn["sockets"][0].getsockname()[1]
     fake_uvicorn["sockets"][0].close()
-    assert no_browser == ["http://127.0.0.1:0/"]
+    assert port != 0 and no_browser == [f"http://127.0.0.1:{port}/"]
+
+
+def test_an_ipv6_address_is_written_in_brackets(fake_uvicorn, no_browser, capsys):
+    assert serve.local_url("::1", 8765) == "http://[::1]:8765/"
+    assert serve.local_url("localhost", 8765) == "http://localhost:8765/"
+    try:
+        serve.bind("::1", 0).close()
+    except OSError:
+        return  # no IPv6 here: there is no such server to announce
+    assert serve.main(["--mock", "--host", "::1", "--port", "0"]) == 0
+    port = fake_uvicorn["sockets"][0].getsockname()[1]
+    fake_uvicorn["sockets"][0].close()
+    assert no_browser == [f"http://[::1]:{port}/"]
+    assert f"Glimta: http://[::1]:{port}/\n" in capsys.readouterr().err
 
 
 def test_a_headless_browser_failure_does_not_stop_the_server(fake_uvicorn, monkeypatch):
@@ -796,11 +815,12 @@ def test_main_configures_logging_before_anything_else():
     """Every start path enters through main(): the `glimta` command
     (pyproject's console script), `python -m glimta.web.serve`, and the
     desktop window's child process (glimta/desktop/main.py runs one of the
-    two). One call at the top of main() covers all three."""
+    two). main() begins with
+    open_server(); one call at the top of that covers all three."""
     import inspect
     from pathlib import Path as _Path
 
-    body = inspect.getsource(serve.main)
+    body = inspect.getsource(serve.open_server)
     assert body.index("configure_logging()") < body.index("build_parser()")
     desktop = (_Path(__file__).resolve().parents[1] / "glimta" / "desktop" / "main.py").read_text(encoding="utf-8")
     assert '[sys.executable, "-m", "glimta.web.serve"]' in desktop and 'shutil.which("glimta")' in desktop

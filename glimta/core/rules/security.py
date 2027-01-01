@@ -107,18 +107,18 @@ def security_consistency(s: Subject) -> Result:
             labels.append(n.security)
     value: dict = {"per_band": per_band}
 
-    labels = {n.security for n in s.own}
+    labels = {net.security for net in s.own}
     if len(labels) == 1:
         return computed(value, "consistent")
-    rest = {n.security for n in s.own
-            if not (n.band == BAND_6 and n.security in _6GHZ_ONLY_LABELS)}
+    rest = {net.security for net in s.own
+            if not (net.band == BAND_6 and net.security in _6GHZ_ONLY_LABELS)}
     if len(rest) == 1:
         return computed(value, "expected_6ghz")
     # The differing BSSs: those not carrying the most common label.
-    common = Counter(n.security for n in s.own).most_common(1)[0][0]
+    common = Counter(net.security for net in s.own).most_common(1)[0][0]
     value["common_label"] = common
     value["differing"] = [
-        {"ap": n.bssid, "band": n.band, "label": n.security}
-        for n in s.own if n.security != common
+        {"ap": net.bssid, "band": net.band, "label": net.security}
+        for net in s.own if net.security != common
     ]
     return computed(value, "inconsistent")

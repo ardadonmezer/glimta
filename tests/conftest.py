@@ -29,7 +29,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from glimta.core import card_label, dirs, xdg
+from glimta.core import card_label, dirs, own_dirs, xdg
 from glimta.core.scanner import nl80211, real
 
 from child_procs import end as _end_process
@@ -178,6 +178,13 @@ if WINDOWS:
     os.environ[dirs.RECORDS_ENV] = _SESSION_RECORDS
     os.environ[dirs.PRIVATE_ENV] = _SESSION_PRIVATE
 os.environ["GLIMTA_SERVER_URL"] = "http://127.0.0.1:9"
+#: And a start on the default directories is refused (glimta/core/own_dirs.py):
+#: a test that loses the directories above, or gives a child process an
+#: environment without them, fails instead of using the developer's own.
+#: Children get it from here; one started with an environment that lacks it is
+#: given it by _no_privileged_subprocess, the one door to a child process.
+#: A test about the default places takes default_places_allowed.
+os.environ[own_dirs.REQUIRE_ENV] = "1"
 
 #: This machine is never reached through a proxy. A package build blocks the
 #: network by pointing http_proxy/https_proxy at 127.0.0.1:9 (debhelper), and
@@ -396,6 +403,8 @@ def _no_privileged_subprocess():
                 f"fake the runner (monkeypatch), or mark the test "
                 f"@pytest.mark.{REAL_PRIVILEGED_MARKER} if it truly means it",
                 pytrace=False)
+        if kwargs.get("env") is not None:
+            kwargs["env"] = {own_dirs.REQUIRE_ENV: "1", **kwargs["env"]}
         original(self, args, *rest, **kwargs)
         _started.append((_current_test["id"], self))
 
@@ -490,7 +499,14 @@ def fake_home(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def windows_dirs(tmp_path, monkeypatch):
+def default_places_allowed(monkeypatch):
+    """For a test that starts the program on the default directories, under a
+    made-up home: without the guard the suite sets."""
+    monkeypatch.delenv(own_dirs.REQUIRE_ENV)
+
+
+@pytest.fixture
+def windows_dirs(tmp_path, monkeypatch, default_places_allowed):
     """glimta/core/dirs.py's Windows rule on any platform - the seam a
     Windows counterpart of a Linux-only XDG test uses, so it runs on Linux
     too: is_windows() is True, Windows reports Documents and LocalAppData

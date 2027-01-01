@@ -132,7 +132,7 @@ def _poll_link(answer: str) -> list:
         "document.body.insertAdjacentHTML('beforeend', '<p id=\"link-error\" hidden></p>');\n"
         "const el = (id) => document.getElementById(id);\n"
         + _T_STUB +
-        "let LINK = null, linkInterface = null; const shown = [];\n"
+        "let LINK = null, linkInterface = null, scanBlock = null, linkRefusedFor = null; const shown = [];\n"
         "function showLinkError(message) { shown.push(message); }\n"
         "function syncLiveInterfaces() {}\nfunction renderLink() { shown.push('rendered'); }\n"
         f"window.fetch = async () => {{ {answer} }};\n"

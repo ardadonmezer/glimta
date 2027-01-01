@@ -133,7 +133,7 @@ def detection_rate(scans: Sequence[Sequence[Network]]) -> DetectionResult:
             "detection_rate needs the reference scan plus at least one more"
         )
 
-    empty = [i for i, scan in enumerate(scans) if len(scan) == 0]
+    empty = [place for place, one_scan in enumerate(scans) if len(one_scan) == 0]
     if len(empty) == len(scans):
         return Uncomputable(reason=UNCOMPUTABLE_ALL_SCANS_EMPTY)
     if empty:

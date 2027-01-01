@@ -303,7 +303,7 @@ def test_a_failed_autoscan_never_keeps_the_radio(monkeypatch, name):
 # --- what the wire carries, and what the log carries (rule + caplog) ----------
 
 
-def test_a_full_disk_during_a_snapshot_is_a_code_on_the_wire_and_the_path_in_the_log(monkeypatch, caplog):
+def test_a_full_disk_during_a_snapshot_is_a_code_on_the_wire_and_its_kind_and_place_in_the_log(monkeypatch, caplog):
     """NEGATIVE CONTROL 3: put str(exc) back into last_error and the wire
     carries the path and the errno."""
     app = _app(monkeypatch)
@@ -318,8 +318,10 @@ def test_a_full_disk_during_a_snapshot_is_a_code_on_the_wire_and_the_path_in_the
     assert _clean(json.dumps(final)) == []
     logged = "\n".join(f"{r.levelname} {r.name}: {r.getMessage()}" for r in caplog.records)
     assert "ERROR glimta.web.snapshot_runner: snapshot " in logged
-    assert "No space left on device" in logged and "/would/be/a/path/scan_00.json" in logged
-    assert any(r.exc_info for r in caplog.records)  # the traceback went with it
+    # which kind, and where in the program - no path, no words of the exception
+    assert " failed: OSError (ENOSPC) at glimta." in logged
+    assert "/would/be/a/path" not in caplog.text and "No space left" not in caplog.text
+    assert not any(r.exc_info for r in caplog.records)
 
 
 def test_a_walktests_closing_scan_failure_is_a_code_and_its_area_still_completes(monkeypatch, caplog):
@@ -335,7 +337,8 @@ def test_a_walktests_closing_scan_failure_is_a_code_and_its_area_still_completes
     assert area["scan_error"] is None and area["scan_error_code"] == "write_denied"
     assert area["report"].get("surroundings_error") is None
     assert _clean(json.dumps(summary)) == []
-    assert "Permission denied" in caplog.text and "/would/be/a/path" in caplog.text
+    assert "closing scan failed: PermissionError (EACCES) at glimta." in caplog.text
+    assert "/would/be/a/path" not in caplog.text and "salon" not in caplog.text
 
 
 def test_a_walktest_that_dies_mid_area_marks_that_area_aborted_and_says_why(monkeypatch):
@@ -377,7 +380,7 @@ def test_an_autoscan_whose_every_write_fails_ends_aborted_and_leaves_no_empty_di
     assert "disk_full" not in session["abort_reason"] and "Errno" not in session["abort_reason"]
     # the directory that never got a record was removed, so History lists nothing broken
     assert [s for s in history if s["broken"]] == []
-    assert "could not record its end" in caplog.text and "No space left on device" in caplog.text
+    assert "could not record its end" in caplog.text and "OSError (ENOSPC)" in caplog.text
 
 
 def test_an_autoscan_write_failure_reads_as_the_disk_sentence_on_the_panel(monkeypatch):
@@ -438,4 +441,5 @@ def test_a_legacy_area_metas_scan_error_text_is_replaced_by_the_legacy_code(monk
     assert area["scan_error"] is None and area["scan_error_detail"] is None
     assert area["scan_error_code"] == "run_error_legacy"
     assert _clean(json.dumps(summary)) == []
-    assert "/home/someone" in caplog.text and "legacy scan_error" in caplog.text
+    assert "legacy scan_error" in caplog.text
+    assert "/home/someone" not in caplog.text and "salon" not in caplog.text

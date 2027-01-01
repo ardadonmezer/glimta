@@ -149,7 +149,7 @@ def series_own_absent(summary, own: OwnNetwork) -> Result:
 
     times = [s.t_s for s in summary.scans]
     gone = [
-        all(any(a.from_t_s <= t <= a.to_t_s for a in ap.absences) for ap in aps)
+        all(any(absence.from_t_s <= t <= absence.to_t_s for absence in entry.absences) for entry in aps)
         for t in times
     ]
     together = []
@@ -200,8 +200,8 @@ def series_connection(summary) -> Result:
     unknown one or two at once in between does not break a pattern)."""
     if summary.scan_count < 2:
         return unknown(SINGLE_SCAN)
-    per_scan = [{"t_s": s.t_s, "local_hhmm": s.local_hhmm, "ap": s.connected_bssid}
-                for s in summary.scans]
+    per_scan = [{"t_s": scan.t_s, "local_hhmm": scan.local_hhmm, "ap": scan.connected_bssid}
+                for scan in summary.scans]
     runs: list[str] = []
     switches = []
     last_ap = None

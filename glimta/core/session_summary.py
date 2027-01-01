@@ -23,6 +23,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
 from pathlib import Path
 
+from glimta.core import scan_age
+from glimta.core.anonymise import source_kind
 from glimta.core.connections import connections_of
 from glimta.core.detection_rate import Uncomputable
 from glimta.core.history_source import (
@@ -33,6 +35,7 @@ from glimta.core.history_source import (
     load_record,
 )
 from glimta.core.models import ScanResult
+from glimta.core.models.vocabulary import SCAN_FRESHNESS_UNKNOWN
 from glimta.core.recording import read_session_meta, scans_root
 from glimta.core.scan_schema import (
     ScanRecordError,
@@ -100,6 +103,8 @@ class ScanEntry:
     own_bssids: tuple[str, ...] = ()
     #: The listed BSSIDs whose own mark is unknown.
     unknown_bssids: tuple[str, ...] = ()
+    #: How old the scan is as a whole (scan_age.freshness). Not in to_dict.
+    freshness: str = SCAN_FRESHNESS_UNKNOWN
 
     def to_dict(self) -> dict:
         return {
@@ -217,6 +222,7 @@ def _entry(scan: ScanResult, index: int, t_s: float, local_hhmm: str) -> ScanEnt
         connection_key=found.only.key if found.only else None,
         own_bssids=tuple(b for c in found.own for b in c.bssids),
         unknown_bssids=found.unknown_bssids,
+        freshness=scan_age.freshness(scan.networks, source_kind(scan.source)),
     )
 
 
@@ -262,8 +268,8 @@ def summarize_session(
     stamps = [_parse_time(s.scanned_at) for s in scans]
     times = [_round1((t - stamps[0]).total_seconds()) for t in stamps]
     entries = tuple(
-        _entry(scans[i], indices[i], times[i], stamps[i].astimezone(tz).strftime("%H:%M"))
-        for i in range(len(scans))
+        _entry(scans[place], indices[place], times[place], stamps[place].astimezone(tz).strftime("%H:%M"))
+        for place in range(len(scans))
     )
     gaps = [b - a for a, b in zip(times, times[1:])]
 
@@ -274,14 +280,14 @@ def summarize_session(
             here.setdefault(n.bssid, n)
         by_scan.append(here)
     # Every BSSID listed at least once, in order of first appearance.
-    order = list(dict.fromkeys(bssid for here in by_scan for bssid in here))
+    order = list(dict.fromkeys(address for heard in by_scan for address in heard))
 
     aps = []
     for bssid in order:
-        present = [bssid in here for here in by_scan]
-        listed = [(i, by_scan[i][bssid]) for i in range(len(scans)) if present[i]]
+        present = [bssid in heard for heard in by_scan]
+        listed = [(place, by_scan[place][bssid]) for place in range(len(scans)) if present[place]]
         latest = listed[-1][1]
-        signals = [n.signal_dbm for _, n in listed if n.signal_dbm is not None]
+        signals = [net.signal_dbm for _, net in listed if net.signal_dbm is not None]
         changes = []
         previous = None
         for i, n in listed:
@@ -294,8 +300,8 @@ def summarize_session(
             bssid=bssid,
             ssid=latest.ssid,
             hidden=latest.hidden,
-            bands_seen=tuple(sorted({n.band for _, n in listed if n.band is not None})),
-            channels_seen=tuple(sorted({n.channel for _, n in listed if n.channel is not None})),
+            bands_seen=tuple(sorted({net.band for _, net in listed if net.band is not None})),
+            channels_seen=tuple(sorted({net.channel for _, net in listed if net.channel is not None})),
             seen=len(listed),
             scans=len(scans),
             first_seen_t_s=times[listed[0][0]],

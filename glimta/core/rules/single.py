@@ -26,6 +26,7 @@ from glimta.core.rules.model import (
     NO_CONNECTED_BSS,
     NO_OWN_NETWORK,
     SIGNAL_UNKNOWN,
+    WIDTH_APPROXIMATE,
     WIDTH_UNKNOWN,
     WRONG_BAND,
     Result,
@@ -105,7 +106,9 @@ def signal_drop_prone(s: Subject) -> Result:
 def link_width_vs_advertised(s: Subject) -> Result:
     """narrower when both directions are known and both are below the BSS's
     width. One direction at the BSS width is enough to say equal; one unknown
-    direction below it is not enough to say narrower."""
+    direction below it is not enough to say narrower. A width that was worked
+    out from the rate (Bitrate.approximate) is compared with nothing: the BSS's
+    own width was one of the limits it was worked out under."""
     if not s.connected:
         return unknown(NO_CONNECTED_BSS)
     if s.link_unknown:
@@ -114,6 +117,8 @@ def link_width_vs_advertised(s: Subject) -> Result:
     rx, tx = s.link.rx.width_mhz, s.link.tx.width_mhz
     if bss_width is None or (rx is None and tx is None):
         return unknown(WIDTH_UNKNOWN)
+    if any(rate.width_mhz is not None and rate.approximate for rate in (s.link.rx, s.link.tx)):
+        return unknown(WIDTH_APPROXIMATE)
     value = {"rx_width_mhz": rx, "tx_width_mhz": tx, "bss_width_mhz": bss_width}
     known = [w for w in (rx, tx) if w is not None]
     if max(known) >= bss_width:
@@ -342,7 +347,7 @@ def channel_dfs(s: Subject, phy: PhyBands | None = None) -> Result:
     the range makes it range_52_144."""
     if not s.own:
         return unknown(NO_OWN_NETWORK)
-    five = [n for n in s.own if n.band == BAND_5]
+    five = [net for net in s.own if net.band == BAND_5]
     if not five:
         return not_applicable(WRONG_BAND)
     radar = _radar_by_freq(phy)

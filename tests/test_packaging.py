@@ -48,7 +48,8 @@ DESKTOP_FILES = (DESKTOP, DESKTOP_WINDOW)
 DEBIAN = ROOT / "debian"
 SPEC = ROOT / "packaging" / "rpm" / "glimta.spec"
 ICON_PNG = ROOT / "packaging" / "icons" / "png"
-ICON_SVG = ROOT / "packaging" / "icons" / "svg" / "icon-teal.svg"
+#: The one source of the vector icon: package data, and what the packagings install.
+ICON_SVG = ROOT / "glimta" / "web" / "static" / "app-icon.svg"
 PKGBUILD = ROOT / "packaging" / "aur" / "PKGBUILD"
 
 # The name the .desktop entry asks the icon theme for, and therefore the name
@@ -140,7 +141,24 @@ def test_the_default_interpreter_is_the_system_python(shim):
     /usr/bin/python3. Pinned exactly: a shebang is one string that either names
     an interpreter that exists or silently makes the helper unrunnable."""
     first_line = shim().read_text(encoding="utf-8").splitlines()[0]
-    assert first_line == "#!/usr/bin/python3"
+    assert first_line == "#!/usr/bin/python3 -I"
+
+
+@pytest.mark.linux_only(reason="the packaging scripts: the two privileged shims are generated under sh")
+@pytest.mark.parametrize("script", ["build-helper.sh", "build-authorize-helper.sh"])
+def test_both_helpers_start_the_interpreter_in_isolated_mode(tmp_path, script):
+    """-I: no PYTHON* variable, no per-user site directory and not the
+    directory of the script decide what a helper imports. Run, not only read:
+    the shim's own interpreter says what it was started with."""
+    out = tmp_path / "helper"
+    subprocess.run(["sh", str(BUILD_HELPER.parent / script), str(out), sys.executable], check=True)
+    lines = out.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == f"#!{sys.executable} -I"
+    out.write_text(lines[0] + "\nimport sys\nprint(sys.flags.isolated, sys.path[0])\n", encoding="utf-8")
+    (tmp_path / "glimta.py").write_text("", encoding="utf-8")
+    said = subprocess.run([str(out)], check=True, capture_output=True, text=True, cwd=tmp_path,
+                          env={**os.environ, "PYTHONPATH": str(tmp_path)}).stdout
+    assert said.startswith("1 ") and str(tmp_path) not in said
 
 
 @pytest.mark.linux_only(reason="the packaging scripts: packaging/build-helper.sh generates the privileged shim under sh")
@@ -173,7 +191,7 @@ def test_a_given_interpreter_reaches_the_shebang(shim):
     """The other direction of the first test: a development install passes its
     virtualenv, and the shim has to carry that instead of the default."""
     interpreter = "/opt/glimta/.venv/bin/python"
-    assert shim(interpreter).read_text(encoding="utf-8").splitlines()[0] == f"#!{interpreter}"
+    assert shim(interpreter).read_text(encoding="utf-8").splitlines()[0] == f"#!{interpreter} -I"
 
 
 @pytest.mark.linux_only(reason="the packaging scripts: packaging/build-helper.sh generates the privileged shim under sh")
@@ -471,6 +489,32 @@ def test_the_scalable_icon_is_xml_with_a_square_viewbox():
     assert box, "the scalable icon has no viewBox and cannot be scaled"
     _, _, width, height = (float(value) for value in box.replace(",", " ").split())
     assert width == height, f"viewBox is not square: {width} x {height}"
+
+
+def test_the_vector_icon_is_plain_filled_shapes():
+    """Another package draws its pictures from the installed file with a simple
+    renderer: paths and circles, each filled with one colour, and nothing else."""
+    root = ElementTree.parse(ICON_SVG).getroot()
+    shapes = list(root)
+    assert shapes and root.attrib.keys() == {"viewBox"}
+    for shape in shapes:
+        geometry = {"path": {"d"}, "circle": {"cx", "cy", "r"}}[shape.tag.rpartition("}")[2]]
+        assert len(shape) == 0 and shape.attrib.keys() == geometry | {"fill"}
+        assert re.fullmatch(r"#(?:[0-9a-f]{3}|[0-9a-f]{6})", shape.get("fill"))
+
+
+def test_the_vector_icon_is_package_data_and_has_no_second_copy():
+    """What a wheel holds of glimta.web, and the file every packaging installs
+    as the scalable icon."""
+    name = ICON_SVG.relative_to(ROOT).as_posix()
+    patterns = PYPROJECT["tool"]["setuptools"]["package-data"]["glimta.web"]
+    assert any(ICON_SVG in (ROOT / "glimta" / "web").glob(pattern) for pattern in patterns)
+    for text in (_read("rules"), _spec(), _pkgbuild()):
+        assert text.count(name) == 1 and "icon-teal.svg" not in text
+    drawing = ICON_SVG.read_bytes()
+    copies = [path for folder in ("glimta", "packaging") for path in (ROOT / folder).rglob("*.svg")
+              if path != ICON_SVG and path.read_bytes() == drawing]
+    assert copies == []
 
 
 def test_every_packaging_installs_the_same_sizes():
@@ -968,8 +1012,10 @@ def test_the_package_actually_builds(capsys):
         # --fail-missing are ultimately guarding.
         dpkg_deb = shutil.which("dpkg-deb")
         if dpkg_deb:  # pragma: no branch - dpkg-deb ships with dpkg
-            desktop_deb = next(parent.glob("glimta-desktop_*_all.deb"))
-            base_deb = next(parent.glob("glimta_*_all.deb"))
+            # By the names this build wrote down: an older .deb can lie beside them.
+            built = [line.split()[0] for line in _read("files").splitlines()]
+            desktop_deb, = [parent / name for name in built if name.startswith("glimta-desktop_") and name.endswith(".deb")]
+            base_deb, = [parent / name for name in built if name.startswith("glimta_") and name.endswith(".deb")]
             listing = {
                 deb: subprocess.run(
                     [dpkg_deb, "-c", str(deb)], capture_output=True, text=True
@@ -978,6 +1024,9 @@ def test_the_package_actually_builds(capsys):
             }
             assert "usr/bin/glimta-desktop" in listing[desktop_deb], listing[desktop_deb]
             assert "usr/bin/glimta-desktop" not in listing[base_deb], listing[base_deb]
+            # The one drawing arrives twice: for the program, and for the theme.
+            for place in ("glimta/web/static/app-icon.svg", f"icons/hicolor/scalable/apps/{ICON_NAME}.svg"):
+                assert place in listing[base_deb], listing[base_deb]
     finally:
         for artefact in parent.glob("glimta[-_]*"):
             if artefact not in before:
@@ -1385,8 +1434,9 @@ def test_rpmspec_can_parse_the_spec():
 # --- the aur package ------------------------------------------------------
 #
 # Arch needs no second package: pacman does not install optdepends, so the GUI
-# stack simply stays out until the user asks. Still !!! UNVERIFIED !!! like the
-# rest of the PKGBUILD - no makepkg here - but these text checks hold.
+# stack simply stays out until the user asks. makepkg is not on this machine:
+# tools/verify-aur-pkgbuild.sh builds the package in a container, and these are
+# the checks its text allows.
 
 
 def test_the_pkgbuild_offers_the_gui_stack_as_optional():
@@ -1470,6 +1520,19 @@ def test_the_srcinfo_carries_the_install_scriptlet():
     AUR itself would build from - see tools/verify-aur-pkgbuild.sh."""
     srcinfo = (ROOT / "packaging" / "aur" / ".SRCINFO").read_text(encoding="utf-8")
     assert "\tinstall = glimta.install" in srcinfo
+
+
+def test_the_aur_checksum_is_of_this_version_and_the_same_in_both_files():
+    """The checksum belongs to one release's file. Left behind by a version
+    change it stops every build at makepkg's integrity check, so the PKGBUILD
+    names the file it is of; SKIP stands there until the new file exists."""
+    (written,) = re.findall(r"^sha256sums=\('(\w+)'\)$", _pkgbuild(), re.M)
+    srcinfo = (ROOT / "packaging" / "aur" / ".SRCINFO").read_text(encoding="utf-8")
+    assert re.findall(r"^\tsha256sums = (\w+)$", srcinfo, re.M) == [written]
+    if written != "SKIP":
+        assert re.fullmatch(r"[0-9a-f]{64}", written)
+        named = re.findall(r"^# sha256 of glimta-(\S+)\.tar\.gz:\nsha256sums=", _pkgbuild(), re.M)
+        assert named == [PYPROJECT["project"]["version"]]
 
 
 # --- the launchers and the polkit prompts in every translated language -------

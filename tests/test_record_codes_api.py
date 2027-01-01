@@ -144,12 +144,14 @@ def test_no_screen_listing_carries_a_path_an_errno_or_an_exception_text(tmp_path
     assert "detail" not in responses["GET /api/history/scan (bad ref)"].json()
 
 
-def test_the_full_account_of_a_broken_record_goes_to_the_log(caplog):
+def test_the_log_says_which_kind_of_record_is_broken_and_how(caplog):
     _damage_everything()
     with caplog.at_level(logging.WARNING, logger="glimta"):
         with TestClient(create_app(MockScanner())) as client:
             client.get("/api/history")
             client.get("/api/snapshots")
     logged = "\n".join(record.getMessage() for record in caplog.records)
-    assert "s-orphan broken: unreadable: [Errno 2]" in logged
-    assert "a-badjson broken: not valid JSON" in logged
+    assert "session (name left out) broken: record_missing" in logged
+    assert "an area is broken: record_not_json" in logged
+    # a folder's name can be the user's own word, and a path holds their name
+    assert "s-orphan" not in logged and "a-badjson" not in logged and "/" not in logged.replace("manual/(", "")

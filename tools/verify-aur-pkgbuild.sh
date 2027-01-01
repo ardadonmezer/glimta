@@ -9,18 +9,20 @@
 # header comment from UNVERIFIED into VERIFIED, and it is meant to be re-run
 # whenever the PKGBUILD or the packaged file list changes.
 #
-# The one thing it cannot check is source=(): that points at a GitHub release
-# asset which does not exist until the first 0.1.0 tag. Until then this feeds
-# makepkg a local `git archive` tarball and leaves sha256sums=('SKIP') alone -
-# the container copy of the PKGBUILD is edited for that and nothing else; the
-# repo file is untouched.
+# It has two ways to get the source. With a git ref it feeds makepkg a local
+# `git archive` tarball, so a tree can be checked before it is released: the
+# container copy of the PKGBUILD gets that file as its source=() and SKIP as
+# its checksum, and nothing else in it changes. That says nothing about the
+# real source=() and sha256sums=(). With --release the PKGBUILD is used as it
+# stands: makepkg downloads the release asset and checks it against the
+# checksum. The repo file is untouched either way.
 #
 # Also prints a freshly generated .SRCINFO (from the pristine, un-mutated
 # PKGBUILD - never the copy whose source=() this script overrides for the
 # local build) to stdout. It is not written to the repo automatically; review
 # the diff and copy it into packaging/aur/.SRCINFO by hand.
 #
-# Usage:  tools/verify-aur-pkgbuild.sh [git-ref]      (default: HEAD)
+# Usage:  tools/verify-aur-pkgbuild.sh [git-ref | --release]   (default: HEAD)
 # Needs:  podman with network access. Nothing else - the container pulls its
 #         own toolchain. Override the image with GLIMTA_ARCH_IMAGE if the
 #         default is unreachable.
@@ -43,8 +45,12 @@ command -v podman >/dev/null || { echo "podman not found"; exit 2; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-echo ">> git archive $ref -> glimta-$pkgver.tar.gz"
-git -C "$repo" archive --prefix="glimta-$pkgver/" -o "$work/glimta-$pkgver.tar.gz" "$ref"
+if [ "$ref" = --release ]; then
+  echo ">> the release asset source=() names"
+else
+  echo ">> git archive $ref -> glimta-$pkgver.tar.gz"
+  git -C "$repo" archive --prefix="glimta-$pkgver/" -o "$work/glimta-$pkgver.tar.gz" "$ref" || exit 2
+fi
 cp "$repo/packaging/aur/PKGBUILD" "$work/PKGBUILD"
 cp "$repo/packaging/aur/glimta.install" "$work/glimta.install"
 
@@ -85,7 +91,7 @@ chmod 440 /etc/sudoers.d/builder
 chmod 0755 /work
 rm -rf /work/build
 install -d -o builder -g builder /work/build
-cp "/work/PKGBUILD" "/work/glimta.install" "/work/glimta-$PKGVER.tar.gz" /work/build/
+cp "/work/PKGBUILD" "/work/glimta.install" /work/build/
 chown -R builder:builder /work/build
 
 # From the PRISTINE PKGBUILD, before the source=() override below mutates the
@@ -97,8 +103,18 @@ cp /work/build/PKGBUILD /work/build/glimta.install /work/srcinfo/
 sudo -u builder bash -lc 'cd /work/srcinfo && makepkg --printsrcinfo' > /work/generated.SRCINFO
 cat /work/generated.SRCINFO
 
-say "container-only edit: source=() -> the local tarball"
-sed -i "s#^source=.*#source=(\"glimta-$PKGVER.tar.gz\")#" /work/build/PKGBUILD
+if [ -f "/work/glimta-$PKGVER.tar.gz" ]; then
+  say "container-only edit: source=() -> the local tarball, sha256sums=() -> SKIP"
+  install -o builder -g builder "/work/glimta-$PKGVER.tar.gz" /work/build/
+  sed -i -e "s#^source=.*#source=(\"glimta-$PKGVER.tar.gz\")#" \
+         -e "s#^sha256sums=.*#sha256sums=('SKIP')#" /work/build/PKGBUILD
+else
+  say "the PKGBUILD as it stands: makepkg downloads source=() and checks its sum"
+  grep -E '^(source|sha256sums)=' /work/build/PKGBUILD
+  if grep -q "^sha256sums=.*SKIP" /work/build/PKGBUILD; then
+    echo "  sha256sums is SKIP: there is no checksum to check"; exit 1
+  fi
+fi
 
 say "makepkg -sf --noconfirm --check"
 sudo -u builder bash -lc 'cd /work/build && makepkg -sf --noconfirm --check'

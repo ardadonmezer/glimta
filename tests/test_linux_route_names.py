@@ -50,7 +50,7 @@ def test_every_route_is_the_value_it_was(route, reason, blocked_by):
     authorisation, can_grant = DERIVED[route]
     built = real.route_of(route, reason, blocked_by=blocked_by)
     assert type(built) is ScanRoute
-    assert dataclasses.astuple(built) == (route, reason, authorisation, can_grant, blocked_by)
+    assert dataclasses.astuple(built) == (route, reason, authorisation, can_grant, blocked_by, False)
     assert built == ScanRoute(route, reason, authorisation, can_grant, blocked_by)
 
 
@@ -92,14 +92,14 @@ def test_the_mocks_route_is_the_record_it_was():
     scanner = MockScanner()
     scanner.raw_scan(None)
     assert scanner.last_route == ScanRoute(None, None, "none", False, None) == NO_ROUTE
-    assert dataclasses.astuple(scanner.last_route) == (None, None, "none", False, None)
+    assert dataclasses.astuple(scanner.last_route) == (None, None, "none", False, None, False)
 
 
-def test_scan_route_is_a_plain_record_of_five_fields():
+def test_scan_route_is_a_plain_record_of_six_fields():
     assert [f.name for f in dataclasses.fields(ScanRoute)] == \
-        ["route", "reason", "authorisation", "can_grant", "blocked_by"]
+        ["route", "reason", "authorisation", "can_grant", "blocked_by", "remembered"]
     assert not hasattr(ScanRoute, "of")
-    assert dataclasses.astuple(NO_ROUTE) == (None, None, "none", False, None)
+    assert dataclasses.astuple(NO_ROUTE) == (None, None, "none", False, None, False)
     assert not hasattr(base, "ROUTES") and not hasattr(base, "_PER_SCAN")
 
 

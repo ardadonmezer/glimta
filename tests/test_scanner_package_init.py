@@ -34,11 +34,12 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "glimta.core.scanner"
 
-#: The seventeen exported names, in __all__'s order, and the module each
+#: The eighteen exported names, in __all__'s order, and the module each
 #: comes from.
 EXPORTS = {
     "AmbiguousInterface": "glimta.core.scanner.errors",
     "AmbiguousLinkInterface": "glimta.core.scanner.errors",
+    "LinkInterfaceUnread": "glimta.core.scanner.errors",
     "FixtureInterfaceMismatch": "glimta.core.scanner.errors",
     "InterfaceError": "glimta.core.scanner.errors",
     "MockScanner": "glimta.core.scanner.mock",

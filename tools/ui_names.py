@@ -19,6 +19,8 @@ A quote finds its locale key in one of four ways:
   for "{minutes} min");
 - a recipe of COMPOSED, for the few quotes built from part of a value.
 
+A label the screen has renamed since is in RENAMED until the guide is rewritten.
+
 Each language gets that key's value worked the same way: the same numbers
 filled in (the plural form chosen for the language), every other
 placeholder and a closing "…" written "...", as the guide writes them. A
@@ -60,8 +62,14 @@ COMPOSED = {
     "Hedy requests today": ("web.license_daily", {}, "label"),
     "Devices in use": ("web.license_slots", {}, "label"),
     "Trial — ends <date>": ("license.trial_active", {"date": "<date>"}, "stop"),
-    "v0.2.0": ("web.footer_version", {"version": "0.2.0"}, None),
+    "v0.2.1": ("web.footer_version", {"version": "0.2.1"}, None),
 }
+
+#: Labels the screen has renamed since the guide was written: the guide's
+#: quote, and the name each language had for it. The guide and its table stay
+#: as they are until the guide itself is rewritten; the entry goes then.
+#: tests/test_guide.py's GUIDE_QUOTES_NOT_IN_EN lists them as "STALE?".
+RENAMED: dict[str, dict[str, str]] = {}
 
 _CUTS = {
     None: lambda text: text,
@@ -174,7 +182,7 @@ def build(guide_text: str | None = None, locales_dir: Path | None = None) -> dic
     text = GUIDE.read_text(encoding="utf-8") if guide_text is None else guide_text
     locales = load_locales(locales_dir or LOCALES_DIR)
     quotes = guide_quotes(text)
-    unused = sorted(set(COMPOSED) - set(quotes))
+    unused = sorted((set(COMPOSED) | set(RENAMED)) - set(quotes))
     if unused:
         raise UiNamesError(f"recipes for quotes the guide no longer has: {unused}")
     table = {lang: {} for lang in locales}
@@ -186,6 +194,12 @@ def build(guide_text: str | None = None, locales_dir: Path | None = None) -> dic
                 table[lang][quote] = _composed(locales, lang, quote)
             continue
         sources = _sources(quote, locales["en"])
+        if quote in RENAMED:
+            if sources or set(RENAMED[quote]) != set(locales):
+                raise UiNamesError(f"{quote!r}: listed as renamed, but en.json has it, or a language is missing")
+            for lang in locales:
+                table[lang][quote] = RENAMED[quote][lang]
+            continue
         if not sources:
             raise UiNamesError(f"{quote!r}: no en.json value and no recipe")
         for lang in locales:

@@ -7,9 +7,11 @@ the tokens of the network entries they talk about.
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -54,10 +56,10 @@ def _ap_tokens(value, under=False):
 def test_the_version_and_the_keys():
     _, _, payload = _payload("F1")
     assert PAYLOAD_VERSION == 4 and payload["payload_version"] == 4
-    assert set(payload) == {"payload_version", "source_kind", "networks", "link", "findings"}
+    assert set(payload) == {"payload_version", "source_kind", "networks", "link", "findings", "scan_freshness"}
     findings = payload["findings"]
     assert set(findings) == {"rules_version", "subject", "results"}
-    assert findings["rules_version"] == 5
+    assert findings["rules_version"] == 6
     assert tuple(findings["results"]) == CATALOG
 
 
@@ -238,9 +240,11 @@ def _session():
 def test_the_session_payload():
     scans, link = _session()
     payload, mapping = build_session_payload(scans, last_link=link, tz=ZoneInfo("Europe/Stockholm"))
-    assert set(payload) == {"payload_version", "source_kind", "networks", "link", "session", "findings"}
+    assert set(payload) == {"payload_version", "source_kind", "networks", "link", "session", "findings",
+                            "scan_freshness"}
     assert set(payload["session"]) == {"started_at", "ended_at", "seen_basis", "connection_basis", "scan_count",
-                                       "duration_s", "interval_s_median", "scans", "aps", "missing"}
+                                       "duration_s", "interval_s_median", "scans_by_freshness", "scans", "aps",
+                                       "missing"}
     # The first and the last scan's times, local with the offset, to the minute (08:00:00Z .. +220 s, CEST).
     assert (payload["session"]["started_at"], payload["session"]["ended_at"]) == (
         "2026-09-29T10:00+02:00", "2026-09-29T10:03+02:00")
@@ -339,7 +343,7 @@ def test_the_snapshot_payload():
     assert set(payload) == {"payload_version", "source_kind", "networks", "snapshot", "findings"}
     block = payload["snapshot"]
     assert set(block) == {"started_at", "ended_at", "seen_basis", "findings_basis", "n", "aps", "uncomputable", "connection_start",
-                          "connection_end"}
+                          "connection_end", "scans_by_freshness"}
     assert (block["seen_basis"], block["n"], block["uncomputable"]) == ("fresh", 2, None)
     assert set(block["aps"][0]) == {
         "ap", "token", "hidden", "hidden_in_some", "band", "channel", "tokens_seen", "bands_seen",
@@ -654,7 +658,7 @@ def test_a_card_is_a_token_or_nothing_never_an_interface_name(not_a_token):
 # injected leaks to show it catches them.
 
 from glimta.core.hedy_payload import (  # noqa: E402
-    PayloadLeak, build_session_payload, build_snapshot_payload, build_walktest_payload, check_payload,
+    PayloadLeak, _step, build_session_payload, build_snapshot_payload, build_walktest_payload, check_payload,
 )
 from glimta.core.anonymise import Mapping  # noqa: E402
 
@@ -688,12 +692,12 @@ def test_every_real_payload_passes_the_last_look(label, payload, mapping):
 
 
 @pytest.mark.parametrize("leak, what, path", [
-    ({"ssid": "JnlqeItwt-786A"}, "a name", "findings.results.leak.ssid"),
-    ({"note": "aa:bb:cc:dd:ee:ff"}, "an address", "findings.results.leak.note"),
-    ({"note": "AA-BB-CC-DD-EE-FF"}, "an address", "findings.results.leak.note"),
-    ({"peer": ["ok", "04:d9:f5:83:7a:50"]}, "an address", "findings.results.leak.peer[1]"),
-    ({"card": "wlx025a563e91c4"}, "a name", "findings.results.leak.card"),
-    ({"room": "Ayse odasi"}, "a name", "findings.results.leak.room"),
+    ({"ssid": "JnlqeItwt-786A"}, "a name", "findings.results.(key left out).ssid"),
+    ({"note": "aa:bb:cc:dd:ee:ff"}, "an address", "findings.results.(key left out).note"),
+    ({"note": "AA-BB-CC-DD-EE-FF"}, "an address", "findings.results.(key left out).note"),
+    ({"peer": ["ok", "04:d9:f5:83:7a:50"]}, "an address", "findings.results.(key left out).(key left out)[1]"),
+    ({"card": "wlx025a563e91c4"}, "a name", "findings.results.(key left out).card"),
+    ({"room": "Ayse odasi"}, "a name", "findings.results.(key left out).(key left out)"),
 ], ids=["ssid", "mac-colon", "mac-dash-upper", "mac-in-list", "interface", "area"])
 def test_an_injected_leak_is_caught_with_its_path_and_not_its_value(leak, what, path):
     networks, link = scan_and_link("F1")
@@ -704,6 +708,22 @@ def test_an_injected_leak_is_caught_with_its_path_and_not_its_value(leak, what, 
         check_payload(payload, mapping, names=("wlx025a563e91c4",))
     assert (info.value.what, info.value.path) == (what, path)
     assert not any(v in str(info.value) for v in leak.values() if isinstance(v, str))
+
+
+def test_the_path_names_every_key_a_payload_of_ours_has_and_no_other():
+    """A block of a stored conversation can hold any key: the path says so
+    with a fixed word. In a payload built here no key is left out."""
+    networks, link = scan_and_link("F1")
+    payload, _mapping = build_scan_payload(networks, link=link, source="iw:wlp2s0")
+
+    def keys(value):
+        for k, v in value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ():
+            yield from ([k] if isinstance(value, dict) else [])
+            yield from keys(v)
+
+    assert {k for k in keys(payload) if _step(k) != k} == set()
+    for key in ("Kitchen", "my network", "1234", "\u0661", "", 7, None):
+        assert _step(key) == "(key left out)"
 
 
 def test_the_last_look_compares_whole_values_and_exempts_the_vendor():
@@ -754,7 +774,7 @@ def test_the_same_stored_name_under_a_free_key_is_still_a_leak(key, member):
     mapping.new_area_token(member)
     with pytest.raises(PayloadLeak) as info:
         check_payload({"findings": {"results": {"r": {"note": member}}}}, mapping)
-    assert (info.value.what, info.value.path) == ("a name", "findings.results.r.note")
+    assert (info.value.what, info.value.path) == ("a name", "findings.results.(key left out).note")
 
 
 @pytest.mark.parametrize("key", sorted(CLOSED_VALUES), ids=lambda v: v)
@@ -812,3 +832,95 @@ def test_a_result_refuses_a_class_or_flag_outside_the_closed_lists():
         Result(COMPUTED, value={}, cls="splendid")
     with pytest.raises(ValueError, match="unknown flag"):
         Result(COMPUTED, value={}, flags=("shiny",))
+
+
+# --- a network named like a word this program writes itself ----------------------
+
+
+def _leaves(value, path=()):
+    """(path, key, text) of every string in a payload."""
+    if isinstance(value, dict):
+        for k, v in value.items():
+            yield from _leaves(v, (*path, k))
+    elif isinstance(value, list):
+        for i, v in enumerate(value):
+            yield from _leaves(v, (*path, i))
+    elif isinstance(value, str):
+        yield path, next(p for p in reversed(path) if isinstance(p, str)), value
+
+
+def _with(payload: dict, path, value) -> dict:
+    changed = copy.deepcopy(payload)
+    at = changed
+    for step in path[:-1]:
+        at = at[step]
+    at[path[-1]] = value
+    return changed
+
+
+@pytest.mark.parametrize("label, payload, mapping", _every_real_payload(), ids=lambda v: v if isinstance(v, str) else "")
+def test_a_network_named_like_any_value_of_a_payload_refuses_nothing(label, payload, mapping):
+    """Whatever word the payload carries, a stored name that is the same word
+    is no leak: every one of them was written by this program."""
+    words = {text for _path, _key, text in _leaves(payload)}
+    assert words
+    for word in words:
+        named = copy.deepcopy(mapping)
+        named.areas["area_0"] = word           # a stored name; no counter moves
+        check_payload(payload, named)
+
+
+@pytest.mark.parametrize("label, payload, mapping", _every_real_payload(), ids=lambda v: v if isinstance(v, str) else "")
+@pytest.mark.parametrize("name", ["Ada's phone", "network_77", "ap_77", "area_77", "10-05", "iw2"])
+def test_a_real_name_in_any_field_is_refused(label, payload, mapping, name):
+    """Put in the place of each text in turn - the token fields included, and
+    names of a token's shape that this map never gave out. The maker's name is
+    the one field that is not compared (NAME_EXEMPT_KEYS)."""
+    named = copy.deepcopy(mapping)
+    named.areas["area_0"] = name
+    swept = 0
+    for path, key, _text in _leaves(payload):
+        if key == "vendor":
+            continue
+        with pytest.raises(PayloadLeak):
+            check_payload(_with(payload, path, name), named)
+        swept += 1
+    assert swept > 5
+
+
+@pytest.mark.parametrize("name", ["network_1", "ap_1", "area_1", "card_1", "iw", "mock", "10:05",
+                                  "2026-01-05T09:00+00:00", "Open", "2.4"])
+def test_the_same_word_under_a_key_that_does_not_hold_it_is_refused(name):
+    """The map gave each of these tokens out; the place decides."""
+    mapping = Mapping()
+    mapping.token_for_ssid(name)
+    mapping.token_for_bssid("02:00:00:00:00:01")
+    mapping.new_area_token("Kitchen")
+    for key in ("note", "ssid", "channel_source", "code", "text"):
+        with pytest.raises(PayloadLeak):
+            check_payload({"findings": {"results": {"r": {"value": {key: name}}}}}, mapping)
+    others = {"network_1": "ap", "ap_1": "token", "area_1": "token", "card_1": "area", "iw": "started_at",
+              "mock": "card", "10:05": "started_at", "2026-01-05T09:00+00:00": "local_hhmm",
+              "Open": "source_kind", "2.4": "security"}
+    with pytest.raises(PayloadLeak):
+        check_payload({others[name]: name}, mapping)
+
+
+def test_every_scan_named_like_a_token_a_kind_or_a_code_can_be_sent():
+    """End to end: the network itself has the name, on every payload kind."""
+    for name in ("network_1", "network_2", "ap_1", "ap_5", "area_1", "card_1", "iw", "mock", "wlanapi",
+                 "wifimanager", "WPA2", "10:00", "unknown", "computed", "fresh", "stale"):
+        networks, link = scan_and_link("F1")
+        own = link.ssid
+        networks = [replace(n, ssid=name) if n.ssid == own else n for n in networks]
+        payload, mapping = build_scan_payload(networks, link=replace(link, ssid=name), source="iw:wlp2s0",
+                                              card="card_1")
+        assert name in mapping.ssids.values()
+        check_payload(payload, mapping)
+        scans, link = _session()
+        scans = [replace(s, networks=[replace(n, ssid=name) if n.ssid == own else n for n in s.networks])
+                 for s in scans]
+        check_payload(*build_session_payload(scans, last_link=replace(link, ssid=name)))
+        check_payload(*build_snapshot_payload(scans, "2026-09-29T10-00-00"))
+        areas = {"a": area_report(_run_of(A_W, 0, 5))}
+        check_payload(*build_walktest_payload(areas, area_names={"a": name}))

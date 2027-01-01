@@ -48,12 +48,14 @@ CALLERS = {"glimta/cli_authorize.py", "glimta/core/polkit_flow.py"}
 
 #: Every glimta module `import glimta.cli_authorize` loaded before the message
 #: layer stopped importing the authorisation module. Its set may shrink,
-#: never grow.
+#: never grow. glimta.core.windll is there on Windows only, where the display
+#: language is read through it.
 CLI_AUTHORIZE_MODULES = frozenset({
     "glimta",
     "glimta.cli_authorize",
     "glimta.core",
     "glimta.core.authorize",
+    "glimta.core.windll",
     "glimta.i18n",
     "glimta.messages",
     "glimta.plurals",
@@ -330,7 +332,8 @@ def test_glimta_scan_authorize_loads_no_module_beyond_its_set():
 def test_the_command_runs_in_a_fresh_interpreter_with_its_set():
     """The command's own help, in a fresh interpreter: it still loads, and
     loads no module beyond its set while it runs."""
-    code = ("import sys, json\nfrom glimta import cli_authorize\n"
+    code = ("import os, sys, json\nfrom glimta import cli_authorize\n"
+            "os.environ.pop('GLIMTA_REQUIRE_OWN_DIRS', None)\n"  # the suite's guard is a module more
             "try:\n    cli_authorize.main(['--help'])\nexcept SystemExit:\n    pass\n"
             "print(json.dumps(sorted(m for m in sys.modules if m == 'glimta' or m.startswith('glimta.'))))\n")
     done = subprocess.run([sys.executable, "-c", code], cwd=GLIMTA.parent, capture_output=True, text=True,

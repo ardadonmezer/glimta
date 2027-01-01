@@ -96,6 +96,12 @@ class TableUnusable(TableError):
         self.detail = detail
         super().__init__(f"{cause}: {detail}")
 
+    @property
+    def log_facts(self) -> tuple[str, ...]:
+        """For a log line (glimta.core.logline): the cause, not the detail,
+        which can be the system's own text."""
+        return (self.cause,)
+
 
 class TableRefused(TableError):
     """The kernel answered with an error number, given here positive."""

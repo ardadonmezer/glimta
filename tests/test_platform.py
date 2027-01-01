@@ -73,7 +73,8 @@ def _sent(monkeypatch, tmp_path, value: str) -> list[dict]:
         monkeypatch.setattr(module, "PLATFORM", value)
     monkeypatch.setattr(license_client, "version", lambda: "9.9.9")
     client = LicenseClient(base_url="http://127.0.0.1:9")
-    client._opener = fake = _FakeOpener()
+    fake = _FakeOpener()
+    monkeypatch.setattr(license_client.urllib.request, "build_opener", lambda *_handlers: fake)
     state = license_state.LicenseState(device_id="00000000-0000-4000-8000-000000000001")
     license_state.activate(state, client, KEY, "Synthetic label", datetime(2026, 1, 2, tzinfo=timezone.utc),
                            tmp_path / "license.json")

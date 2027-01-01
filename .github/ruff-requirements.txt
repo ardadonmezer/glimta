@@ -1,0 +1,2 @@
+# The linter of the release workflow: the wheel for x86-64 Linux, by its hash.
+ruff==0.16.10 --hash=sha256:f33f43a864a8483eebd160e713336c8bab02c934feaff0a33cf5ccb41546d09a

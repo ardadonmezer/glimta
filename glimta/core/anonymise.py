@@ -57,10 +57,12 @@ deanonymise() puts the real names back into an answer.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
-from glimta.core.connections import members_of, naming_bssid
+from glimta.core.connections import members_of, naming_bssid, record_unclear
 from glimta.core.mac import is_locally_administered
+from glimta.core.models.vocabulary import SOURCE_KINDS
 from glimta.core.vendor import BASIS_UNKNOWN, vendors_for_scan
 
 #: Version of the payload shape, independent of the scan schema: this is what
@@ -207,6 +209,30 @@ class Mapping:
         return token
 
 
+#: The longest maker's name that is sent. The longest one in the address
+#: registry is a little over a hundred characters.
+VENDOR_TEXT_MAX = 128
+
+
+def vendor_text(vendor: str | None) -> str | None:
+    """A maker's name as it is sent: one line of ordinary characters, at most
+    VENDOR_TEXT_MAX of them. The scans made here take the name from the
+    address registry and are not changed by this; the name in an opened file
+    is whatever the file says. None when nothing is left of it."""
+    if not vendor:
+        return None
+    plain = "".join(" " if unicodedata.category(c) in ("Zl", "Zp") or c in "\t\r\n" else c
+                    for c in vendor if c in "\t\r\n" or not unicodedata.category(c).startswith("C"))
+    return plain[:VENDOR_TEXT_MAX].strip() or None
+
+
+def source_kind(source: str | None) -> str | None:
+    """What kind of scanner a scan came from: the word before the first colon
+    of its source, if it is one of SOURCE_KINDS. None: not known."""
+    kind = source.split(":")[0] if source else None
+    return kind if kind in SOURCE_KINDS else None
+
+
 def utilisation_pct(raw: int | None) -> int | None:
     """The BSS Load channel utilisation as a percentage. iw reports the raw
     0-255 numerator; the raw value is not sent, the percentage is."""
@@ -231,7 +257,7 @@ def _network(network, mapping: Mapping) -> dict:
         # rests on. A locally-administered BSSID is NOT blanked here - if the
         # scan inferred its maker from a sibling, vendor_basis says so and the
         # name is real.
-        "vendor": network.vendor,
+        "vendor": vendor_text(network.vendor),
         "vendor_basis": network.vendor_basis,
         "locally_administered": is_locally_administered(network.bssid),
         "band": network.band,
@@ -277,7 +303,7 @@ def _link_vendor(bssid, networks) -> tuple[str | None, str]:
         return None, BASIS_UNKNOWN
     for network in networks:
         if network.bssid == bssid:
-            return network.vendor, network.vendor_basis
+            return vendor_text(network.vendor), network.vendor_basis
     info = vendors_for_scan([bssid])[bssid]
     return info.vendor, info.basis
 
@@ -300,12 +326,13 @@ def _link(link, mapping: Mapping, networks) -> dict:
             token = mapping.hidden_token(bssid)
     elif link.key:
         token = mapping.token_for_ssid(link.ssid)
-    ap = mapping.token_for_bssid(link.bssid) if link.bssid else None
+    unclear = record_unclear(networks, link)
+    ap = mapping.token_for_bssid(link.bssid) if link.bssid and not unclear else None
     # The maker of a multi-link access point is read from the address of the
     # whole where no one link is known: a maker is no address.
     vendor, vendor_basis = _link_vendor(link.bssid or link.key, networks)
     # Of one address only: not known when it is not known which link it is.
-    local = None if link.link_unknown else bool(link.bssid) and is_locally_administered(link.bssid)
+    local = None if link.link_unknown or unclear else bool(link.bssid) and is_locally_administered(link.bssid)
     return {
         "connected": link.connected,
         "token": token,
@@ -326,12 +353,17 @@ def _link(link, mapping: Mapping, networks) -> dict:
         "rx_mcs": link.rx.mcs,
         "rx_nss": link.rx.nss,
         "rx_width_mhz": link.rx.width_mhz,
+        # How firm those three are; absent where the system reported them.
+        **({"rx_mark": link.rx.mark} if link.rx.mark is not None else {}),
         "tx_mbps": link.tx.mbps,
         "tx_mcs": link.tx.mcs,
         "tx_nss": link.tx.nss,
         "tx_width_mhz": link.tx.width_mhz,
+        **({"tx_mark": link.tx.mark} if link.tx.mark is not None else {}),
         "dtim_period": link.dtim_period,
         "beacon_int_tu": link.beacon_int_tu,
+        # The card's own counter, with what it counts; absent where it gives none.
+        **link.retry_counter_keys(),
     }
 
 
@@ -377,8 +409,8 @@ def anonymise(
 ) -> tuple[dict, Mapping]:
     """The payload that may leave the machine, and the map to undo it.
 
-    `source` is reduced to its kind ("iw", "mock"): the rest of that field is
-    a device name or a filesystem path. `mapping` is the session's map when
+    `source` is reduced to its kind ("iw", "mock"; source_kind): the rest of
+    that field is a device name or a filesystem path. `mapping` is the session's map when
     the caller has one; tokens it already holds are reused and new ones are
     added to it. Without one, a fresh map is made for this call.
     """
@@ -387,7 +419,7 @@ def anonymise(
         mapping = Mapping()
     payload = {
         "payload_version": PAYLOAD_VERSION,
-        "source_kind": source.split(":")[0] if source else None,
+        "source_kind": source_kind(source),
         "networks": [_network(n, mapping) for n in networks],
     }
     if link is not None:
@@ -426,7 +458,7 @@ def tokenise_text(text: str, mapping: Mapping, others: dict[str, str] | None = N
     for token, ssid in mapping.ssids.items():
         if ssid:
             tokens[ssid] = mapping.token_for_ssid(ssid)
-    names = sorted((name for name in tokens if name), key=len, reverse=True)
+    names = sorted((real_name for real_name in tokens if real_name), key=len, reverse=True)
     if not names:
         return text
     pattern = re.compile(

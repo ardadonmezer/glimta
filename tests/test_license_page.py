@@ -39,6 +39,7 @@ from glimta.core.scanner.mock import MockScanner
 from glimta.web.app import INDEX_HTML, create_app
 
 from browser_run import page_clock
+from framed import Framed
 from test_license_client import (  # noqa: F401  (fixtures used by name)
     DEVICE,
     KEY,
@@ -140,20 +141,14 @@ def test_the_key_field_is_not_remembered():
     assert 'input.value = "";' in _function_body(SRC, "licenseActivate")
 
 
-def test_the_device_name_placeholder_is_the_linux_default():
-    """The sentence is the label an empty field sends on Linux - the one
-    platform the page shows it on (next test)."""
-    assert EN["web.license_device_placeholder"] == DEVICE_LABELS["linux"]
-
-
-def test_the_placeholder_is_shown_only_on_linux():
-    """The licence view says which platform this client is, and the page
-    shows the placeholder only for "linux": on Windows an empty field sends
-    "Windows device", which the sentence does not say, so the field shows
-    no placeholder. (In a browser: test_not_activated below.)"""
-    body_ = _function_body(SRC, "renderLicensePage")
-    assert ('el("license-device-name").placeholder = view.platform === "linux" '
-            '? t("web.license_device_placeholder") : "";') in body_
+def test_the_device_name_placeholder_names_no_platform_and_shows_on_each():
+    """The field asks for a name; what an empty one sends (DEVICE_LABELS) is
+    not what it says. The page reads no platform for it. (In a browser:
+    test_not_activated below.)"""
+    assert EN["web.license_device_placeholder"] == "Name for this computer"
+    assert EN["web.license_device_placeholder"] not in DEVICE_LABELS.values()
+    assert 'el("license-device-name").placeholder = t("web.license_device_placeholder");' in SRC
+    assert "platform" not in _function_body(SRC, "renderLicensePage")
     view = TestClient(create_app(MockScanner())).get("/api/license").json()
     assert view["platform"] == ("windows" if sys.platform == "win32" else "linux")
 
@@ -179,10 +174,14 @@ def test_no_amount_of_money_anywhere():
 
 
 @contextmanager
-def serving(app):
+def serving(app, framed: bool = False):
     """The app on a real socket, in this process, so a test can seed its
-    state and point it at the fake licence server."""
+    state and point it at the fake licence server. `framed`: for a harness
+    page that shows the app in an iframe (tests/framed.py)."""
     import uvicorn
+
+    if framed:
+        app = Framed(app)
 
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
@@ -236,7 +235,7 @@ def test_not_activated(server_url):
     assert _text(dom, "license-edition") == "Community Edition"
     assert _shown(dom, "license-link") and 'href="/license"' in _block(dom, "license-link")
     assert _shown(dom, "footer-license-page") and _text(dom, "footer-license-page") == "Upgrade"
-    placeholder = "Linux device" if sys.platform != "win32" else ""
+    placeholder = "Name for this computer"
     assert f'placeholder="{placeholder}"' in _block(dom, "license-device-name")
     # one field: the name is behind a link, Activate waits for a whole key
     assert not _shown(dom, "license-device-row") and _shown(dom, "license-device-toggle")
@@ -366,7 +365,7 @@ def drive(app, steps: str, src: str = "/license", budget: int = 8000) -> dict:
     def harness() -> HTMLResponse:
         return HTMLResponse(HARNESS % {"key": json.dumps(KEY), "src": src, "steps": steps})
 
-    with serving(app) as base:
+    with serving(app, framed=True) as base:
         dom = dump(base + "/harness", budget=budget)
     m = re.search(r'<pre id="o">(.*?)</pre>', dom, re.S)
     assert m, dom[:500]

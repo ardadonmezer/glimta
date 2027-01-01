@@ -31,7 +31,7 @@ def networks_of(entries: Iterable[BssEntry]) -> list[Network]:
     """One Network per entry. age_s is left None: it is measured to the
     moment the table was read, which the caller knows."""
     networks = [_network(entry) for entry in entries]
-    vendors = vendors_for_scan([network.bssid for network in networks])
+    vendors = vendors_for_scan([one_network.bssid for one_network in networks])
     for network in networks:
         found = vendors[network.bssid]
         network.vendor, network.vendor_basis = found.vendor, found.basis

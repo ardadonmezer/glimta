@@ -149,7 +149,7 @@ def plan_channel_24(s: Subject, networks: list[Network]) -> Result:
             plan = "mixed"
 
     subject_channel = None
-    if s.connected:
+    if s.connected and not s.link_unknown:
         subject_channel = s.bss.channel if s.bss is not None else s.link.channel
     subject_class = None
     if plan in ("1_6_11", "1_5_9_13") and subject_channel is not None:

@@ -1,4 +1,4 @@
-#!@PYTHON@
+#!@PYTHON@ -I
 import sys
 
 from glimta.core.scanner.helper import main

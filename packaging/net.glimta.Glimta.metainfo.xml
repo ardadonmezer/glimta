@@ -84,6 +84,16 @@
   </screenshots>
 
   <releases>
+    <release version="0.2.1" date="2027-01-01">
+      <description>
+        <ul>
+          <li>A recorded session, a snapshot or a walk test can be downloaded as one file, a package, and packages can be opened and kept on the History page.</li>
+          <li>The desktop window asks before it ends a walk test or a snapshot.</li>
+          <li>The AI analysis is told how old a scan is.</li>
+          <li>Records and settings are kept for your user account only, and the release contains other security hardening.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-27">
       <description>
         <ul>

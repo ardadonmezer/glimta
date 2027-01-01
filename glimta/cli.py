@@ -23,11 +23,12 @@ import unicodedata
 
 from glimta import i18n, messages
 from glimta.i18n import t
-from glimta.core import export, scan_age
+from glimta.core import export, scan_age, streams
 from glimta.core.card_label import without_card_names
 from glimta.core.models import Network, ScanResult
 from glimta.core.models.frequency import band_for_freq, channel_for_freq
 from glimta.core.models.link import Link
+from glimta.core.own_dirs import require_own_dirs
 from glimta.core.scanner.choice import ScannerSettings, build_scanner, mock_default_fixture, scan_via_options
 from glimta.core.scanner.errors import ScannerError
 from glimta.core.sorting import sort_networks
@@ -190,7 +191,7 @@ def _render_rows(headers: list[str], rows: list[list[str]]) -> str:
         return "  ".join(_pad(cell, widths[i]) for i, cell in enumerate(cells)).rstrip()
 
     out = [line(headers), "  ".join("-" * w for w in widths)]
-    out.extend(line(row) for row in rows)
+    out.extend(line(one_row) for one_row in rows)
     return "\n".join(out)
 
 
@@ -293,6 +294,7 @@ def render_link(link: Link) -> str:
         (labels["tx_bitrate"], _bitrate_cell(link.tx)),
         (labels["rx_counters"], _counters_cell(link.rx_bytes, link.rx_packets)),
         (labels["tx_counters"], _counters_cell(link.tx_bytes, link.tx_packets)),
+        *([(t("link.label.card_retries"), str(link.retry_counter))] if link.retry_counter is not None else []),
         (labels["bss_flags"], _cell(" ".join(link.bss_flags) if link.bss_flags else None)),
         (labels["dtim"], _cell(link.dtim_period)),
         (
@@ -317,15 +319,17 @@ def _multi_link_rows(link: Link, labels: dict[str, str]) -> list[tuple[str, str]
     if link.mld_address is None:
         return []
     lines = [t("link.link_row", id=_cell(part.link_id), band=_cell(band_label(band_for_freq(part.freq_mhz))),
-               ch=_cell(channel_for_freq(part.freq_mhz)), bssid=part.bssid) for part in link.links]
+               ch=_cell(channel_for_freq(part.freq_mhz)), bssid=_cell(part.bssid)) for part in link.links]
     first, *rest = lines or [t("cell.unknown")]
     return [(labels["links"], first), *(("", line) for line in rest), (labels["mld_address"], link.mld_address)]
 
 
 def _counters_cell(byte_count: int | None, packets: int | None) -> str:
-    if byte_count is None or packets is None:
+    """One of the two may be unknown - a system that counts frames and no
+    bytes - and has the unknown sign in its own place."""
+    if byte_count is None and packets is None:
         return t("cell.unknown")
-    return t("link.counters", bytes=byte_count, packets=packets)
+    return t("link.counters", bytes=_cell(byte_count), packets=_cell(packets))
 
 
 def _summary(result: ScanResult) -> str:
@@ -340,6 +344,7 @@ def _summary(result: ScanResult) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    require_own_dirs()
     # The language is chosen before the parser is built, so the help text is
     # in the language asked for (--lang on the command line, else the
     # environment); the parsed value is applied again in case argparse saw a
@@ -376,11 +381,11 @@ def main(argv: list[str] | None = None) -> int:
                 # this is not a scan file, and the name is what --interface takes.
                 json.dump(
                     {"interfaces": [i.to_dict() for i in interfaces]},
-                    sys.stdout,
+                    streams.out(),
                     indent=2,
                     ensure_ascii=False,
                 )
-                sys.stdout.write("\n")
+                streams.out().write("\n")
             else:
                 print(render_interfaces(interfaces))
             return 0
@@ -391,11 +396,11 @@ def main(argv: list[str] | None = None) -> int:
             # so is worth a line: someone who relied on the old behaviour would
             # otherwise see a reading from an interface they did not ask for.
             if args.interface and not args.link_interface:
-                print(t("cli.warn.interface_not_link"), file=sys.stderr)
+                print(t("cli.warn.interface_not_link"), file=streams.err())
             link = scanner.link(args.link_interface)
             if args.json:
-                json.dump(without_card_names(link.to_dict()), sys.stdout, indent=2, ensure_ascii=False)
-                sys.stdout.write("\n")
+                json.dump(without_card_names(link.to_dict()), streams.out(), indent=2, ensure_ascii=False)
+                streams.out().write("\n")
             else:
                 print(render_link(link))
             return 0
@@ -406,14 +411,14 @@ def main(argv: list[str] | None = None) -> int:
         describe = messages.describe_link if reading_the_link else messages.describe
         print(
             t("cli.error_prefix", message=describe(exc)),
-            file=sys.stderr,
+            file=streams.err(),
         )
         return exc.exit_code
 
     result.networks = sort_networks(result.networks, args.sort)
 
     if result.interface is None:
-        print(t("cli.warn.no_interface"), file=sys.stderr)
+        print(t("cli.warn.no_interface"), file=streams.err())
     # A scan that did not go the scanner's preferred way (scan_via auto)
     # may have asked for a password: said, with the reason, on stderr -
     # with --json too, where stdout carries JSON only. Which sentence, and
@@ -427,10 +432,10 @@ def main(argv: list[str] | None = None) -> int:
     for line in (note, messages.scan_text_note(scanner.last_scan_read_text),
                  _mostly_old_note(result.networks)):
         if line is not None:
-            print(line, file=sys.stderr)
+            print(line, file=streams.err())
 
     if args.json:
-        sys.stdout.write(export.scan_to_json(result.to_record()))
+        streams.out().write(export.scan_to_json(result.to_record()))
     else:
         print(render_table(result.networks))
         print()

@@ -36,12 +36,13 @@ already reduced to counts and signal stats - are what gets combined here.
 
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from glimta.core import jsontext
 from glimta.core.detection_rate import ApDetection, DetectionRate, Uncomputable, detection_rate
+from glimta.core.logline import own_name
 from glimta.core.models import Network, ScanResult
 from glimta.core.record_codes import RECORD_CODES
 from glimta.core.run_state import INTERRUPTED
@@ -136,7 +137,7 @@ def read_snapshot_scans(
         except OSError as exc:
             return SnapshotUnreadable("file_unreadable", name, f"{name}: unreadable ({exc})")
         try:
-            data = json.loads(raw)
+            data = jsontext.loads(raw)
         except ValueError as exc:  # JSONDecodeError, or UnicodeDecodeError for non-UTF-8 bytes
             return SnapshotUnreadable("file_not_json", name, f"{name}: not valid JSON ({exc})")
         try:
@@ -460,7 +461,7 @@ def merge_snapshots(included: list[IncludedDetection]) -> list[ApSummary]:
     for result, _identities, _snapshot_id in included:
         all_bssids.update(result.per_bssid)
 
-    accumulators: dict[str, _ApAccumulator] = {bssid: _ApAccumulator() for bssid in all_bssids}
+    accumulators: dict[str, _ApAccumulator] = {address: _ApAccumulator() for address in all_bssids}
     for result, identities, snapshot_id in included:
         for bssid, acc in accumulators.items():
             detection = result.per_bssid.get(bssid)
@@ -474,7 +475,7 @@ def merge_snapshots(included: list[IncludedDetection]) -> list[ApSummary]:
             if network is not None:
                 acc.add_identity(network)
 
-    aps = [acc.finish(bssid) for bssid, acc in accumulators.items()]
+    aps = [gathered.finish(address) for address, gathered in accumulators.items()]
     # Descending mean signal, strongest first - the same default
     # ScanService.scan() already applies for the live view and the CLI
     # (glimta/web/app.py: "Same default order as the CLI: descending by
@@ -640,7 +641,7 @@ def area_report(
         key=lambda item: item.get("started_at", ""),
     )
     if only_snapshot_id is not None:
-        entries = [entry for entry in entries if entry["snapshot_id"] == only_snapshot_id]
+        entries = [kept for kept in entries if kept["snapshot_id"] == only_snapshot_id]
     for entry in entries:
         snapshot_id = entry["snapshot_id"]
         if not entry["broken"] and entry["status"] == "running":
@@ -667,7 +668,7 @@ def area_report(
         # this commit's report, item 8).
         scans = read_snapshot_scans(snapshot_dir, entry["warmup_scans"], entry["scan_count"])
         if isinstance(scans, SnapshotUnreadable):
-            log.warning("snapshot %s/%s/%s excluded: %s", site_id, area_id, snapshot_id, scans.detail)
+            log.warning("snapshot %s excluded: %s in %s", own_name(snapshot_id), scans.code, scans.file)
             excluded.append(ExcludedSnapshot(snapshot_id, scans.code, scans.file))
             continue
 
@@ -703,7 +704,7 @@ def area_report(
         # used). Every ApSummary.scans equals this same total, since every
         # BSSID gets a contribution - present or zero - from every included
         # snapshot; a mismatch there would mean a bug in the merge above.
-        total_scans=sum(result.n for result, _identities, _snapshot_id in included),
+        total_scans=sum(detected.n for detected, _identities, _snapshot_id in included),
         aps=aps,
         sources=sources,
         excluded=excluded,

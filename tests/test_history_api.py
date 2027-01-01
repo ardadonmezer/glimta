@@ -10,10 +10,12 @@ import json
 import os
 import sys
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from glimta.core.export import scan_to_json
 from glimta.core.models import Network, ScanResult
 from glimta.core.recording import (
     SessionMeta,
@@ -63,12 +65,12 @@ def _record_session(name="2026-08-31_14-00-00_5min", scans=1, scan_count=None):
 
 
 def _empty_listing() -> dict:
-    """What /api/history says with nothing recorded: three empty lists and
+    """What /api/history says with nothing recorded: four empty lists and
     the scans folder, spelled as the page shows it (absolute here - the
     test's XDG_DATA_HOME is outside $HOME, so no `~`; on Windows the full
     native path with a trailing backslash, glimta/core/dirs.py)."""
     shown = f"{scans_root()}/" if sys.platform != "win32" else f"{scans_root()}\\"
-    return {"sessions": [], "manual": [], "imported": [], "saved_to": shown}
+    return {"sessions": [], "manual": [], "imported": [], "packages": [], "saved_to": shown}
 
 
 def test_history_is_empty_with_no_recordings(client):
@@ -234,11 +236,11 @@ def test_a_view_only_upload_is_not_listed(client):
     assert client.get("/api/history").json() == _empty_listing()
 
 
-def test_csv_import_is_rejected_with_the_reason(client):
+def test_a_file_that_is_no_json_is_rejected(client):
     r = client.post("/api/history/import", content=b"ssid,bssid\nbvj,04:d9:f5:a5:cb:88")
     assert r.status_code == 400
-    reason = r.json()["reason"].lower()
-    assert "json" in reason and "csv" in reason
+    assert r.json() == {"error": "That file could not be opened as a scan.",
+                        "reason": "not a Glimta scan file or package; a CSV file cannot be opened"}
 
 
 def test_anon_json_import_is_rejected_as_anonymised(client):
@@ -404,7 +406,7 @@ def test_history_route_carries_manual_and_imported(client):
     ref = client.post("/api/history/import", content=_good_bytes()).json()["ref"]
 
     body = client.get("/api/history").json()
-    assert set(body) == {"sessions", "manual", "imported", "saved_to"}
+    assert set(body) == {"sessions", "manual", "imported", "packages", "saved_to"}
     assert len(body["manual"]) == 1
     assert len(body["imported"]) == 1
     assert body["imported"][0]["ref"] == ref
@@ -453,3 +455,198 @@ def test_a_chunked_body_is_counted_while_it_is_read(client, monkeypatch):
 def test_the_import_limit_is_twenty_megabytes():
     from glimta.web.app import IMPORT_MAX_BYTES
     assert IMPORT_MAX_BYTES == 20 * 1024 * 1024
+
+
+# --- how much a scan file may hold ----------------------------------------
+
+
+def _file(networks: int = 1, **fields) -> dict:
+    """A scan file; each field goes to the record or to its last network."""
+    data = _result().to_record()
+    data["networks"] = [{**data["networks"][0], "bssid": "02:00:00:00:%02x:%02x" % divmod(i, 256)}
+                        for i in range(networks)]
+    for name, value in fields.items():
+        (data if name in ("scanned_at", "interface", "source") else data["networks"][-1])[name] = value
+    return data
+
+
+def _import(client, data, mode="import"):
+    return client.post(f"/api/history/import?mode={mode}", content=json.dumps(data))
+
+
+TOO_MUCH = [
+    dict(networks=5001), dict(scanned_at="2" * 65), dict(interface="x" * 257), dict(source="x" * 257),
+    dict(ssid="x" * 257), dict(vendor="x" * 257), dict(security="x" * 257), dict(group_cipher="x" * 257),
+    dict(akm_suites=["SAE", "x" * 257]), dict(generation_basis={"ie": "x" * 257, "ignored": None}),
+    dict(networks=3, ssid="x" * 2_000_000),
+]
+AT_THE_BOUND = [
+    dict(networks=5000), dict(scanned_at="2026-08-31T12:00:00+00:00".ljust(64)), dict(interface="x" * 256),
+    dict(ssid="\u00fc" * 256), dict(vendor="x" * 256), dict(akm_suites=["x" * 256] * 3),
+]
+
+
+@pytest.mark.parametrize("fields", TOO_MUCH, ids=lambda f: "-".join(f))
+def test_a_file_that_holds_more_than_a_scan_can_is_not_stored(client, fields):
+    """Whatever the field: the file would be stored as it came."""
+    _is_refused(client, fields, "import")
+
+
+@pytest.mark.parametrize("fields", [f for f in TOO_MUCH if f.get("networks") == 5001 or "scanned_at" in f],
+                         ids=lambda f: "-".join(f))
+def test_too_many_networks_or_a_required_text_too_long_is_refused_when_only_looked_at(client, fields):
+    _is_refused(client, fields, "view")
+
+
+def _is_refused(client, fields, mode):
+    answer = _import(client, _file(**fields), mode)
+    assert answer.status_code == 400
+    assert answer.json() == {"error": "That file could not be opened as a scan.", "reason": None}
+    assert client.get("/api/history").json()["imported"] == []
+
+
+LONG = "x" * 2_000_000
+
+
+@pytest.mark.parametrize("field, value, unknown", [
+    ("interface", LONG, None), ("source", LONG, None), ("ssid", LONG, None), ("security", LONG, None),
+    ("band", LONG, None), ("group_cipher", LONG, "absent"), ("akm_suites", ["SAE", LONG], "absent"), ("vendor", LONG, None),
+    ("generation_basis", {"ie": LONG, "ignored": None}, {"ie": None, "ignored": None}),
+    ("vendor_basis", LONG, "unknown"),
+    # of no use here at any length: not shown, and nothing of it is held
+    ("country", LONG, "absent"), ("not_applicable_fields", ["mfp", LONG], "absent"), ("ssid_hex", LONG, "absent")])
+def test_an_optional_text_too_long_is_unknown_in_a_file_that_is_only_looked_at(client, field, value, unknown):
+    data = _file(networks=2, **{field: value})
+    if field == "not_applicable_fields":
+        data["networks"][-1].pop("mfp", None)
+    answer = _import(client, data, "view")
+    assert answer.status_code == 200, answer.text
+    ref = answer.json()["ref"]
+    held, _until = client.app.state.uploads._items[ref.partition(":")[2]]
+    opened = client.get("/api/history/scan", params={"ref": ref})
+    assert opened.status_code == 200 and len(opened.content) < 20_000 and len(held) < 20_000
+    scan = opened.json()["scan"]
+    (changed,) = [n for n in scan["networks"] if n["bssid"] == data["networks"][-1]["bssid"]]
+    holder = scan if field in ("interface", "source") else changed
+    if unknown == "absent":
+        assert LONG[:300] not in opened.text and (field == "not_applicable_fields" or field not in changed)
+    else:
+        assert holder[field] == unknown
+    # The other network, and every other field, is as it was in a file without the long text.
+    plain = _import(client, _file(networks=2), "view").json()["ref"]
+    before = client.get("/api/history/scan", params={"ref": plain}).json()["scan"]
+    assert [n for n in scan["networks"] if n is not changed] == [
+        n for n in before["networks"] if n["bssid"] != changed["bssid"]]
+    assert scan["scanned_at"] == before["scanned_at"]
+    assert client.get("/api/history").json()["imported"] == []
+
+
+def test_a_long_text_that_is_unknown_contradicts_no_list(client):
+    """As a value of a wrong type does not: what is unknown is no value."""
+    data = _file(networks=2, vendor=LONG, not_applicable_fields=["vendor"])
+    assert _import(client, data, "view").status_code == 200
+    assert _import(client, _file(networks=2, vendor="x", not_applicable_fields=["vendor"]), "view").status_code == 400
+
+
+def test_a_file_that_fits_is_held_and_stored_as_it_came(client):
+    raw = json.dumps(_file(networks=2), indent=3).encode()
+    ref = client.post("/api/history/import?mode=view", content=raw).json()["ref"]
+    assert client.app.state.uploads._items[ref.partition(":")[2]][0] == raw
+    stored = client.post("/api/history/import", content=raw).json()["ref"].partition(":")[2]
+    assert (scans_root() / IMPORTED_DIRNAME / stored).read_bytes() == raw
+
+
+@pytest.mark.parametrize("fields", AT_THE_BOUND, ids=lambda f: "-".join(f))
+def test_a_file_at_the_bound_is_imported(client, fields):
+    assert _import(client, _file(**fields)).status_code == 200
+
+
+@pytest.mark.parametrize("fields", [dict(networks=5001), dict(scanned_at="2" * 65), dict(vendor="x" * 257)],
+                         ids=lambda f: "-".join(f))
+def test_a_stored_record_opens_whatever_it_holds(client, fields):
+    """The bounds are the import's; what is stored already is not concerned."""
+    imported = scans_root() / IMPORTED_DIRNAME
+    imported.mkdir(parents=True)
+    (imported / "2026-08-31_12-00-00.json").write_text(json.dumps(_file(**fields)), encoding="utf-8")
+    (listed,) = client.get("/api/history").json()["imported"]
+    assert not listed["broken"]
+    assert client.get("/api/history/scan", params={"ref": listed["ref"]}).status_code == 200
+
+
+def _scan_files_of_the_tree() -> dict:
+    """The scan records of the sample files, by name; one file holds several."""
+    root = Path(__file__).resolve().parents[1]
+    found = {}
+    for path in (root / "fixtures").glob("*.json"):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for number, record in enumerate([data, *data.get("scans", [])]):
+            if isinstance(record, dict) and {"networks", "scanned_at"} <= record.keys():
+                found[f"{path.name}-{number}"] = record
+    return found
+
+
+def test_the_products_own_records_and_the_sample_files_are_all_imported(client):
+    from fixture_files import FIXTURES
+
+    records = _scan_files_of_the_tree()
+    assert len(records) == 4
+    scans = {"mock": MockScanner()}
+    scans.update({path.name: MockScanner(scan_fixture=path) for path in FIXTURES.glob("*scan*.txt")})
+    for name, scanner in scans.items():
+        result = scanner.scan()
+        records[name], records[f"{name} (json download)"] = result.to_record(), json.loads(scan_to_json(result.to_record()))
+    assert len(records) > 20
+    refused = {name: answer.text for name, record in records.items()
+               if (answer := _import(client, record, "view")).status_code != 200}
+    assert refused == {}
+
+
+# --- a file whose text cannot be used ---------------------------------
+
+
+def _with_half_a_pair(field: str) -> bytes:
+    """A complete scan file in which one text holds half of a surrogate
+    pair: valid JSON, but no text that can be written as UTF-8."""
+    data = _result().to_dict()
+    mark = "HALF" + "PAIR"
+    if field == "ssid":
+        data["networks"][0]["ssid"] = mark
+    else:
+        data[field] = mark
+    return json.dumps(data).replace(mark, "\\ud8" + "00").encode()
+
+
+def _nested_file() -> bytes:
+    data = _result().to_dict()
+    data["networks"][0]["ssid"] = "DEEP"
+    return json.dumps(data).replace('"DEEP"', "[" * 900 + "]" * 900).encode()
+
+
+UNUSABLE = [_with_half_a_pair("ssid"), _with_half_a_pair("scanned_at"), _with_half_a_pair("source"),
+            _nested_file(), b"[" * 100_000]
+
+
+@pytest.mark.parametrize("payload", UNUSABLE, ids=["ssid", "scanned_at", "source", "nested", "open"])
+@pytest.mark.parametrize("mode", ["import", "view"])
+def test_import_refuses_a_file_whose_text_cannot_be_used(client, payload, mode):
+    answer = client.post(f"/api/history/import?mode={mode}", content=payload)
+    assert answer.status_code == 400
+    assert answer.json()["error"] == client.post("/api/history/import", content=b"{bad").json()["error"]
+    assert client.get("/api/history").json()["imported"] == []
+
+
+@pytest.mark.parametrize("payload", UNUSABLE, ids=["ssid", "scanned_at", "source", "nested", "open"])
+def test_a_stored_record_that_cannot_be_used_is_listed_as_broken(client, payload):
+    imported = scans_root() / IMPORTED_DIRNAME
+    imported.mkdir(parents=True)
+    (imported / "bad.json").write_bytes(payload)
+    (imported / "good.json").write_text(json.dumps(_result().to_dict()), encoding="utf-8")
+    listing = client.get("/api/history")
+    assert listing.status_code == 200
+    good, bad = listing.json()["imported"]
+    assert (good["filename"], good["broken"]) == ("good.json", False)
+    assert bad == {"ref": "imported:bad.json", "filename": "bad.json", "broken": True, "code": "record_not_json"}
+    opened = client.get("/api/history/scan", params={"ref": "imported:bad.json"})
+    assert opened.status_code == 400
+    assert opened.json()["error"] == "That file is not a readable scan record."
+    assert client.get("/api/history/scan", params={"ref": "imported:good.json"}).status_code == 200

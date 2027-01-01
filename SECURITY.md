@@ -7,9 +7,10 @@ ordinary user.
 
 Where NetworkManager manages the WiFi card, a scan does not use the helpers at
 all: Glimta asks NetworkManager for the scan over D-Bus (with `busctl`, and with
-interactive authorisation turned off) and reads the result with an unprivileged
-`iw`. Nothing on that path runs as root. The two helpers and their polkit
-actions are unchanged:
+interactive authorisation turned off) and reads the results from the kernel
+without privilege, or with an unprivileged `iw` where that is not possible.
+Nothing on that path runs as root. The two helpers and their polkit actions are
+unchanged:
 
 - `net.glimta.scan` authorises `/usr/libexec/glimta-scan-helper`, which runs
   the scan itself.
@@ -24,7 +25,7 @@ A vulnerability in either path is worth reporting even if it looks minor.
 ## Supported versions
 
 One: the most recent release. This is a young project with a single maintainer,
-and there are no maintenance branches to backport to - a fix ships in the next
+and the 0.1 maintenance branch ended with 0.1.5 - a fix ships in the next
 release rather than in an update to an older one.
 
 ## Reporting a vulnerability
@@ -55,7 +56,7 @@ Credit is given in the advisory unless you ask otherwise.
 
 ## Scope notes
 
-Two design decisions are worth knowing before reporting:
+Three design decisions are worth knowing before reporting:
 
 - **Each helper is a separate file at a fixed path.** Each polkit action
   authorises its own helper in `/usr/libexec` and nothing else. The console
@@ -73,3 +74,14 @@ Two design decisions are worth knowing before reporting:
   `pkexec` refuses on purpose - it is not owned by root and is writable by the
   user. Reports about the development path are still welcome, but that
   difference is intentional.
+
+- **The local server trusts this computer.** Glimta's page is served on the
+  loopback address, and the server does not ask who is calling: any process on
+  the same machine can use the page and its API, whichever account it runs
+  under. Requests a web browser sends from another website are refused. On a
+  computer that several people are logged in to, another account can therefore,
+  while Glimta runs, see the networks around you and your recordings, start and
+  delete measurements, and use the AI analysis and the licence of this
+  installation. Do not leave Glimta running on such a computer. Started with
+  `--host`, it lets other devices that reach the address look and measure, but
+  not delete, and not use the licence or the AI analysis.

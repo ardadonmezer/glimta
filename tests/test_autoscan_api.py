@@ -118,7 +118,7 @@ def test_on_windows_saved_to_spells_documents_in_full_even_under_home(make_app, 
 
 @pytest.mark.linux_only(reason="the XDG data home and its ~ spelling: Windows reads no XDG variable "
                                 "and shows the full path (glimta/core/dirs.py)")
-def test_saved_to_without_xdg_data_home_is_the_spec_default(make_app, monkeypatch, fake_home):
+def test_saved_to_without_xdg_data_home_is_the_spec_default(make_app, monkeypatch, fake_home, default_places_allowed):
     monkeypatch.delenv("XDG_DATA_HOME")
     with TestClient(make_app()) as client:
         assert client.get("/api/autoscan").json()["saved_to"] == "~/.local/share/glimta/scans/"

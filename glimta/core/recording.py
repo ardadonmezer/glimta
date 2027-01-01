@@ -29,6 +29,7 @@ from glimta.core.inplace import put_in_place
 from glimta.core.models import ScanResult
 from glimta.core.record_codes import load_meta
 from glimta.core.run_state import displayed_status as _displayed_status
+from glimta.core.securefile import create, make_dir, write_tmp
 
 #: The recording formats a user may select. No anon-csv: anonymisation is for
 #: sharing, CSV is for a user's own analysis of their own data, and the two do
@@ -91,7 +92,7 @@ def create_session_dir(
     counter = 2
     while True:
         try:
-            candidate.mkdir(parents=True, exist_ok=False)
+            make_dir(candidate, exist_ok=False)
             return candidate
         except FileExistsError:
             candidate = base.with_name(f"{base.name}-{counter}")
@@ -122,7 +123,7 @@ def _write_formats(
     marker goes BEFORE the extension so an anon file still opens as JSON in
     anything that keys off the suffix.
     """
-    unknown = [fmt for fmt in formats if fmt not in FORMATS]
+    unknown = [asked for asked in formats if asked not in FORMATS]
     if unknown:
         raise ValueError(f"unknown recording format(s): {unknown}")
 
@@ -182,7 +183,7 @@ def write_manual_scan(
     of surface as a session directory name; the file contents stay UTC.
     """
     manual_dir = (root or scans_root()) / MANUAL_DIRNAME
-    manual_dir.mkdir(parents=True, exist_ok=True)
+    make_dir(manual_dir)
     stem = f"{when_local:%Y-%m-%d_%H-%M-%S}"
     return _write_formats(manual_dir, stem, result, formats)
 
@@ -198,14 +199,14 @@ def write_imported_scan(
     rare same-second collision. Returns the path written.
     """
     imported_dir = (root or scans_root()) / IMPORTED_DIRNAME
-    imported_dir.mkdir(parents=True, exist_ok=True)
+    make_dir(imported_dir)
     base = imported_dir / f"{when_local:%Y-%m-%d_%H-%M-%S}.json"
     target = base
     counter = 2
     while target.exists():
         target = base.with_name(f"{base.stem}-{counter}.json")
         counter += 1
-    target.write_bytes(raw)
+    create(target, raw)
     return target
 
 
@@ -242,13 +243,12 @@ def atomic_write_text(path: Path, text: str) -> Path:
     truncated scan_NN.json read as a broken record, which is honest but
     avoidable)."""
     path = Path(path)
-    tmp = path.with_name(path.name + ".tmp")
-    # newline="\n": the text is written as it is, on every platform. Text
-    # mode on Windows would turn each "\n" into "\r\n" - a JSON record would
-    # differ from the one Linux writes, and a CSV, whose rows already end in
-    # "\r\n" (glimta.core.export._LINE_ENDING), would get "\r\r\n".
-    tmp.write_text(text, encoding="utf-8", newline="\n")
-    put_in_place(tmp, path)
+    # The bytes are the text as it is, on every platform (securefile writes in
+    # binary mode). Text mode on Windows would turn each "\n" into "\r\n" - a
+    # JSON record would differ from the one Linux writes, and a CSV, whose rows
+    # already end in "\r\n" (glimta.core.export._LINE_ENDING), would get
+    # "\r\r\n".
+    put_in_place(write_tmp(path, text), path)
     return path
 
 #: Most turns an auto-scan session runs before it stops itself. This counts
@@ -282,18 +282,31 @@ class BrokenSessionMeta(Exception):
         return f"BrokenSessionMeta(session_dir={self.session_dir!r}, reason={self.reason!r})"
 
 
+#: Why a turn gave no scan, as a code: the two of the runners' codes
+#: (glimta.web.run_errors.RUN_ERROR_CODES) that skip a turn. Every other one
+#: ends the session.
+SKIP_CODES = ("scan_failed", "scan_in_progress")
+
+
 @dataclass
 class SkippedTurn:
     """A turn the scheduler could not record: when, and why.
 
     No scan file is written for it and it does not advance ``scan_count``; it
     exists here so the session timeline stays complete.
+
+    ``reason`` is a sentence, for a person; ``code`` is one of SKIP_CODES, for
+    a program. None: not known - a record from before the code was stored, or
+    a value outside the list, which is neither written nor read. It is never
+    worked out from the sentence. The key is left out then, so such a record
+    is written as it always was.
     """
 
     turn: int
     at_utc: str
     reason: str
     exit_code: int | None = None
+    code: str | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -301,12 +314,16 @@ class SkippedTurn:
             "at_utc": self.at_utc,
             "reason": self.reason,
             "exit_code": self.exit_code,
+            **({"code": self.code} if self.code in SKIP_CODES else {}),
         }
 
     @classmethod
     def from_dict(cls, data: dict) -> "SkippedTurn":
         known = {f.name for f in fields(cls)}
-        return cls(**{key: value for key, value in data.items() if key in known})
+        read = {key: value for key, value in data.items() if key in known}
+        if read.get("code") not in SKIP_CODES:
+            read["code"] = None
+        return cls(**read)
 
 
 @dataclass
@@ -375,10 +392,7 @@ def write_session_meta(session_dir: Path, meta: SessionMeta) -> Path:
     listing was meant to make failures visible.
     """
     target = session_dir / SESSION_META_NAME
-    tmp = session_dir / (SESSION_META_NAME + ".tmp")
-    tmp.write_text(json.dumps(without_card_names(meta.to_dict()), **_JSON_DUMP) + "\n",
-                   encoding="utf-8", newline="\n")
-    put_in_place(tmp, target)
+    put_in_place(write_tmp(target, json.dumps(without_card_names(meta.to_dict()), **_JSON_DUMP) + "\n"), target)
     wrote(target, meta.interface)
     return target
 

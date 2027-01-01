@@ -655,19 +655,21 @@ def test_a_file_that_is_not_a_json_object_is_not_a_language(tmp_path, monkeypatc
     """A damaged de.json must not turn a German system into a page tagged
     "de" that says everything in English. The file is not
     listed, resolve() never picks it, load() reads it as empty, and one
-    warning names it - no locale key, since the sentence is for whoever
-    broke the file, not for a user."""
+    warning each says so, naming a language's own file only - no locale key,
+    since the sentence is for whoever broke the file, not for a user."""
     (tmp_path / "en.json").write_text('{"link.not_connected": "Not connected."}', encoding="utf-8")
     (tmp_path / "de.json").write_text('{"k": "v"}', encoding="utf-8")
     (tmp_path / "broken.json").write_text("{not json", encoding="utf-8")
     (tmp_path / "list.json").write_text("[]", encoding="utf-8")
+    (tmp_path / "sv.json").write_text("[]", encoding="utf-8")
     monkeypatch.setattr(i18n, "LOCALES_DIR", tmp_path)
     monkeypatch.delenv("LC_ALL", raising=False)
     monkeypatch.delenv("LC_MESSAGES", raising=False)
 
     with caplog.at_level("WARNING", logger="glimta.i18n"):
         assert i18n.available() == ["de", "en"]
-    assert "broken.json" in caplog.text and "list.json" in caplog.text
+    said = [record.getMessage().rpartition(": ")[2] for record in caplog.records]
+    assert said == ["(name left out)", "(name left out)", "sv.json"]
     assert i18n.resolve("broken") == "en"
     assert i18n.resolve("list") == "en"
     monkeypatch.setenv("LANG", "broken")
@@ -1015,6 +1017,19 @@ def literal_keys() -> set[str]:
     return found
 
 
+#: Shown by the Windows package's own window, which reads these files: no code
+#: here asks for them, so no search of this source finds them. {path} is filled
+#: there, at run time.
+WINDOWS_WINDOW_KEYS = frozenset({
+    "notify.window_start_failed", "notify.window_already_running", "notify.window_no_webview2",
+    "notify.window_not_ready", "notify.window_folder",
+    # Its page before the system's own question about location access.
+    "windows.location_title", "windows.location_why", "windows.location_next", "windows.location_continue",
+    "windows.location_waiting", "windows.location_off", "windows.location_off_title", "windows.location_settings",
+    "windows.location_skip",
+})
+
+
 def computed_keys() -> set[str]:
     """The families built from a code-side tuple: column order is code, the
     labels are translation."""
@@ -1060,6 +1075,11 @@ def computed_keys() -> set[str]:
     # The licence messages: the web layer names the key for each failure or
     # status (glimta.web.license_api), the page looks it up.
     from glimta.web.license_api import LICENSE_MESSAGE_KEYS
+    # Why a record has no package: the route looks the key up by the code.
+    from glimta.web.app import _OPEN_PACKAGE_REFUSALS, _SESSION_PACKAGE_REFUSALS, _SNAPSHOT_PACKAGE_REFUSALS
+
+    keys |= {*_SESSION_PACKAGE_REFUSALS.values(), *_SNAPSHOT_PACKAGE_REFUSALS.values(),
+             *_OPEN_PACKAGE_REFUSALS.values()}
 
     keys |= set(LICENSE_MESSAGE_KEYS)
     # The import refusals: ImportRejected names the key at the
@@ -1128,8 +1148,23 @@ def test_every_key_the_code_asks_for_exists():
 def test_every_key_in_the_file_is_used():
     """Otherwise the file accumulates text nobody shows, and translators spend
     their time on it."""
-    unused = sorted(set(EN) - (literal_keys() | computed_keys()))
+    unused = sorted(set(EN) - (literal_keys() | computed_keys() | WINDOWS_WINDOW_KEYS))
     assert not unused, f"in en.json but never looked up: {unused}"
+
+
+def test_the_windows_packages_own_sentences_are_there_and_nothing_here_says_them():
+    """Each is an exception to the test above only while it is true: in every
+    language, with its {path}, and named by no code of this repository."""
+    for lang in i18n.available():
+        messages = i18n.load(lang)
+        for key in WINDOWS_WINDOW_KEYS:
+            wanted = {"path"} if key in ("notify.window_start_failed", "notify.window_folder") else set()
+            assert _placeholders(messages[key]) == wanted, (lang, key)
+        # The sentence names the button by the word that is on it.
+        assert re.search(rf"\b{re.escape(messages['windows.location_continue'])}\b", messages["windows.location_next"]), lang
+    for path in [*PACKAGE.rglob("*.py"), *PACKAGE.rglob("*.html")]:
+        source = path.read_text(encoding="utf-8")
+        assert "notify.window_" not in source and "windows.location_" not in source, path
 
 
 def test_every_centre_source_the_parser_produces_has_a_name():
@@ -1556,7 +1591,10 @@ _PLURAL_BY_CONCAT = re.compile(r"\{\w+\} %s(%s)\b" % (_ONE_WORD, _PLURALS))
 
 #: "up to {max} scans": {max} is the session cap (recording.PLANNED_MAX, 24),
 #: a constant that is never 1, so the plural is the only form it ever needs.
-_PLURAL_BY_CONSTANT = {"web.autoscan_explainer"}
+#: "of {total} scans": a package none of whose scans could be read is refused
+#: with another sentence, so where one was left out there are two or more.
+#: "of {total} records": the same of a package none of whose records could be.
+_PLURAL_BY_CONSTANT = {"web.autoscan_explainer", "web.package_scans_left_out", "web.package_records_left_out"}
 
 
 _SINGULAR_AFTER_NUMBER = re.compile(r"\{(\w+)\} %s(%s)\b" % (_ONE_WORD, _SINGULARS))

@@ -38,10 +38,46 @@ def test_a_link_the_scan_did_not_list_is_left_out():
     assert bssids(members_of(scan()[1:], link())) == list(BSSIDS[1:])
 
 
-def test_a_bssid_listed_twice_is_one_member_the_first():
+def test_a_link_listed_twice_is_one_member_only_where_a_record_is_marked():
     twice = [*scan(), replace(scan()[0], signal_dbm=-40.0)]
     found = members_of(twice, link())
     assert bssids(found) == list(BSSIDS) and found[0] is twice[0]
+    unmarked = [replace(n, associated=None) for n in twice]
+    assert bssids(members_of(unmarked, link())) == list(BSSIDS[1:])
+
+
+@pytest.mark.parametrize("mark", [False, None])
+def test_of_a_bssid_listed_twice_the_marked_record_is_the_member(mark):
+    """The same address under another name and on another channel."""
+    other = network(PLAIN, 2412, -40.0, ssid="example-2", associated=mark)
+    marked = network(PLAIN, 5180, -60.0, associated=True)
+    again = replace(marked, signal_dbm=-50.0)
+    for networks in ([other, marked], [marked, other], [other, marked, again]):
+        found = members_of(networks, plain_link())
+        assert len(found) == 1 and found[0] is marked
+        assert find_subject(networks, plain_link()).bss is marked
+
+
+@pytest.mark.parametrize("mark", [False, None])
+@pytest.mark.parametrize("ssid", ["example-1", None])
+def test_of_a_bssid_listed_twice_with_no_mark_the_access_point_is_not_known(mark, ssid):
+    """Neither the stronger record nor the first one: the rules answer as they
+    do for a connection over several links."""
+    here = network(PLAIN, 5180, -60.0, ssid=ssid, associated=mark)
+    other = network(PLAIN, 2412, -40.0, ssid="example-2", associated=mark)
+    connection = plain_link(ssid=ssid)
+    for networks in ([other, here], [here, other]):
+        assert members_of(networks, connection) == []
+        found = evaluate_scan(networks, connection)
+        s = find_subject(networks, connection)
+        assert (s.bss, s.bssid, s.band, s.connected, s.link_unknown) == (None, None, None, True, True)
+        reasons = {rule: (found.results[rule].status, found.results[rule].reason) for rule in LINK_UNKNOWN_RULES}
+        if ssid is not None:
+            assert reasons == dict.fromkeys(LINK_UNKNOWN_RULES, ("unknown", "connected_link_unknown"))
+        assert "no_connected_bss" not in {r.reason for r in found.results.values()}
+        assert found.results["plan.channel_24"].value["subject_channel"] is None
+    for one in ([here], [replace(here, associated=True)], [other, replace(here, associated=True)]):
+        assert find_subject(one, connection).bssid == PLAIN
 
 
 def test_the_links_come_before_the_address_of_the_whole():

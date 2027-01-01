@@ -30,6 +30,7 @@ from __future__ import annotations
 import logging
 from typing import Callable, Iterable
 
+from glimta.core.logline import failure
 from glimta.core.models.phy import PhyBands
 from glimta.core.models.vocabulary import RADIO_OFF_HARD, RADIO_OFF_SOFT, RADIO_STATES, RADIO_UNKNOWN
 
@@ -81,6 +82,8 @@ BLOCKED_BY_REASONS: dict[str, str] = {
     "location_off": "location_off",
 }
 BLOCKED_BY_DEFAULT = "permission_insufficient"
+#: Every new_measurement reason a block on the route can give.
+BLOCKED_REASONS = frozenset({*BLOCKED_BY_REASONS.values(), BLOCKED_BY_DEFAULT})
 
 
 class UnknownCard(ValueError):
@@ -125,14 +128,31 @@ def _past_scan(available: bool, reason: str | None) -> dict:
     return {**_tool(available, reason), "supports": list(PAST_SCAN_SUPPORTS)}
 
 
-def failed_capabilities() -> dict:
-    """The minimal object: nothing could be described, nothing is offered."""
+def _reason(*, blocked_by: str | None, otherwise: str | None) -> str | None:
+    """The table's word for a blocked_by - the one place that reads the value."""
+    return BLOCKED_BY_REASONS.get(blocked_by, otherwise)
+
+
+def known_block(*, blocked_by: str | None) -> str | None:
+    """The reason of a block that has a row in the table; None for any other
+    value, "needs_root" included. For a read that failed: a known block keeps
+    the connection from being read as well, any other explains no failure."""
+    return _reason(blocked_by=blocked_by, otherwise=None)
+
+
+def failed_capabilities(blocked_by: str | None = None) -> dict:
+    """The minimal object: nothing could be described, nothing is offered.
+
+    `blocked_by` is ScanRoute.blocked_by where the route was asked after the
+    failure: a code with a row in BLOCKED_BY_REASONS is why a new measurement
+    cannot be made - the same block can keep the cards from being listed. Any
+    other value, "needs_root" included, explains no such failure."""
     return {
         "capability_version": CAPABILITY_VERSION,
         "adapters": [],
         "tools": {
             "new_measurement": {
-                **_tool(False, "failed"),
+                **_tool(False, _reason(blocked_by=blocked_by, otherwise="failed")),
                 "retry_after_s": None,
                 "needs_authorisation": None,
                 "series": False,
@@ -169,8 +189,8 @@ def build_capabilities(
             authorised=authorised, blocked_by=blocked_by,
             activity=activity, has_records=has_records,
         )
-    except Exception:  # noqa: BLE001 - the docstring's promise
-        log.warning("capability object could not be built", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - the docstring's promise
+        log.warning("capability object could not be built: %s", failure(exc))
         return failed_capabilities()
 
 
@@ -197,7 +217,7 @@ def _build(*, interfaces, scan_interface, card_bands, radio, authorised, blocked
         reason = "no_adapter"
     elif scan_interface in radios and radios[scan_interface] in off:
         reason = "wifi_off"
-    elif scan_interface not in radios and all(state in off for state in radios.values()):
+    elif scan_interface not in radios and all(its_state in off for its_state in radios.values()):
         # No card picked for scanning yet: off only if every card is.
         reason = "wifi_off"
     elif activity is not None:
@@ -206,7 +226,7 @@ def _build(*, interfaces, scan_interface, card_bands, radio, authorised, blocked
         # The probed route says a scan cannot happen until something
         # outside the application is fixed; which reason that is, is the
         # table's to say.
-        reason = BLOCKED_BY_REASONS.get(blocked_by, BLOCKED_BY_DEFAULT)
+        reason = _reason(blocked_by=blocked_by, otherwise=BLOCKED_BY_DEFAULT)
     else:
         reason = None
     available = reason is None

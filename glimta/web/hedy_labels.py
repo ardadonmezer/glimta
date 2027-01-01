@@ -146,8 +146,8 @@ def nameless_labels(turns: list, mapping: Mapping, hidden_label: str, unnamed_la
             if isinstance(token, str) and isinstance(flag, bool):
                 stated.setdefault(token, flag)
         hidden.update(stated)
-    return {token: hidden_label if name_state(None, hidden.get(token, True)) == HIDDEN else unnamed_label
-            for token, ssid in mapping.ssids.items() if ssid is None}
+    return {one_token: hidden_label if name_state(None, hidden.get(one_token, True)) == HIDDEN else unnamed_label
+            for one_token, ssid in mapping.ssids.items() if ssid is None}
 
 
 def ap_label(bssid: str, info: dict | None, mapping: Mapping, nameless: dict[str, str]) -> str:

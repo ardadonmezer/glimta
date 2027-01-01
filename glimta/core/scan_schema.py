@@ -176,12 +176,12 @@ def _basis_or_none(value: object) -> bool:
 _BSSID = re.compile(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}")
 
 
-def _bssid(value: object) -> bool:
+def is_bssid(value: object) -> bool:
     return isinstance(value, str) and _BSSID.fullmatch(value) is not None
 
 
 def _bssid_or_none(value: object) -> bool:
-    return value is None or _bssid(value)
+    return value is None or is_bssid(value)
 
 
 def _non_negative_number(value: object) -> bool:
@@ -214,7 +214,7 @@ _TOP_OPTIONAL = {
 }
 _NETWORK_REQUIRED = {
     3: {
-        "bssid": _bssid,
+        "bssid": is_bssid,
     },
 }
 _NETWORK_OPTIONAL = {
@@ -457,10 +457,10 @@ def _contradictions(data: dict, has_value=_written) -> list[Contradiction]:
                for index, network in enumerate(networks if isinstance(networks, list) else [])
                if isinstance(network, dict)]
     found = [
-        Contradiction(NOT_APPLICABLE_KEY, name, where, where)
+        Contradiction(NOT_APPLICABLE_KEY, claimed, where, where)
         for where, network in indexed
-        for name in _claimed(network, NOT_APPLICABLE_KEY)
-        if name in _NETWORK_FIELDS and has_value(network, name)
+        for claimed in _claimed(network, NOT_APPLICABLE_KEY)
+        if claimed in _NETWORK_FIELDS and has_value(network, claimed)
     ]
     for key in (NOT_APPLICABLE_KEY, NOT_AVAILABLE_KEY):
         for name in _claimed(data, key):
@@ -481,8 +481,8 @@ def _believe(record: dict) -> None:
     of all networks at once; and a network that has the key, with null too,
     sent the element. A list that is left empty goes."""
     networks = record["networks"]
-    multi_link_heard = any("mld_address" in network for network in networks)
-    anywhere = {name for name in MLD_FIELDS if any(name in network for network in networks)}
+    multi_link_heard = any("mld_address" in one_network for one_network in networks)
+    anywhere = {name for name in MLD_FIELDS if any(name in one_network for one_network in networks)}
     for network in networks:
         _keep(network, NOT_APPLICABLE_KEY, _NETWORK_FIELDS - {
             name for name in MLD_FIELDS if not multi_link_heard or name in network})
@@ -509,6 +509,16 @@ def _field_problems(data: dict) -> list[str]:
     ]
 
 
+def _make_unknown(read: dict, key: str, network: dict) -> None:
+    """Leave of a field of `read`, a copy of `network`, that it is unknown."""
+    if key == "mlo_link_id" and is_bssid(network.get("mld_address")):
+        read[key] = None
+    elif key in _ABSENT_WHEN_UNKNOWN or key in _ABSENT_WHEN_UNREADABLE:
+        del read[key]
+    else:
+        read[key] = None
+
+
 def _understood(network: dict) -> dict:
     """A copy of a stored network in which every value that cannot be
     understood - of the wrong type, outside its closed set, a number out of
@@ -518,12 +528,7 @@ def _understood(network: dict) -> dict:
     read["bssid"] = read["bssid"].lower()
     for key, ok in _NETWORK_OPTIONAL[CURRENT_SCHEMA].items():
         if key in read and not (ok(read[key]) and _known(key, read[key])):
-            if key == "mlo_link_id" and _bssid(network.get("mld_address")):
-                read[key] = None
-            elif key in _ABSENT_WHEN_UNKNOWN or key in _ABSENT_WHEN_UNREADABLE:
-                del read[key]
-            else:
-                read[key] = None
+            _make_unknown(read, key, network)
     if "ssid_hex" in read and (read.get("hidden") is True or read.get("ssid") is not None):
         # The octets belong to a network that is not hidden and has no other
         # name. A hidden one has none; of two names neither is believed.
@@ -545,6 +550,94 @@ def _understood(network: dict) -> dict:
         # A basis is how a name was found: without a name there is none.
         read["vendor_basis"] = BASIS_UNKNOWN
     return read
+
+
+# --- how much an imported file may hold --------------------------------------
+#
+# Asked of a file at import only. A record that is stored already is read
+# whatever its size: read_record knows nothing of this.
+
+#: The most networks an imported scan may list; a crowded place has some
+#: hundreds.
+IMPORT_MAX_NETWORKS = 5000
+#: The longest text, in characters, of a field that is not named below: a
+#: card, a source, a network's name, a maker's name, a code.
+IMPORT_MAX_TEXT = 256
+#: The fields with a shorter bound of their own.
+_IMPORT_MAX_TEXT = {"scanned_at": 64}
+
+
+def _texts(value: object):
+    """The texts a field's value holds: itself, or those in a list or an
+    object, one level down."""
+    held = value.values() if isinstance(value, dict) else value if isinstance(value, list) else (value,)
+    return (text for text in held if isinstance(text, str))
+
+
+def _text_fits(name: str, value: object) -> bool:
+    return all(len(text) <= _IMPORT_MAX_TEXT.get(name, IMPORT_MAX_TEXT) for text in _texts(value))
+
+
+def _texts_fit(holder: dict, names: frozenset) -> bool:
+    return all(_text_fits(name, holder[name]) for name in names & holder.keys())
+
+
+def _shortened(holder: dict, names: frozenset, optional) -> dict:
+    """A copy of a record or a network without the texts beyond their bound:
+    an optional field is unknown, the way one of a wrong type is, and of a
+    field this build does not read nothing is left. In the two lists of names
+    and in generation_basis only the text itself goes: it is no name of a
+    field, and no word of a closed set. A required field stays."""
+    read = dict(holder)
+    for name in names & holder.keys():
+        value = holder[name]
+        if _text_fits(name, value):
+            continue
+        if name in (NOT_APPLICABLE_KEY, NOT_AVAILABLE_KEY) and isinstance(value, list):
+            read[name] = [entry for entry in value if _text_fits(name, entry)]
+        elif name == "generation_basis" and isinstance(value, dict):
+            read[name] = {key: word if _text_fits(name, word) else None for key, word in value.items()}
+        elif name in optional:
+            _make_unknown(read, name, holder)
+        elif name not in _TOP_REQUIRED[CURRENT_SCHEMA] and name not in _NETWORK_REQUIRED[CURRENT_SCHEMA]:
+            del read[name]
+    return read
+
+
+def without_long_texts(data: object) -> object:
+    """A copy of a parsed file in which every optional text beyond its import
+    bound is unknown; ``read_record`` and ``fits_import`` are asked after it.
+    For a file that is looked at and not kept: one that is stored is stored as
+    it came. Checks nothing else; ``data`` is not changed."""
+    if not isinstance(data, dict):
+        return data
+    record = _shortened(data, _RECORD_FIELDS - {"networks"}, _TOP_OPTIONAL[CURRENT_SCHEMA])
+    if isinstance(data.get("networks"), list):
+        record["networks"] = [
+            _shortened(network, _NETWORK_FIELDS, _NETWORK_OPTIONAL[CURRENT_SCHEMA])
+            if isinstance(network, dict) else network for network in data["networks"]]
+    return record
+
+
+def fits_import(record: dict) -> bool:
+    """Whether a scan that ``read_record`` accepts is of a size a scan can
+    have: at most IMPORT_MAX_NETWORKS networks, and no text of a field of the
+    format longer than its bound."""
+    networks = record["networks"]
+    return (len(networks) <= IMPORT_MAX_NETWORKS
+            and _texts_fit(record, _RECORD_FIELDS - {"networks"})
+            and all(_texts_fit(network, _NETWORK_FIELDS) for network in networks))
+
+
+def unknown_fields(data: object) -> set[str]:
+    """The keys of a parsed scan that are not of the record format, those of a
+    network as "networks.<key>". They are ignored; this is for naming them."""
+    if not isinstance(data, dict):
+        return set()
+    networks = data.get("networks")
+    named = {key for network in (networks if isinstance(networks, list) else ()) if isinstance(network, dict)
+             for key in network.keys() - _NETWORK_FIELDS}
+    return (data.keys() - _RECORD_FIELDS) | {f"networks.{key}" for key in named}
 
 
 # The upgrade chain. Each step is Callable[[int, dict], tuple[int, dict]]: it
@@ -631,11 +724,11 @@ def read_record(data: object) -> LoadedRecord:
     problems = _shape_problems(upgraded)
     if problems:
         raise InvalidScanRecord(problems)
-    vendor_given = ["vendor" in network for network in upgraded["networks"]]
-    upgraded["networks"] = [_understood(network) for network in upgraded["networks"]]
+    vendor_given = ["vendor" in one_network for one_network in upgraded["networks"]]
+    upgraded["networks"] = [_understood(one_network) for one_network in upgraded["networks"]]
     contradictions = _contradictions(upgraded, _says)
     if contradictions:
-        raise InvalidScanRecord([str(found) for found in contradictions], contradictions)
+        raise InvalidScanRecord([str(one) for one in contradictions], contradictions)
     _believe(upgraded)
     result = ScanResult.from_dict(upgraded)
     # A network without the key "vendor" was written by a program that did not
@@ -643,7 +736,7 @@ def read_record(data: object) -> LoadedRecord:
     # the whole scan, by the function a live scan uses. A network with the
     # key, null included, keeps the file's answer.
     if not all(vendor_given):
-        vendors = vendors_for_scan(network.bssid for network in result.networks)
+        vendors = vendors_for_scan(one_network.bssid for one_network in result.networks)
         for network, given in zip(result.networks, vendor_given, strict=True):
             if not given:
                 found = vendors[network.bssid]

@@ -17,10 +17,14 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+#: The two variables, for whoever has to name them (glimta.core.dirs).
+DATA_ENV = "XDG_DATA_HOME"
+CONFIG_ENV = "XDG_CONFIG_HOME"
+
 
 def config_home() -> Path:
     """``$XDG_CONFIG_HOME`` if it is set to an absolute path, else ``~/.config``."""
-    value = os.environ.get("XDG_CONFIG_HOME", "")
+    value = os.environ.get(CONFIG_ENV, "")
     if value and os.path.isabs(value):
         return Path(value)
     return Path.home() / ".config"
@@ -28,7 +32,7 @@ def config_home() -> Path:
 
 def data_home() -> Path:
     """``$XDG_DATA_HOME`` if it is set to an absolute path, else ``~/.local/share``."""
-    value = os.environ.get("XDG_DATA_HOME", "")
+    value = os.environ.get(DATA_ENV, "")
     if value and os.path.isabs(value):
         return Path(value)
     return Path.home() / ".local" / "share"

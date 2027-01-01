@@ -59,6 +59,7 @@ from pathlib import Path
 from glimta.core import dirs
 from glimta.core.card_label import without_card_names, wrote
 from glimta.core.inplace import put_in_place, remove_tree
+from glimta.core.logline import own_name
 from glimta.core.models import ScanResult
 from glimta.core.models.link import ConnectionIdentity
 from glimta.core.network_name import hidden_key
@@ -66,6 +67,7 @@ from glimta.core.recording import write_scan as _write_recording_scan
 from glimta.core.record_codes import load_meta
 from glimta.core.recording import atomic_write_text
 from glimta.core.run_state import INTERRUPTED, displayed_status
+from glimta.core.securefile import make_dir, write_tmp
 
 log = logging.getLogger(__name__)
 
@@ -235,7 +237,7 @@ def _create_slugged_dir(parent: Path, name: str) -> tuple[Path, str]:
     while True:
         candidate = parent / candidate_slug
         try:
-            candidate.mkdir(parents=True, exist_ok=False)
+            make_dir(candidate, exist_ok=False)
             return candidate, candidate_slug
         except FileExistsError:
             candidate_slug = f"{base_slug}-{counter}"
@@ -403,12 +405,13 @@ class BrokenSnapshotMeta(Exception):
 
 
 def known_fields(cls, data: dict) -> dict:
-    """The fields of `cls` a stored connection row has; `link_bssids`, a list
-    in the file, as the tuple it is in memory."""
+    """The fields of `cls` a stored connection row has; `link_bssids` and
+    `link_freqs_mhz`, lists in the file, as the tuples they are in memory."""
     known = {f.name for f in fields(cls)}
-    kwargs = {key: value for key, value in data.items() if key in known}
-    if "link_bssids" in kwargs:
-        kwargs["link_bssids"] = tuple(kwargs["link_bssids"] or ())
+    kwargs = {known_key: value for known_key, value in data.items() if known_key in known}
+    for key in ("link_bssids", "link_freqs_mhz"):
+        if key in kwargs:
+            kwargs[key] = tuple(kwargs[key] or ())
     return kwargs
 
 
@@ -586,7 +589,7 @@ class SnapshotMeta:
     @classmethod
     def from_dict(cls, data: dict) -> "SnapshotMeta":
         known = {f.name for f in fields(cls)}
-        kwargs = {key: value for key, value in data.items() if key in known}
+        kwargs = {known_key: value for known_key, value in data.items() if known_key in known}
         if "retries" in kwargs:
             kwargs["retries"] = [Retry.from_dict(item) for item in kwargs["retries"]]
         for key in ("connection_start", "connection_end"):
@@ -619,7 +622,7 @@ def create_snapshot_dir(
     counter = 2
     while True:
         try:
-            candidate.mkdir(parents=True, exist_ok=False)
+            make_dir(candidate, exist_ok=False)
             return candidate
         except FileExistsError:
             candidate = base.with_name(f"{base.name}-{counter}")
@@ -655,10 +658,7 @@ def write_snapshot_meta(snapshot_dir: Path, meta: SnapshotMeta) -> Path:
     half-written file from a crash mid-write.
     """
     target = snapshot_dir / SNAPSHOT_META_NAME
-    tmp = snapshot_dir / (SNAPSHOT_META_NAME + ".tmp")
-    tmp.write_text(json.dumps(without_card_names(meta.to_dict()), **_JSON_DUMP) + "\n",
-                   encoding="utf-8", newline="\n")
-    put_in_place(tmp, target)
+    put_in_place(write_tmp(target, json.dumps(without_card_names(meta.to_dict()), **_JSON_DUMP) + "\n"), target)
     wrote(target, meta.interface)
     return target
 
@@ -709,7 +709,7 @@ def list_snapshots(
         try:
             meta = read_snapshot_meta(entry)
         except BrokenSnapshotMeta as exc:
-            log.warning("snapshot %s/%s/%s broken: %s", site_id, area_id, entry.name, exc.reason)
+            log.warning("snapshot %s broken: %s", own_name(entry.name), exc.code)
             snapshots.append({"snapshot_id": entry.name, "broken": True, "code": exc.code})
             continue
         snapshots.append(
@@ -841,7 +841,7 @@ def list_sites(root: Path | None = None) -> list[dict]:
         try:
             meta = _read_site_meta(entry)
         except BrokenSiteMeta as exc:
-            log.warning("site %s broken: %s", entry.name, exc.reason)
+            log.warning("a site is broken: %s", exc.code)
             sites.append({"site_id": entry.name, "broken": True, "code": exc.code})
             continue
         areas = list_areas(meta.site_id, root=root_)
@@ -935,6 +935,38 @@ def _area_dir(root: Path, site_id: str, area_id: str) -> Path:
         return safe_child(_site_dir(root, site_id) / AREAS_DIRNAME, area_id)
     except ValueError:
         raise UnknownArea(area_id) from None
+
+
+def read_site(site_id: str, root: Path | None = None) -> SiteMeta:
+    """One site's record. ``UnknownSite`` when no directory has that id,
+    ``BrokenSiteMeta`` when its site.json cannot be used."""
+    site_dir = _site_dir(root or sites_root(), site_id)
+    if not site_dir.is_dir():
+        raise UnknownSite(site_id)
+    return _read_site_meta(site_dir)
+
+
+def read_area(site_id: str, area_id: str, root: Path | None = None) -> AreaMeta:
+    """One area's record. ``UnknownSite`` and ``UnknownArea`` when no
+    directory has that id, ``BrokenAreaMeta`` when its area.json cannot be used."""
+    area_dir = _area_dir(root or sites_root(), site_id, area_id)
+    if not area_dir.is_dir():
+        raise UnknownArea(area_id)
+    return _read_area_meta(area_dir)
+
+
+def snapshot_path(site_id: str, area_id: str, snapshot_id: str, root: Path | None = None) -> Path | None:
+    """The directory of one snapshot, or None when the area has none of that
+    id. The three ids come from outside: each is taken through
+    ``safe_child``. ``UnknownSite`` and ``UnknownArea`` as elsewhere."""
+    area_dir = _area_dir(root or sites_root(), site_id, area_id)
+    if not area_dir.is_dir():
+        raise UnknownArea(area_id)
+    try:
+        found = safe_child(area_dir / SNAPSHOTS_DIRNAME, snapshot_id)
+    except ValueError:
+        return None
+    return found if found.is_dir() else None
 
 
 def delete_site(site_id: str, root: Path | None = None) -> None:
@@ -1057,7 +1089,7 @@ def list_areas(site_id: str, root: Path | None = None, live_snapshot_id: str | N
         try:
             meta = _read_area_meta(entry)
         except BrokenAreaMeta as exc:
-            log.warning("area %s/%s broken: %s", site_id, entry.name, exc.reason)
+            log.warning("an area is broken: %s", exc.code)
             areas.append({"area_id": entry.name, "broken": True, "code": exc.code})
             continue
         snapshots = list_snapshots(site_id, meta.area_id, root=root_, live_snapshot_id=live_snapshot_id)

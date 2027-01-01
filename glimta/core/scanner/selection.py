@@ -13,6 +13,7 @@ from glimta.core.models.interface import WirelessInterface
 from glimta.core.scanner.errors import (
     AmbiguousInterface,
     AmbiguousLinkInterface,
+    LinkInterfaceUnread,
     NoInterfaceFound,
     UnknownInterface,
 )
@@ -72,6 +73,9 @@ def select_link_interface(
       it. None is returned rather than an arbitrary interface because naming
       one of several idle adapters would be a guess about which the user
       meant.
+    - several candidates, none known to be associated, and the connection of
+      one could not be read (WirelessInterface.link_unread):
+      LinkInterfaceUnread. "None is connected" would be a claim nobody made.
     - several associated: AmbiguousLinkInterface. Two connections mean two
       different signals; showing one unlabelled would attribute a reading to the
       wrong adapter.
@@ -101,5 +105,7 @@ def select_link_interface(
     if len(connected) == 1:
         return connected[0]
     if not connected:
+        if any(i.link_unread for i in candidates):
+            raise LinkInterfaceUnread()
         return None
     raise AmbiguousLinkInterface(connected)

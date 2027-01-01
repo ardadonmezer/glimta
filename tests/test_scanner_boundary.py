@@ -51,6 +51,7 @@ _ERRORS = frozenset({
     "NoWirelessHardware",
     "AmbiguousInterface",
     "AmbiguousLinkInterface",
+    "LinkInterfaceUnread",
     "UnknownInterface",
     "FixtureInterfaceMismatch",
     "ScanFailed",

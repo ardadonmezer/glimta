@@ -50,6 +50,7 @@ from glimta.core.license_client import (
     LicenseError,
 )
 from glimta.core.license_state import ActivatedLicense, LicenseState
+from glimta.core.logline import failure
 
 log = logging.getLogger(__name__)
 
@@ -190,8 +191,8 @@ class LicenseService:
             if due:
                 try:
                     self.refresh()
-                except Exception:  # a thread that dies here stops refreshing for good
-                    log.exception("licence refresh crashed")
+                except Exception as exc:  # a thread that dies here stops refreshing for good
+                    log.error("licence refresh crashed: %s", failure(exc))
             if self._stop.wait(CHECK_EVERY_S):
                 return
             due = self._is_due()
@@ -223,8 +224,7 @@ class LicenseService:
     def _record(self, error: LicenseError | None) -> None:
         self._last_error = error
         if error is not None:
-            detail = getattr(error, "code", None) or getattr(error, "reason", "")
-            log.warning("licence server: %s (%s)", error.kind, detail)
+            log.warning("licence server: %s", failure(error))
 
     def _forget_if_unauthorized(self, error: ContractError) -> None:
         """Any Bearer call answered ``unauthorized``: the token is dead

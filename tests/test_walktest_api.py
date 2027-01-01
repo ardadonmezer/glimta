@@ -366,7 +366,7 @@ def test_a_done_area_row_carries_the_report_groups():
     assert report["surroundings"]["heard"] > 0
     # the table's own keys, now views of the report
     assert row["networks"] == ["bvj"]
-    assert row["events"] == {"drops": 0, "roams": 0, "reconnects": 0}
+    assert row["events"] == {"drops": 0, "roams": 0, "reconnects": 0, "link_changes": 0}
 
 
 def test_a_mock_walktest_runs_end_to_end_like_a_real_card():
@@ -422,7 +422,7 @@ def test_a_done_area_row_carries_duration_networks_and_events():
     row = summary.json()["areas"][0]
     assert row["status"] == "done"  # the result screen branches on it for every row
     assert row["duration_s"] is not None and row["duration_s"] >= 0
-    assert row["events"] == {"drops": 0, "roams": 0, "reconnects": 0}
+    assert row["events"] == {"drops": 0, "roams": 0, "reconnects": 0, "link_changes": 0}
     # MockScanner's link fixture is one association the whole way through.
     assert len(row["networks"]) == 1
 

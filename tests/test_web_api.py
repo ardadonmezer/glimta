@@ -416,14 +416,20 @@ def _measure_served_page(expr: str, width: int, *, ready: str, path="/", lang=No
 
 
 @contextlib.contextmanager
-def _probe_proxy(origin: str, script: str):
+def _probe_proxy(origin: str, script: str = "", pages: dict[str, str] | None = None):
     """An HTTP pass-through to `origin` on a free local port that appends
     `script` before </body> of every HTML answer; every other request and
-    answer goes through as is. Yields the proxy's origin."""
+    answer goes through as is. `pages` are the test's own pages by path,
+    answered here and not passed on: a page that holds the application in
+    frames must be of the frames' origin to read them. Yields the proxy's
+    origin."""
     import http.server
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def _pass(self):
+            if pages and self.path in pages:
+                self._answer(200, "text/html; charset=utf-8", pages[self.path].encode("utf-8"))
+                return
             length = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(length) if length else None
             headers = {k: v for k, v in self.headers.items() if k.lower() in ("content-type", "accept")}
@@ -435,6 +441,9 @@ def _probe_proxy(origin: str, script: str):
                 status, data, ctype = error.code, error.read(), error.headers.get("Content-Type", "")
             if ctype.startswith("text/html"):
                 data = data.replace(b"</body>", script.encode("utf-8") + b"</body>", 1)
+            self._answer(status, ctype, data)
+
+        def _answer(self, status, ctype, data):
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
@@ -523,7 +532,7 @@ def _eval_index_js(func_names, exprs, prelude="", env=None, args=()):
     )
     # The page and a private profile in a plain-named folder in $HOME (a snap
     # chromium cannot read /tmp), TMPDIR under pytest's temp: browser_run.
-    out = _launch(page_html=f"<!doctype html><body><pre id=o></pre><script>{js}</script>",
+    out = _launch(page_html=f"<!doctype html><meta charset=utf-8><body><pre id=o></pre><script>{js}</script>",
                   args=args, budget=2000, timeout=60, env=env).stdout
     m = re.search(r'<pre id="o">(.*?)</pre>', out, re.S)
     assert m, out[:500]
@@ -809,7 +818,7 @@ def test_the_exit_code_is_a_dim_line_under_the_error():
     html = INDEX_HTML.read_text(encoding="utf-8")
     # Still out of the sentence - the `));` right after the fallback is load-bearing.
     load = _function_body(html, "load")
-    assert ': (body.error || t("web.error_scan_failed_fallback")));' in load
+    assert ': (body.error || t("web.error_scan_failed_fallback")), body.blocked);' in load
     assert "scanExitCode = response.status === 409 ? null : (body.exit_code ?? null);" in load
     # Its own <p>, right after #error, filled by renderScanExitCode and cleared
     # by a clean scan.
@@ -1055,7 +1064,7 @@ def test_the_command_is_a_dim_line_between_the_sentence_and_the_exit_code():
     load = _function_body(html, "load")
     assert "scanDiagnostic = response.status === 409 ? null : (body.detail ?? null);" in load
     # still the sentence, still nothing else joined onto it
-    assert ': (body.error || t("web.error_scan_failed_fallback")));' in load
+    assert ': (body.error || t("web.error_scan_failed_fallback")), body.blocked);' in load
     assert "renderScanDiagnostic()" in _function_body(html, "hideError")
     diag = _function_body(html, "renderScanDiagnostic")
     assert 'el("scan-diagnostic")' in diag and "scanDiagnostic === null" in diag
@@ -1264,13 +1273,13 @@ def test_the_link_panel_has_its_own_interface_menu_when_ambiguous():
     assert 'id="link-iface-picker"' in link_section and 'id="link-iface"' in link_section
 
     picker = _function_body(html, "renderLinkPicker")
-    assert "connected.length < 2" in picker        # shown only for a real choice
-    assert "linkInterface = null;" in picker       # pick dropped when the choice collapses
+    assert "offered.length < 2" in picker          # shown only for a real choice
+    assert "linkInterface = " not in picker        # the pick is the user's: only the menu changes it
     assert "name === linkInterface" in picker      # selection from the var, not the response
 
     poll = _function_body(html, "pollLink")
     assert 'linkInterface ? "?interface=" + encodeURIComponent(linkInterface)' in poll
-    assert "renderLinkPicker();" in _function_body(html, "renderLink")
+    assert "renderLinkPicker((LINK.interfaces || {}).connected || []);" in _function_body(html, "renderLink")
     assert 'el("link-iface").addEventListener("change"' in html
     assert 'linkInterface = el("link-iface").value || null;' in html
     # no rescan - the panel just follows the other connection from the next poll
@@ -1476,39 +1485,100 @@ def test_the_signal_chart_legend_speaks_the_language_asked_for(lang):
 
 def test_the_open_in_browser_link_is_markup_gated_on_client_desktop(client):
     html = client.get("/").text
-    src = INDEX_HTML.read_text(encoding="utf-8")
-    # After the footer, hidden by default, target=_blank so the desktop window
-    # can intercept the activation as a new-view request.
-    assert src.index("</footer>") < src.index('id="desktop-links"')
-    block = html[html.index('id="desktop-links"') - 20 : html.index("</p>", html.index('id="desktop-links"')) + 4]
-    assert "hidden" in block
-    assert '<a id="open-in-browser" target="_blank" rel="noopener">' in html
+    # The last item of the footer, hidden by default, target=_blank so the
+    # desktop window can intercept the activation as a new-view request.
+    footer = html[html.index("<footer") : html.index("</footer>")]
+    items = re.findall(r'<(?:a|span|button) id="([^"]+)"', footer)
+    assert items[-2:] == ["footer-home", "open-in-browser"]
+    assert '<a id="open-in-browser" target="_blank" rel="noopener" hidden>' in footer
 
     # Shown only for ?client=desktop; href is the same server without the mark.
-    assert 'new URLSearchParams(location.search).get("client") === "desktop"' in html
-    init = html[html.index('new URLSearchParams(location.search).get("client")') :][:400]
+    assert 'IN_DESKTOP_WINDOW = _closeMark.get("client") === "desktop";' in html
+    init = html[html.index('if (IN_DESKTOP_WINDOW) {\n  const link') :][:400]
     assert 'link.href = location.origin + "/";' in init
     assert 'link.textContent = t("web.open_in_browser");' in init
-    assert 'el("desktop-links").hidden = false;' in init
+    assert "link.hidden = false;" in init
     assert _EN["web.open_in_browser"] == "Open in web browser"
 
 
-def test_the_open_in_browser_link_stays_hidden_in_an_ordinary_tab(client):
-    """No ?client=desktop, no JS needed: the <p> is hidden in the static markup
-    and only the desktop branch un-hides it."""
-    html = client.get("/").text
-    assert 'id="desktop-links" hidden' in html
-
-
 def test_the_open_in_browser_link_appears_for_client_desktop_in_a_browser():
-    """Full page in a headless browser with ?client=desktop: the <p> is un-hidden, the
+    """Full page in a headless browser with ?client=desktop: the link is un-hidden, its
     text is set, and the href points back at the same origin with no mark."""
     dom = _render_page_dom(path="/?client=desktop")
-    block = dom[dom.index('id="desktop-links"') : dom.index("</p>", dom.index('id="desktop-links"'))]
-    assert "hidden" not in block[: block.index(">")]  # the <p> is shown
-    assert ">Open in web browser<" in block
-    m = re.search(r'<a id="open-in-browser"[^>]*href="([^"]*)"', block)
-    assert m and m.group(1).endswith("/") and "client=desktop" not in m.group(1)
+    m = re.search(r'<a id="open-in-browser"([^>]*)>([^<]*)</a>', dom[dom.index("<footer") : dom.index("</footer>")])
+    assert m and "hidden" not in m.group(1) and m.group(2) == "Open in web browser"
+    href = re.search(r'href="([^"]*)"', m.group(1)).group(1)
+    assert href.endswith("/") and "client=desktop" not in href
+
+
+def _footers_served(lang: str) -> dict:
+    """The footer of the served page in `lang`, laid out in the desktop
+    window's mode and in an ordinary tab, 1100 and 390 px wide: per
+    "<mode> <width>", what the row holds. Each page is in a frame of that
+    width - a headless window does not get as narrow as 390 px. `with_revoke`
+    is the same row with the longest item that can join it on show.
+
+    The frames stand in a page of the test's own. They used to stand in the
+    served page itself, emptied by a script while it was still loading; now
+    and then the browser's virtual time then stood still, with no request
+    open, and the browser never ended."""
+    import html as _html
+
+    frames = """<!doctype html><html><head><meta charset="utf-8"></head><body><script>
+const read = (d, w) => {
+  const footer = d.getElementById('footer'), box = footer.getBoundingClientRect();
+  const shown = [...footer.children].filter((n) => n.getClientRects().length);
+  return { ids: shown.map((n) => n.id), texts: shown.map((n) => n.textContent),
+    tops: shown.map((n) => Math.round(n.getBoundingClientRect().top)),
+    out: shown.filter((n) => { const r = n.getBoundingClientRect(); return r.left < box.left - 0.5 || r.right > box.right + 0.5; }).map((n) => n.id),
+    overflow: footer.scrollWidth - footer.clientWidth,
+    styles: shown.map((n) => { const s = w.getComputedStyle(n), b = w.getComputedStyle(n, '::before');
+      return [s.color, s.fontSize, s.textDecorationLine, s.marginLeft, b.content, b.color].join(' | '); }) }; };
+const one = (mode, width) => new Promise((done) => {
+  const f = document.createElement('iframe'); f.style.cssText = 'border:0;height:900px;width:' + width + 'px';
+  f.src = mode === 'desktop' ? '/?client=desktop' : '/'; document.body.appendChild(f);
+  let tries = 0; const poll = setInterval(() => {
+    const d = f.contentDocument, v = d && d.getElementById('footer-version');
+    if (!(v && !v.hidden) && ++tries < 200) return;
+    clearInterval(poll);
+    const got = { width: f.contentWindow.innerWidth, ...read(d, f.contentWindow) };
+    const link = d.getElementById('open-in-browser'); link.focus();
+    got.focused = d.activeElement === link; got.tabIndex = link.tabIndex;
+    d.getElementById('footer-authorize-revoke').hidden = false;
+    got.with_revoke = read(d, f.contentWindow);
+    done([mode + ' ' + width, got]); }, 50); });
+Promise.all([one('desktop', 1100), one('desktop', 390), one('tab', 1100), one('tab', 390)]).then((all) => {
+  const o = document.createElement('pre'); o.id = 'footers'; o.textContent = JSON.stringify(Object.fromEntries(all)); document.body.appendChild(o); });</script></body></html>"""
+    with _mock_server("--lang", lang) as origin, _probe_proxy(origin, pages={"/the-frames": frames}) as proxied:
+        run = _launch(f"{proxied}/the-frames", args=("--window-size=1200,900",), budget=15000, timeout=90)
+    m = re.search(r'<pre id="footers">(.*?)</pre>', run.stdout, re.S)
+    assert m, run.stdout[-500:]
+    return json.loads(_html.unescape(m.group(1)))
+
+
+@pytest.mark.parametrize("lang", ["en", "tr", "sv", "de"])
+def test_the_open_in_browser_link_is_the_last_item_of_the_footer_row(lang):
+    """In the desktop window the link ends the footer row, in the form of
+    the item before it and within reach of the keyboard; an ordinary tab does
+    not have it. At 390 px the row wraps and no item leaves it, also with
+    the authorisation button on show."""
+    if not _browser():
+        pytest.skip("no headless browser found (chromium, chrome or edge)")
+    got = _footers_served(lang)
+    text = _locale(lang)["web.open_in_browser"]
+    for width in (1100, 390):
+        desktop, tab = got[f"desktop {width}"], got[f"tab {width}"]
+        assert desktop["width"] == tab["width"] == width
+        assert desktop["ids"][-2:] == ["footer-home", "open-in-browser"], (lang, width)
+        assert desktop["texts"][-1] == text
+        assert desktop["styles"][-1] == desktop["styles"][-2], (lang, width)
+        assert desktop["focused"] and desktop["tabIndex"] == 0
+        assert tab["ids"] == desktop["ids"][:-1] and not tab["focused"], (lang, width)
+        for row in (desktop, desktop["with_revoke"], tab, tab["with_revoke"]):
+            assert row["overflow"] <= 0 and row["out"] == [], (lang, width, row)
+        assert "footer-authorize-revoke" in desktop["with_revoke"]["ids"]
+    assert len(set(got["desktop 1100"]["tops"])) == 1, (lang, "the row is one line in a wide window")
+    assert len(set(got["desktop 390"]["tops"])) > 1, (lang, "390 px is narrow enough to wrap the row")
 
 
 # --- the CLI's own entry point ---------------------------------------------
@@ -3214,17 +3284,18 @@ _WALKTEST_CHART_FUNCS = (
     "walktestY", "walktestAxis", "walktestDrawLine", "walktestDrawGrid", "walktestDrawEvents", "walktestEventLabel", "walktestLegend", "walktestGapNote",
     "walktestShortBssid", "walktestEventAp", "walktestNetLinks", "walktestBindHover", "walktestHoverLabel", "svgEl",
     "chartMount", "chartFrame", "chartHeight", "chartLabelStep", "chartAxisLabel",
-    "drawWalktestSiteChart", "drawWalktestAreaChart", "walktestChartMaxHeight",
+    "drawWalktestSiteChart", "drawWalktestAreaChart", "walktestLinkChangeKind", "walktestEventLinks", "walktestChartMaxHeight",
 )
 _WALKTEST_END_FUNCS = (
-    "renderWalktestEnd", "walktestDoneAreas", "fitTables", "_openCell", "_loadingSign", "bandLabel", "bandNode", "namelessText", "networkNameNodes", "hiddenWordNode", "appendWithName", "nameMarker", "bandMarker", "renderWalktestSiteChart", "walktestSurroundingsCell", "walktestNetworkCell",
+    "renderWalktestEnd", "walktestEndWords", "renderWalktestAreasTable", "showWalktestPackage", "walktestDoneAreas", "fitTables", "_openCell", "_loadingSign", "bandLabel", "bandNode", "namelessText", "networkNameNodes", "hiddenWordNode", "appendWithName", "nameMarker", "bandMarker", "renderWalktestSiteChart", "walktestSurroundingsCell", "walktestNetworkCell",
     "walktestSiteName", "siteDisplayName", "walktestNum", "walktestClock", "walktestAreaName", "walktestAreaColor",
     "walktestIdWords", "walktestHash", "_cell", "_th", "runErrorText",
 ) + _WALKTEST_CHART_FUNCS
 
 _WALKTEST_END_DOM = (
     "<a id=\"walktests-end-crumb-root\"></a><span id=\"walktests-end-crumb-test\"></span>"
-    "<h2 id=\"walktests-end-title\"></h2><p id=\"walktests-end-meta\"></p><p id=\"walktests-end-abort\" hidden></p>"
+    "<h2 id=\"walktests-end-title\"></h2><a id=\"walktests-package\" hidden></a><p id=\"walktests-end-meta\"></p>"
+    "<p id=\"walktests-package-note\" hidden></p><p id=\"walktests-package-error\" hidden></p><p id=\"walktests-end-abort\" hidden></p>"
     "<svg id=\"walktests-site-chart\" width=\"900\"></svg><ul id=\"walktests-site-legend\"></ul><p id=\"walktests-site-gap-note\" hidden></p>"
     "<table id=\"walktests-end-table\"><thead><tr></tr></thead><tbody></tbody></table>"
     "<p id=\"walktests-table-note\"></p>"
@@ -4238,7 +4309,7 @@ def test_opening_the_page_asks_for_the_last_result_while_auto_scan_runs():
     body = _function_body(src, "load")
     assert 'if (onOpen) params.set("on_open", "1");' in body
     assert "if (response.status === 202) {" in body and "pendingAutoscanScan = true;" in body
-    boot = src[src.index("} else if (WALKTESTS_MODE) {") :][:400]
+    boot = src[src.index("} else if (WALKTESTS_MODE) {") :][:700]
     assert "load({ onOpen: true });" in boot
     assert 'el("rescan").addEventListener("click", load);' in src
     assert "load({ onOpen: true });" in _function_body(src, "renderAutoscan")
@@ -4505,9 +4576,10 @@ _SUMMARY_PRELUDE = (
     "<button id=\"snapshots-growth-more\"></button></div>"
     "<p id=\"snapshots-span\" hidden></p>"
     "<p id=\"snapshots-connection-changed\" hidden></p>"
+    "<p id=\"snapshots-package-note\" hidden></p><p id=\"snapshots-package-error\" hidden></p>"
     "<table id=\"snapshots-sources-table\"><thead><tr></tr></thead><tbody></tbody></table>"
     "<div id=\"snapshots-excluded\" hidden>"
-    "<h2 id=\"snapshots-excluded-title\"></h2>"
+    "<h2 id=\"snapshots-excluded-title\"></h2><p id=\"snapshots-excluded-package-error\" hidden></p>"
     "<table id=\"snapshots-excluded-table\"><thead><tr></tr></thead><tbody></tbody></table></div>`);\n"
     "const el = (id) => document.getElementById(id);\n"
     "function t(key, params) { return key + (params ? ' ' + JSON.stringify(params) : ''); }\n"    "let currentSiteId = 'default';\n"
@@ -4521,6 +4593,7 @@ _SUMMARY_FUNCS = (
     "_formatSpanMinutes", "_connectionText", "cardLabelNote",
     "excludedReasonText",
     "recordCodeText", "surroundingsErrorText",
+    "packageNote", "packageLink", "bindPackageLink", "snapshotPackageLink", "excludedHasPackage",  # a download
 )
 
 
@@ -4776,10 +4849,10 @@ def test_summary_excluded_panel_hidden_when_empty_shown_with_reasons():
     # the page's own sentence per code, the file name only in the row's
     # title, an unknown code the general sentence - never the bare code
     assert non_empty["excludedRows"] == [
-        ["2026-09-11_09-00-00", "web.snapshots_excluded_all_empty"],
-        ["2026-09-11_10-00-00", "web.snapshots_excluded_file_not_json"],
-        ["2026-09-11_11-00-00", "web.snapshots_excluded_unknown"],
-        ["2026-09-11_12-00-00", "web.record_schema"],  # a broken snapshot-meta.json: the shared sentence
+        ["2026-09-11_09-00-00", "web.snapshots_excluded_all_empty", "web.package_download"],
+        ["2026-09-11_10-00-00", "web.snapshots_excluded_file_not_json", ""],
+        ["2026-09-11_11-00-00", "web.snapshots_excluded_unknown", ""],
+        ["2026-09-11_12-00-00", "web.record_schema", ""],  # a broken snapshot-meta.json: the shared sentence
     ]
     assert non_empty["excludedTitles"] == ["", "scan_03.json", "", ""]
 
@@ -4827,7 +4900,8 @@ def test_summary_sources_panel_lists_device_platform_interface_and_time():
                 "interface": None, "scan_count": 10, "connection_start": None, "connection_end": None}]
     result = _run_snapshot_summary(_fake_area_report(total_scans=10, aps=[], sources=sources))
     assert result["sourceRows"] == [
-        [_shown_at("2026-09-11T10:00:00+00:00"), "android", "Pixel 7", "cell.unknown", "cell.unknown", "10"]
+        [_shown_at("2026-09-11T10:00:00+00:00"), "android", "Pixel 7", "cell.unknown", "cell.unknown", "10",
+         "web.package_download"]
     ]
 
 
@@ -5275,8 +5349,10 @@ def test_opening_a_session_shows_the_scrub():
     # (index: start - scan 1, or the scan a #/history/local:<id>/<n> link names)
     assert "SCRUB = { session: session.session_id, count, index: start };" in body
     assert "const start = Math.min(Math.max(1, opts.index || 1), Math.max(1, count));" in body
-    assert 'el("history-scrub").hidden = false;' in body
-    assert "range.max = String(count);" in body
+    assert "showScrub(count, start);" in body
+    shown = _function_body(INDEX_HTML.read_text(encoding="utf-8"), "showScrub")
+    assert 'el("history-scrub").hidden = false;' in shown
+    assert "range.max = String(count);" in shown
     assert "drawScrubFrame();" in body
 
 
@@ -5428,6 +5504,8 @@ _HISTORY_FUNCS = (
     "renderHistoryList", "fitTables", "_limitedTable", "_scrollable", "_cell", "_th", "_whenCell", "autoscanIntervalWords", "_folderIcon",
     "_noteCell", "recordCodeText", "formatListWords", "_groupEmpty", "_loadingSign",
     "hashNavigate", "hashClear", "historyHash",  # the record's address
+    "showSessionPackage", "packageNote",  # the download of a whole session
+    "showScrub", "hideDrawings", "clearPackageParts", "showPackageRemove",  # and what an opened package leaves behind
 )
 
 
@@ -5443,8 +5521,11 @@ def _history_prelude() -> str:
         "<div id=\"history-selected\" hidden>"
         "<p><a href=\"/history\" id=\"history-crumb-root\"></a><span id=\"history-crumb-sep\"> / </span>"
         "<span id=\"history-crumb-kind\"></span></p>"
-        "<h2 id=\"history-selected-name\"></h2><p id=\"history-selected-subtitle\"></p>"
+        "<h2 id=\"history-selected-name\"></h2><a id=\"history-package\" hidden></a><button id=\"history-remove\" hidden></button><div id=\"history-remove-confirm\" hidden></div><p id=\"history-selected-subtitle\"></p>"
+        "<p id=\"history-package-note\" hidden></p><p id=\"history-package-error\" hidden></p>"
         "<p id=\"history-open-error\" hidden></p>"
+        "<p id=\"history-places\"></p><div id=\"history-notes\"></div><div id=\"history-skipped\"></div><div id=\"history-walk\" hidden></div>"
+        "<div id=\"history-items\"></div><p id=\"history-frame-note\"></p>"
         "<div id=\"history-scrub\" hidden><button id=\"scrub-play\"></button><input type=\"range\" id=\"scrub\">"
         "<span id=\"scrub-counter\"></span><span id=\"scrub-when\"></span></div></div>"
         "<div id=\"panels\" hidden></div><div id=\"legend\" hidden></div><p id=\"unplaced\" hidden></p>"
@@ -5860,7 +5941,7 @@ def test_import_uses_the_browser_file_picker_not_a_server_path():
     assert 'type="text"' not in block
     body = _function_body(html, "doImport")
     assert "el(\"import-file\").files[0]" in body
-    assert "file.text()" in body  # the CONTENTS are sent, never a path
+    assert "body: file," in body  # the CONTENTS are sent, as they are, never a path
 
 
 def test_import_posts_to_the_right_endpoint_with_the_mode():
@@ -5923,7 +6004,7 @@ def test_opening_a_file_stops_session_playback_even_when_the_import_is_rejected(
 def test_the_import_rejection_messages_are_the_ones_the_page_would_show(client):
     """Belt and braces: the server-side reasons the frontend surfaces."""
     csv = client.post("/api/history/import", content=b"a,b\n1,2")
-    assert csv.status_code == 400 and "csv" in csv.json()["reason"].lower()
+    assert csv.status_code == 400 and csv.json()["reason"] == _EN["api.import_not_json"]
     from glimta.core.anonymise import anonymise
     from glimta.core.models import Network
     payload, _ = anonymise([Network(bssid="aa:bb:cc:dd:ee:ff")], source="iw:x")
@@ -5940,13 +6021,13 @@ def test_a_rejected_import_states_its_reason_in_the_pages_language(client, tmp_p
     from synthetic_locale import faithful_copy, synthetic_locale
 
     messages = faithful_copy()
-    messages["api.import_not_json"] = "SV-NOT-JSON"
+    messages["api.import_not_a_scan"] = "SV-NOT-A-SCAN {problems}"
     messages["api.import_anonymised"] = "SV-ANON version {payload_version}"
     synthetic_locale(tmp_path, monkeypatch, "sv", messages)
     monkeypatch.setattr(i18n, "_current", i18n.Translator("sv"))
 
-    csv = client.post("/api/history/import", content=b"a,b\n1,2")
-    assert csv.status_code == 400 and csv.json()["reason"] == "SV-NOT-JSON"
+    other = client.post("/api/history/import", content=b"[1, 2]")
+    assert other.status_code == 400 and other.json()["reason"].startswith("SV-NOT-A-SCAN")
     from glimta.core.anonymise import anonymise
     from glimta.core.models import Network
     payload, _ = anonymise([Network(bssid="aa:bb:cc:dd:ee:ff")], source="iw:x")
@@ -6017,7 +6098,7 @@ def test_history_endpoint_is_fine_with_no_scans_directory(client, monkeypatch, t
     # a folder as the page shows it: "/" at the end, "\" on Windows (dirs.display_dir)
     end = "\\" if sys.platform == "win32" else "/"
     body = client.get("/api/history").json()
-    assert body == {"sessions": [], "manual": [], "imported": [],
+    assert body == {"sessions": [], "manual": [], "imported": [], "packages": [],
                     "saved_to": f"{tmp_path / 'nothing-here' / 'glimta' / 'scans'}{end}"}
 
 
@@ -6060,7 +6141,7 @@ def test_the_close_warning_wording_follows_who_owns_the_server():
     before the mark leaves it absent and the wording stays non-committal."""
     src = INDEX_HTML.read_text(encoding="utf-8")
     assert 'CLOSING_STOPS_THE_SCAN = _closeMark.get("owns") === "server";' in src
-    assert '_closeMark.get("client") === "desktop" && !_closeMark.has("owns")' in src
+    assert 'CLOSING_EFFECT_UNKNOWN = IN_DESKTOP_WINDOW && !_closeMark.has("owns");' in src
     render = _function_body(src, "renderAutoscan")
     assert "CLOSING_STOPS_THE_SCAN" in render
     assert 't("web.autoscan_close_stops")' in render
@@ -6889,6 +6970,8 @@ def test_the_route_is_stored_from_the_interfaces_report_and_read_by_the_timer():
     assert "SCAN_ROUTE = body.scan_route || null;" in _function_body(src, "loadInterfaces")
     assert ('if (scanMayWaitForPrompt()) button.textContent = t("web.scanning_slow");'
             in _function_body(src, "load"))
+    # counted from the scan, not from the wait for the list before it
+    assert _function_body(src, "load").index("await loadInterfaces()") < _function_body(src, "load").index("const slow")
     assert ('return Boolean(SCAN_ROUTE) && SCAN_ROUTE.authorisation === "per_scan";'
             in _function_body(src, "scanMayWaitForPrompt"))
 
@@ -7214,7 +7297,7 @@ def test_only_an_explicit_pick_is_ever_written():
 # while the list stays the same.
 
 _LIVE_LIST_FUNCS = (
-    "interfaceListKey", "suspendUnusableSelection", "restoreSuspendedSelection", "syncLiveInterfaces",
+    "interfaceListKey", "withConnections", "suspendUnusableSelection", "restoreSuspendedSelection", "syncLiveInterfaces",
     "selectedInterface", "scanPickNeeded", "renderPicker", "ifaceTitle", "describeInterface", "bandLabel",
     *_REMEMBER_FUNCS,
 )
@@ -7227,7 +7310,7 @@ _LIVE_LIST_PRELUDE = (
     "const HISTORY_MODE = false;\n"
     "function t(key, params) { return key + (params ? ' ' + JSON.stringify(params) : ''); }\n"
     "let controls = 0; function renderScanControls() { controls += 1; }\n"
-    "let INTERFACES = [];\nlet chosenInterface = null;\nlet scanInterface = null;\n"
+    "const LINK = null;\nlet INTERFACES = [];\nlet chosenInterface = null;\nlet scanInterface = null;\n"
     "let suspendedSelection = null;\n"
     # the on-open rule has already run; the live path must not re-apply a stale memory
     "let rememberedInterfaceApplied = true;\n"
@@ -7492,7 +7575,8 @@ _BOOT_GATE_PRELUDE = (
     "const el = (id) => document.getElementById(id);\n"
     "function t(key) { return key; }\n"
     "const SLOW_SCAN_S = 15;\n"
-    "let DATA = null; let scanDiagnostic = 'pkexec ...'; let scanExitCode = 3; let scanInFlight = false;\n"
+    "const CARD_LIST_WAIT_MS = 500;\n"
+    "let DATA = null; let scanDiagnostic = 'pkexec ...'; let scanExitCode = 3; let scanInFlight = false; let scanBlock = null;\n"
     "let chosenInterface = null; let scanInterface = null; let INTERFACES = [];\n"
     "let controls = 0; function renderScanControls() { controls += 1; }\n"
     "function renderScanDiagnostic() {} function renderScanExitCode() {}\n"
@@ -7995,6 +8079,7 @@ def test_history_boot_asks_only_who_the_server_is():
         "function t(key, params) { return key + (params ? ' ' + JSON.stringify(params) : ''); }\n"
         "const HISTORY_MODE = true;\n"
         "const LIVE_ONLY = ['rescan', 'autoscan', 'link', 'panels', 'legend', 'unplaced', 'payload', 'vendor', 'table', 'table-title'];\n"
+        "const LINK = null;\n"
         "let INTERFACES = []; let scanInterface = null; let chosenInterface = null; let server = null;\n"
         "let license = null; let version = null; let rememberedInterfaceApplied = false;\n"
         "function loadHistoryList() {}\n"
@@ -8018,7 +8103,7 @@ def test_history_boot_asks_only_who_the_server_is():
         "})();\n"
     )
     out = _eval_index_js(
-        ("bootHistory", "loadInterfaces", "renderPicker", "ifaceTitle", "renderLicense", "renderFooterVersion", "showNotice", "_pageIntro", "svgEl", "buildSnapshotsSurface"),
+        ("bootHistory", "loadInterfaces", "withConnections", "renderPicker", "ifaceTitle", "renderLicense", "renderFooterVersion", "showNotice", "_pageIntro", "svgEl", "buildSnapshotsSurface"),
         ["0"], prelude=prelude,
     )
     result = json.loads(out[0])
@@ -8102,8 +8187,9 @@ def test_button_roles_are_classes_on_the_right_buttons():
     assert '<button id="walktests-start" class="primary">' in src
     assert '<a href="#/sites" id="walktests-manage" class="quiet">' in src
     # every Delete is destructive: the two-step's first button and its "yes"
-    # (two more for the AI analysis page's conversation list)
-    assert src.count('.className = "danger"') == 8
+    # (two more for the AI analysis page's conversation list, two for an
+    # imported record's Remove on the History page)
+    assert src.count('.className = "danger"') == 10
     dom = _render_page_dom()
     assert '<button id="rescan" class="primary">' in dom
 
@@ -8205,7 +8291,7 @@ def test_the_header_comes_back_to_one_row_when_the_window_grows_and_wraps_again_
 @pytest.mark.parametrize("lang", ("en", "tr", "de"))
 def test_the_real_page_marks_the_header_wrapped_at_1000px_and_not_at_1860px(lang):
     """In German and Turkish too: their headers are the widest,
-    and fit one row at 1860 only with the picker capped (#iface, 24rem)."""
+    and fit one row at 1860 only with the picker capped (#iface)."""
     narrow = _header(_render_page_dom(args=["--window-size=1000,800"], lang=lang))
     assert narrow.startswith('<header class="wrapped">'), narrow[:80]
     wide = _header(_render_page_dom(args=["--window-size=1860,800"], lang=lang))
@@ -8251,7 +8337,7 @@ def test_the_header_with_two_cards_keeps_rescan_whole_inside_the_window(width, l
     assert r["rescan"]["left"] >= r["header"]["left"] - 0.5 and r["rescan"]["right"] <= r["header"]["right"] + 0.5, (width, lang, r)
     assert 0 <= r["rescan"]["left"] and r["rescan"]["right"] <= r["clientWidth"], (width, lang, r)
     assert r["rescanLines"] == 1, (width, lang, r)
-    assert r["iface"]["width"] <= 24 * 16 + 0.5, (width, lang, r)
+    assert r["iface"]["width"] <= 15 * 16 + 0.5, (width, lang, r)
     assert r["title"] == r["selected"] and "bvj" in r["title"], (width, lang, r)
     assert r["titleAfter"] == r["otherText"] != r["title"], (width, lang, r)
 
@@ -8531,7 +8617,7 @@ def test_file_sizes_are_decimal_and_pick_the_unit_after_rounding():
 
 _IMPORT_INFO_PRELUDE = (
     "document.body.insertAdjacentHTML('beforeend', `"
-    "<input type=\"file\" id=\"import-file\"><span id=\"import-file-info\" hidden></span>"
+    "<input type=\"file\" id=\"import-file\"><span id=\"import-file-info\" hidden></span><p id=\"import-note\"></p><div id=\"import-package-notes\"></div>"
     "<button id=\"import-add\" disabled></button><button id=\"import-view\" disabled></button>`);\n"
     "const el = (id) => document.getElementById(id);\n"
     "function pick(name, size) { const dt = new DataTransfer();"
@@ -8605,10 +8691,10 @@ def test_retired_form_wording_is_gone_from_the_package():
 def test_the_form_texts_are_the_agreed_ones():
     assert _EN["web.formats_label"] == "Save as"
     assert _EN["web.saved_to"] == "Saved to {path}"
-    assert _EN["web.import_label"] == "Open a scan file"
+    assert _EN["web.import_label"] == "Open a scan file or a package"
     assert _EN["web.import_choose"] == "Choose file…"
     assert _EN["web.import_add"] == "Import"
-    assert _EN["web.import_note"] == "Import keeps a copy under Single scans. View once shows it without saving."
+    assert _EN["web.import_note"] == "Import keeps a copy in History. View once shows it without saving."
     assert _EN["web.history_recordings_live"] == "Recordings live in {path}"
     assert _EN["web.import_file_info"] == "{name} · {size}"
     assert _EN["web.size_bytes"] == {"one": "{count} byte", "other": "{count} bytes"}
@@ -9074,7 +9160,7 @@ _G2_GAPS = {
     "history sessions h2 -> table box": ("el('history-sessions-title')", "el('history-body').querySelector('.table-scroll')", 6.4),
     "history table box -> show more": ("el('history-body').querySelector('.table-scroll')", "el('history-sessions-more')", 6.4),
     "snapshots formats row -> saved-to line": ("document.querySelector('#snapshots .formats-row')", "el('snapshots-saved-to')", 6.4),
-    "area report sources h2 -> table box": ("el('snapshots-sources-title')", "el('snapshots-sources-table').parentElement", 6.4),
+    "area report sources h2 -> package note": ("el('snapshots-sources-title')", "el('snapshots-package-note')", 6.4),
     "walk-tests previous h3 -> list box": ("el('walktests-previous')", "el('walktests-list').querySelector('.table-scroll')", 6.4),
     "walk-test result areas h3 -> table box": ("el('walktests-areas-title').parentElement", "el('walktests-end-table').parentElement", 6.4),
     "walk-test result table box -> note": ("el('walktests-end-table').parentElement", "el('walktests-table-note')", 6.4),
@@ -9093,8 +9179,10 @@ _G2_GAPS = {
     "area report subtitle -> ap table box": ("el('snapshots-summary-subtitle')", "el('snapshots-summary-table').parentElement", 14.4),
     "area report ap table box -> growth strip": ("el('snapshots-summary-table').parentElement", "el('snapshots-growth')", 14.4),
     "area report growth strip -> span line": ("el('snapshots-growth')", "el('snapshots-span')", 14.4),
+    "area report package note -> sources table box": ("el('snapshots-package-note')", "el('snapshots-sources-table').parentElement", 14.4),
     "snapshots step 1 -> step 2": ("el('snapshots-step-site')", "el('snapshots-step-areas')", 14.4),
-    "walk-test result meta -> chart panel": ("el('walktests-end-meta')", "document.querySelector('#walktests-end .walktest-panel')", 14.4),
+    "walk-test result meta -> package note": ("el('walktests-end-meta')", "el('walktests-package-note')", 14.4),
+    "walk-test result package note -> chart panel": ("el('walktests-package-note')", "document.querySelector('#walktests-end .walktest-panel')", 14.4),
     "walk-test result chart panel -> areas panel": ("document.querySelector('#walktests-end .walktest-panel')", "document.querySelectorAll('#walktests-end .walktest-panel')[1]", 14.4),
     "walk-test area meta -> connection panel": ("el('walktests-area-meta')", "document.querySelector('#walktests-area .walktest-panel')", 14.4),
     "walk-test area connection panel -> two panels": ("document.querySelector('#walktests-area .walktest-panel')", "document.querySelector('#walktests-area .walktest-two')", 14.4),
@@ -9213,16 +9301,17 @@ def test_g2_table_rules_in_the_source():
     assert "table.list .main { white-space: normal; overflow-wrap: anywhere; }" in css
     assert ".when-part { white-space: nowrap; }" in css and "td.when {" not in css
     # every timestamp in a list table is drawn by _whenCell
-    for fn in ("_sessionRow", "_recordRow", "_snapshotAreaRow", "renderSnapshotSummary", "renderWalktestList"):
+    for fn in ("_sessionRow", "_recordRow", "_snapshotAreaRow", "renderSnapshotSummary", "renderWalktestList",
+               "_packagedRow"):
         assert "_whenCell(" in _function_body(src, fn), fn
-    assert src.count("_whenCell(") == 6  # the definition and its five callers
+    assert src.count("_whenCell(") == 7  # the definition and its six callers
     # the main column's floor, everywhere - not inside the container query
     assert "\n  table.list .main { min-width: calc(12ch + 1.1rem); }" in css
     assert "    table.list .main { min-width" not in css
     assert ".table-scroll { container-type: inline-size; }" in css and "@container (max-width: 48rem) {" in css
     for fn in ("_sessionsTable", "_singlesTable", "renderSnapshotsAreas", "renderWalktestList"):
         assert 'table.className = "list";' in _function_body(src, fn), fn
-    assert src.count('class="list">') == 7  # the seven static list tables; the Live pair has no class
+    assert src.count('class="list">') == 8  # the eight static list tables; the Live pair has no class
     assert 'id="table" class' not in src and 'id="vendor-table" class' not in src
     assert "#table th { cursor: pointer; }" in css and "#table th:hover { color: var(--accent); }" in css
     assert "th { color: var(--dim); font-weight: 600; user-select: none; }" in css
@@ -10856,3 +10945,9 @@ def test_a_snapshot_mean_rounds_once_so_both_screens_show_the_same_dbm():
     shown = _eval_index_js(("_signalText",), [f"_signalText({walktest_mean})", f"_signalText({snapshots_mean})"],
                            prelude="function t(key) { return key; }\n")
     assert shown == ["-65", "-65"]
+
+
+def test_there_are_no_documentation_pages_and_the_schema_stays():
+    with TestClient(create_app(MockScanner())) as client:
+        assert [client.get(path).status_code for path in ("/docs", "/docs/oauth2-redirect", "/redoc")] == [404] * 3
+        assert client.get("/openapi.json").json()["info"]["title"] == "Glimta"

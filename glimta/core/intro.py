@@ -27,9 +27,11 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
-from glimta.core import dirs
+from glimta.core import dirs, jsontext
 from glimta.core.inplace import read_text
+from glimta.core.logline import kind_of
 from glimta.core.recording import atomic_write_text
+from glimta.core.securefile import make_dir
 from glimta.version import UNKNOWN
 
 log = logging.getLogger(__name__)
@@ -49,7 +51,7 @@ def seen_version(path: Path | None = None) -> str | None:
     path = path or intro_path()
     try:
         # inplace.read_text: on Windows waits briefly for a write in progress.
-        data = json.loads(read_text(path, encoding="utf-8"))
+        data = jsontext.loads(read_text(path, encoding="utf-8"))
     except (OSError, ValueError):
         return None
     value = data.get("seen_version") if isinstance(data, dict) else None
@@ -62,10 +64,10 @@ def mark_seen(version: str, path: Path | None = None) -> bool:
     path = path or intro_path()
     text = json.dumps({"seen_version": version}, indent=2) + "\n"
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        make_dir(path.parent)
         atomic_write_text(path, text)
     except OSError as exc:
-        log.warning("could not remember the opening for %s in %s: %s", version, path, exc)
+        log.warning("could not remember the opening for %s: %s", version, kind_of(exc))
         return False
     return True
 

@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from glimta.core.models.link import ConnectionIdentity
+from glimta.core.models.link import ConnectionIdentity, LinkPart
 from glimta.core.models.network import Network
 
 CONNECTED = "connected"
@@ -73,23 +73,66 @@ def _link_order(network: Network) -> tuple[bool, int, str]:
 def members_of(networks: Iterable[Network], connection: ConnectionIdentity) -> list[Network]:
     """The scanned records `connection` uses - a Link, or a row made from one -
     each BSSID once, in the connection's own order. Everything that looks for
-    a known connection among scanned networks asks this.
+    a known connection among scanned networks asks this. A BSSID the scan
+    lists more than once, under another name or on another channel, is the
+    record marked as associated; with none marked, which record it is is not
+    known and none is taken (unclear_bssids).
 
     By BSSID: the connected one, or the BSSIDs of a multi-link connection's
-    links. Only a multi-link connection that names none is looked for by its
+    links. A multi-link connection that names none is looked for by its
     address as a whole, and then a record has to be marked as well: an access
-    point's other radios carry the same mld_address without being in use."""
+    point's other radios carry the same mld_address without being in use. One
+    that names some of its links has those, and after them the marked records
+    that can be one of the others (_may_be)."""
     networks = list(networks)
     if connection.bssids:
+        unclear = unclear_bssids(networks, connection)
         first: dict[str, Network] = {}
         for n in networks:
-            first.setdefault(n.bssid, n)
-        return [first[bssid] for bssid in dict.fromkeys(connection.bssids) if bssid in first]
+            held = first.setdefault(n.bssid, n)
+            if n.associated is True and held.associated is not True:
+                first[n.bssid] = n
+        named = [first[bssid] for bssid in dict.fromkeys(connection.bssids) if bssid in first and bssid not in unclear]
+        others = [net for net in _marked(networks, connection) if net.bssid not in connection.bssids
+                  and any(_may_be(net, part) for part in connection.unnamed_links)]
+        return named + others
+    return _marked(networks, connection)
+
+
+def _marked(networks: list[Network], connection: ConnectionIdentity) -> list[Network]:
+    """The records marked as associated that carry the address of a multi-link
+    connection as a whole, each BSSID once, in the order of the links."""
     if connection.mld_address is None:
         return []
     marked = {n.bssid: n for n in reversed(networks)
               if n.mld_address == connection.mld_address and n.associated is True}
     return sorted(marked.values(), key=_link_order)
+
+
+def _may_be(network: Network, part: LinkPart) -> bool:
+    """Whether a record can be the link `part`, whose address is not known: by
+    the link id where both have one, else by the frequency where both have
+    that. Where neither can be compared, nothing speaks against it."""
+    if network.mlo_link_id is not None and part.link_id is not None:
+        return network.mlo_link_id == part.link_id
+    return network.freq_mhz is None or part.freq_mhz is None or network.freq_mhz == part.freq_mhz
+
+
+def unclear_bssids(networks: Iterable[Network], connection: ConnectionIdentity) -> frozenset[str]:
+    """The BSSIDs of `connection` that the scan lists more than once with no
+    record marked as associated: which of the records the connection uses is
+    not known."""
+    marks: dict[str, list[bool]] = {}
+    for n in networks:
+        if n.bssid in connection.bssids:
+            marks.setdefault(n.bssid, []).append(n.associated is True)
+    return frozenset(bssid for bssid, marked in marks.items() if len(marked) > 1 and not any(marked))
+
+
+def record_unclear(networks: Iterable[Network], connection: ConnectionIdentity) -> bool:
+    """Whether the one BSSID of a connection is such a BSSID: its access point
+    is then not known, like that of a connection over several links."""
+    return connection.bssid is not None and connection.bssid in unclear_bssids(networks, connection)
 
 
 def naming_bssid(connection: ConnectionIdentity, members: Iterable[Network]) -> str | None:
@@ -114,15 +157,15 @@ def connections_of(networks: Iterable[Network]) -> ScanConnections:
     for n in networks:
         if n.associated is True:
             marked.setdefault(n.mld_address or n.bssid, []).append(n)
-    unknown = tuple(dict.fromkeys(n.bssid for n in networks if n.associated is None))
+    unknown = tuple(dict.fromkeys(net.bssid for net in networks if net.associated is None))
     if marked:
         connections = []
         for key, members in marked.items():
             members.sort(key=_link_order)
             connections.append(Connection(
                 key=key,
-                bssids=tuple(dict.fromkeys(n.bssid for n in members)),
-                ssid=next((n.ssid for n in members if n.ssid and not n.hidden), None),
+                bssids=tuple(dict.fromkeys(net.bssid for net in members)),
+                ssid=next((net.ssid for net in members if net.ssid and not net.hidden), None),
             ))
         return ScanConnections(CONNECTED, tuple(connections), unknown)
     if unknown or not networks:

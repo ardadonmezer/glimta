@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from glimta.core.logline import failure
 from glimta.core.recording import (
     FORMATS,
     PLANNED_MAX,
@@ -95,12 +96,15 @@ class TurnResult:
     detail-free sentence the *panel* shows (``messages.describe_for_panel``).
     Kept apart on purpose: diagnostic detail belongs in session-meta.json,
     not in the primary view - the panel never shows internal error detail.
+    ``code`` is the same reason as one of the runners' codes
+    (glimta.web.run_errors.classify); it is stored beside ``reason``.
     """
 
     outcome: TurnOutcome
     reason: str | None = None
     exit_code: int | None = None
     panel_reason: str | None = None
+    code: str | None = None
 
 
 def _utcnow_iso() -> str:
@@ -367,6 +371,7 @@ class AutoScanSession:
                 at_utc=_utcnow_iso(),
                 reason=result.reason or "unknown",
                 exit_code=result.exit_code,
+                code=result.code,
             )
         )
         panel_reason = result.panel_reason or result.reason or "unknown"
@@ -412,8 +417,8 @@ class AutoScanSession:
             if self._on_finish is not None:
                 try:
                     self._on_finish(self._meta)
-                except Exception:  # noqa: BLE001 - a listener must not break the session's end
-                    log.exception("auto-scan %s: the end listener failed", self._meta.session_id)
+                except Exception as exc:  # noqa: BLE001 - a listener must not break the session's end
+                    log.error("auto-scan %s: the end listener failed: %s", self._meta.session_id, failure(exc))
 
 
 # --- the controller: one session at a time, on app.state ----------------

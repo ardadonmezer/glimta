@@ -11,6 +11,7 @@ never fails on its own), 1 grant/revoke did not go through.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from glimta import i18n, messages
@@ -34,6 +35,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Its REQUIRE_ENV, spelled out: this command loads a fixed set of modules,
+    # and the guard for development is not one of them unless it was asked for.
+    if os.environ.get("GLIMTA_REQUIRE_OWN_DIRS"):
+        from glimta.core.own_dirs import require_own_dirs
+
+        require_own_dirs()
     # Language before the parser, so --help speaks it (see glimta.cli.main).
     i18n.use(i18n.requested(argv))
     parser = build_parser()
@@ -62,7 +69,8 @@ def main(argv: list[str] | None = None) -> int:
         # The failure's id and plain values (authorize.failure_reason) are
         # what the message layer words.
         message = messages.describe_authorize_failure(*authorize.failure_reason(exc))
-        print(t("cli.error_prefix", message=message), file=sys.stderr)
+        if sys.stderr is not None:  # not glimta.core.streams: this command's modules are a closed set
+            print(t("cli.error_prefix", message=message), file=sys.stderr)
         return 1
 
     if args.action == "grant":

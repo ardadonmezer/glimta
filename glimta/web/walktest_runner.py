@@ -57,6 +57,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
+from glimta import messages
 from glimta.core.models import ScanResult
 from glimta.core.scanner.errors import InterfaceGone, NoWirelessHardware, UnknownInterface
 from glimta.core.models.frequency import channel_for_freq
@@ -74,6 +75,7 @@ from glimta.core.snapshots import (
 from glimta.web.snapshot_runner import _safe_connection
 from glimta.core.walktests import (
     CAPTURE_MODES,
+    SAMPLE_INTERVAL_S,
     WalkSample,
     WalktestAreaMeta,
     WalktestMeta,
@@ -107,11 +109,6 @@ from glimta.web.snapshot_runner import (
 #: user who leaves the app open in one room must not have the WHOLE tour cut
 #: short, only that one room's sampling.
 DEFAULT_AREA_CEILING_S = 30 * 60.0
-
-#: How often the sampler ticks. A seam, not a constant most callers change -
-#: the design calls for 1 Hz; tests use a much smaller value to exercise
-#: real threading/timing without a slow suite.
-SAMPLE_INTERVAL_S = 1.0
 
 #: start()'s default capture mode - one closing scan per area. The other
 #: value, "snapshot", is what the module docstring describes; the wizard
@@ -242,6 +239,7 @@ class WalkTestSession:
         transient_errors: tuple[type[Exception], ...] = TRANSIENT_SCAN_ERRORS,
         retry_delay_s: float = RETRY_DELAY_SECONDS,
         connection_reader=None,
+        block_behind: Callable[[Exception, str | None], str | None] | None = None,
         source_platform: str,
     ) -> None:
         #: The scanner's platform word, asked by the controller when the
@@ -254,6 +252,14 @@ class WalkTestSession:
         #: fields are not produced two different ways. None (older callers,
         #: tests) leaves both fields None: "not recorded", the run unaffected.
         self._connection_reader = connection_reader
+        #: (failure, card) -> the sentence for a known block that kept the card
+        #: from being read, or None. Asked once per failure.
+        self._block_behind = block_behind
+        #: What it said for the sampling failure that ended the run, and for
+        #: the closing of the current area. In status() alone: the record keeps
+        #: its codes and words.
+        self._block_error: str | None = None
+        self._closing_block_error: str | None = None
         self._scan = scan
         self._walktest_dir = walktest_dir
         self._meta = meta
@@ -392,7 +398,7 @@ class WalkTestSession:
 
     @property
     def last_closed_area(self) -> dict | None:
-        """``{"area_id", "area_name", "scan_error"}`` for the most recently
+        """``{"area_id", "area_name", "scan_error", ...}`` for the most recently
         CLOSED area (its samples written, its closing scan attempted), or
         None before any area has closed. ``scan_error`` is None when the
         closing scan succeeded. NOT cleared when the next area starts
@@ -457,6 +463,17 @@ class WalkTestSession:
         """Which kind of failure ended the run (glimta.web.run_errors), or None."""
         return self._last_error_code
 
+    @property
+    def block_error(self) -> str | None:
+        """The sentence for what kept the card from being read, where the
+        sampling failure that ended the run came from a known block outside
+        the application; None otherwise. `last_error` and its code are what
+        they are without it."""
+        return self._block_error
+
+    def _ask_block(self, exc: Exception) -> str | None:
+        return None if self._block_behind is None else self._block_behind(exc, self._meta.interface)
+
     # --- the loop ---------------------------------------------------------
 
     def _loop(self) -> None:
@@ -501,7 +518,7 @@ class WalkTestSession:
                     if area_dir.is_dir():
                         delete_walktest_area_dir(area_dir)
                 except Exception as area_exc:  # noqa: BLE001
-                    log_run_error(log, f"walk-test {self._meta.walktest_id}/{current}: could not discard the area", area_exc)
+                    log_run_error(log, f"walk-test {self._meta.walktest_id}: could not discard the area", area_exc)
                 self._meta.area_status[current] = "aborted"
             try:
                 self._finish("aborted", self._abort_reason or ABORT_REASON_INTERNAL_ERROR)
@@ -557,6 +574,7 @@ class WalkTestSession:
         self._current_area = area_id
         self._current_area_samples = 0
         self._closing_progress = None
+        self._closing_block_error = None
         with self._control:
             # Nor may a stale "next" skip this area's wait.
             self._advance.clear()
@@ -597,6 +615,8 @@ class WalkTestSession:
                 # timing out, a parse error, a disk) is named by its own
                 # kind - it was all "interface_lost" before.
                 self._abort_reason = ABORT_REASON_INTERFACE_LOST if _card_gone(exc) else err.code
+                self._block_error = (messages.describe_block(getattr(exc, "reason_id", None))
+                                     or self._ask_block(exc))
                 return self._abort_area(area_id, area_dir)
 
             _append_walk_sample(area_dir, sample)
@@ -729,8 +749,9 @@ class WalkTestSession:
                 result = self._scan()
                 write_walktest_scan(area_dir, 0, result, ["json"])
             except Exception as exc:
-                log_run_error(log, f"walk-test {self._meta.walktest_id}/{area_id}: closing scan failed", exc)
+                log_run_error(log, f"walk-test {self._meta.walktest_id}: closing scan failed", exc)
                 _record_scan_error(area_meta, exc)
+                self._closing_block_error = self._ask_block(exc)
                 write_walktest_area_meta(area_dir, area_meta)
 
         self._record_closed_area(area_meta)
@@ -804,9 +825,10 @@ class WalkTestSession:
                 wait=self._stop.wait,
             )
         except Exception as exc:
-            log_run_error(log, f"walk-test {self._meta.walktest_id}/{area_id}: closing snapshot failed", exc)
+            log_run_error(log, f"walk-test {self._meta.walktest_id}: closing snapshot failed", exc)
             delete_snapshot_dir(snapshot_dir)
             _record_scan_error(area_meta, exc)
+            self._closing_block_error = self._ask_block(exc)
             write_walktest_area_meta(area_dir, area_meta)
             return True
 
@@ -839,6 +861,9 @@ class WalkTestSession:
             "scan_error": area_meta.scan_error,
             "scan_error_detail": area_meta.scan_error_detail,
             "scan_error_code": area_meta.scan_error_code,
+            # Not in area-meta.json (see _closing_block_error); the key is
+            # there only when there is something to say.
+            **({} if self._closing_block_error is None else {"block_error": self._closing_block_error}),
         }
 
     def _finish(self, status: str, abort_reason: str | None = None) -> None:
@@ -896,6 +921,7 @@ class WalkTestController:
         transient_errors: tuple[type[Exception], ...] = TRANSIENT_SCAN_ERRORS,
         retry_delay_s: float = RETRY_DELAY_SECONDS,
         connection_reader=None,
+        block_behind: Callable[[Exception, str | None], str | None] | None = None,
         platform: Callable[[], str],
     ) -> None:
         #: The scanner's platform word (Scanner.platform), asked when a
@@ -919,6 +945,8 @@ class WalkTestController:
         # create_app gives SnapshotController, so a walk-test's snapshot
         # records connection_start/_end exactly as a direct one does.
         self._connection_reader = connection_reader
+        # What kept the card from being read, asked after a failure (app.py).
+        self._block_behind = block_behind
         self._session: WalkTestSession | None = None
         self._lock = threading.Lock()
 
@@ -1010,6 +1038,7 @@ class WalkTestController:
                     transient_errors=self._transient_errors,
                     retry_delay_s=self._retry_delay_s,
                     connection_reader=self._connection_reader,
+                    block_behind=self._block_behind,
                     source_platform=self._platform(),
                 )
                 self._session.start()
@@ -1125,5 +1154,7 @@ class WalkTestController:
             "last_error": session.last_error,
             "last_error_detail": session.last_error_detail,
             "last_error_code": session.last_error_code,
+            # Only when a known block was found: no other answer has the key.
+            **({} if session.block_error is None else {"block_error": session.block_error}),
         }
         return state

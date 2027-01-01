@@ -57,10 +57,28 @@ class WirelessInterface:
     # with the listing; not in to_dict().
     multi_link: bool = False
 
+    # The card's connection was asked for and could not be READ, so the
+    # missing ssid does not say "not connected". A scanner sets it on a card
+    # whose link reading failed while the list was made; a card without a
+    # connection, and one nobody asked, keep False.
+    link_unread: bool = False
+
+    # The scanner learned while it made the list that the card's radio is
+    # switched off. Nobody asks for it (Scanner.radio_state is asked where a
+    # scan failed): False says nothing, and is what Linux's list always says.
+    radio_off: bool = False
+
+    # The card's connection was read and is there. A scanner sets it where the
+    # listing came without a name: a network can hide its name, or have none
+    # that can be shown, and the card is connected to it all the same. Not in
+    # to_dict(); the web layer names the connected cards beside the list.
+    associated: bool = False
+
     @property
     def connected(self) -> bool:
-        """Connectedness is derived from the presence of an ssid field."""
-        return self.ssid is not None
+        """Whether the card has a connection: a name in the listing, or a
+        link that was read (associated)."""
+        return self.ssid is not None or self.associated
 
     def to_dict(self) -> dict:
         return {
@@ -76,4 +94,7 @@ class WirelessInterface:
             "bands": self.bands,
             "operstate": self.operstate,
             "admin_up": self.admin_up,
+            # Only where they say something: an ordinary entry keeps its keys.
+            **({"link_unread": True} if self.link_unread and not self.connected else {}),
+            **({"radio_off": True} if self.radio_off else {}),
         }

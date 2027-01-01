@@ -122,7 +122,7 @@ def _blocks(text: str) -> list[tuple[re.Match, str]]:
             found.append((header, []))
         elif found:
             found[-1][1].append(line)
-    return [(header, "\n".join(lines)) for header, lines in found]
+    return [(first, "\n".join(lines)) for first, lines in found]
 
 
 def _build_station(header: re.Match, body: str) -> Station:

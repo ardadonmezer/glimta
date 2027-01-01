@@ -74,10 +74,27 @@ PINNED = {
 
 
 #: name -> value: what the reader of a scan file accepts, one word more than
-#: the scanner writes. No parser hands these out.
+#: the scanner writes; and the words only the scanner of another platform gives.
+#: No parser hands these out.
 READ_ONLY = {
     "READ_CENTER_SOURCES": ("ht", "vht", "primary", "he-6ghz", "he-6ghz-inferred", "eht-6ghz", "android-framework"),
     "READ_GENERATION_IES": ("eht", "he", "vht", "ht", "legacy-rates", "no-generation-ie", "android-framework"),
+    "RETRY_COUNTER_CARD_PHY_TOTAL": "card_phy_total",
+    "RETRY_COUNTER_BASES": ("card_phy_total",),
+    "RATE_APPROXIMATE": "approximate",
+    "RATE_MARKS": ("measured", "calculated", "approximate"),
+    # What an analysis is told of where a scan came from (anonymise.source_kind).
+    "SOURCE_KIND_IW": "iw",
+    "SOURCE_KIND_MOCK": "mock",
+    "SOURCE_KIND_WLAN": "wlanapi",
+    "SOURCE_KIND_ANDROID": "wifimanager",
+    "SOURCE_KINDS": ("iw", "mock", "wlanapi", "wifimanager"),
+    # What an analysis is told of a scan's age (scan_age.freshness).
+    "HEARD_TIME_KINDS": ("iw", "mock", "wlanapi"),
+    "SCAN_FRESH": "fresh",
+    "SCAN_STALE": "stale",
+    "SCAN_FRESHNESS_UNKNOWN": "unknown",
+    "SCAN_FRESHNESS": ("fresh", "stale", "unknown"),
 }
 
 

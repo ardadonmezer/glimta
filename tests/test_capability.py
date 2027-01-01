@@ -556,17 +556,17 @@ def test_log_an_expected_failure_is_one_line_without_a_traceback(caplog, make, c
     (record,) = records
     assert record.levelno == logging.WARNING
     assert not record.exc_info
-    assert record.getMessage().startswith(f"{GATHER}: {cls}(")
+    assert record.getMessage().startswith(f"{GATHER}: {cls} (")
     assert "\n" not in record.getMessage()
     # Nothing else in the application logged for it either.
     assert [r for r in caplog.records if r.name.startswith("glimta")] == records
 
 
-@pytest.mark.parametrize("breaks, cls_source", [
-    ((("iwtext", "parse_iw_phy"), ("phy_parser", "parse_iw_phy")), "'iw phy'"),
-    ((("real", "parse_iw_dev"),), "'/test/iw dev'"),
+@pytest.mark.parametrize("breaks", [
+    (("iwtext", "parse_iw_phy"), ("phy_parser", "parse_iw_phy")),
+    (("real", "parse_iw_dev"),),
 ], ids=["phy-listing-unreadable", "card-list-unreadable"])
-def test_log_unreadable_output_is_one_line_from_the_gathering(caplog, monkeypatch, breaks, cls_source):
+def test_log_unreadable_output_is_one_line_from_the_gathering(caplog, monkeypatch, breaks):
     """The gathering's own record only: the scanner layer's own records
     (parsed(), glimta.core.scanner.iwtext) are that layer's, not pinned here."""
     _break(monkeypatch, *breaks)
@@ -574,7 +574,7 @@ def test_log_unreadable_output_is_one_line_from_the_gathering(caplog, monkeypatc
     assert reason == "failed"
     (record,) = records
     assert record.levelno == logging.WARNING and not record.exc_info
-    assert record.getMessage().startswith(f"{GATHER}: IwOutputUnreadable(command={cls_source}")
+    assert record.getMessage() == f"{GATHER}: IwOutputUnreadable (command_failed)"
 
 
 def test_log_an_unreadable_phy_listing_is_one_scanner_line_and_the_gatherings(caplog, monkeypatch):
@@ -594,32 +594,22 @@ def test_log_an_unreadable_phy_listing_is_one_scanner_line_and_the_gatherings(ca
     lambda: _Raising(list_error=RuntimeError("planted")),
     lambda: _Raising(phy_error=RuntimeError("planted")),
 ], ids=["card-list", "phy-listing"])
-def test_log_an_unexpected_exception_keeps_its_traceback(caplog, make):
+def test_log_an_unexpected_exception_says_where_it_happened(caplog, make):
     reason, records = _gather_log(caplog, make())
     assert reason == "failed"
     (record,) = records
     assert record.levelno == logging.WARNING
-    assert record.exc_info and record.exc_info[0] is RuntimeError
-    assert record.getMessage() == GATHER
+    assert not record.exc_info
+    assert record.getMessage().startswith(f"{GATHER}: RuntimeError at glimta.core.scanner.iwtext:")
+    assert " < glimta.web.app:" in record.getMessage()
+    assert "planted" not in record.getMessage()
 
 
-def test_log_the_gatherings_line_is_the_errors_str_cut_at_200(caplog):
-    """The line's helper (glimta.core.logline.one_line) folds line breaks
-    before it cuts; a scanner error's str() repr's its fields and holds no
-    raw break, so the line for an iw answer full of breaks is str() cut at
-    200 characters with "..." - the same line as without the fold."""
-    detail = "synthetic first line\r\n" + "synthetic next line\n" * 30
+def test_log_an_iw_answer_is_not_in_the_gatherings_line(caplog):
+    """What a program printed is for the page's detail; the log has the
+    failure's kind and the exit code."""
+    detail = "command failed: synthetic line\r\n" + "synthetic line\n" * 40
     _, records = _gather_log(caplog, _real(dev=(1, "", detail)))
     (record,) = records
-    text = str(IwFailed(command="/test/iw dev", detail=detail.strip(), exit_code_from_iw=1))
-    assert len(text) > 200 and "\n" not in text and "\r" not in text
-    assert record.getMessage() == f"{GATHER}: {text[:200]}..."
-
-
-def test_log_a_multi_line_iw_answer_stays_on_one_short_line(caplog):
-    detail = "command failed: first line\n" + "second line\n" * 40
-    _, records = _gather_log(caplog, _real(dev=(1, "", detail)))
-    (record,) = records
-    message = record.getMessage()
-    assert "\n" not in message and not record.exc_info
-    assert message.endswith("...") and len(message) <= len(GATHER) + 2 + 200 + 3
+    assert record.getMessage() == f"{GATHER}: IwFailed (command_failed, exit code 1)"
+    assert not record.exc_info

@@ -20,13 +20,17 @@
 #          none of the three regressions this re-run watches for (a dropped
 #          scriptlet's warnings coming back, or .INSTALL missing/wrong) showed
 #          up. Re-runnable: tools/verify-aur-pkgbuild.sh.
-# STILL UNVERIFIED: source=() points at a GitHub release asset that does not
-#          exist until the first 0.1.0 tag, so the verification used a local
-#          `git archive` tarball and sha256sums=('SKIP'). The real asset and
-#          its checksum are unchecked.
+#          Run again for 0.2.0 on 28 December 2026, with the file source=()
+#          names: makepkg downloaded the release asset, its checksum matched
+#          the one below, and the build, check() and the path checks passed
+#          (tools/verify-aur-pkgbuild.sh --release).
+# NOT VERIFIED: this package has not been published to the AUR, so nothing
+#          about it there has been tried. The container has no WiFi card and
+#          no display either: a scan, the password prompt and the window were
+#          not tried from this package.
 
 pkgname=glimta
-pkgver=0.2.0
+pkgver=0.2.1
 pkgrel=1
 pkgdesc="Simple, honest WiFi scanning and analysis for Linux"
 arch=('any')
@@ -81,9 +85,12 @@ checkdepends=('python-pytest' 'python-httpx' 'python-fastapi' 'uvicorn'
 # 0.1.0. This asset is the injected one, and it carries debian/, packaging/rpm/
 # and fixtures/, which check() needs.
 source=("https://github.com/ardadonmezer/glimta/releases/download/v$pkgver/glimta-$pkgver.tar.gz")
-# Deliberate placeholder until the first real tag and release exist; to be
-# replaced with the asset's real sum before this is submitted, since SKIP
-# disables the only integrity check there is.
+# The sum of the release asset above, for this pkgver only. A release's file
+# does not exist before its tag, so a change of pkgver sets this back to 'SKIP'
+# until the new file is there, and then to its real sum; .SRCINFO follows both
+# times. Not submitted to the AUR with SKIP: it turns off the only integrity
+# check there is.
+# The file of 0.2.1 does not exist yet.
 sha256sums=('SKIP')
 
 build() {
@@ -188,6 +195,6 @@ package() {
     install -Dm644 "packaging/icons/png/icon-teal-$size.png" \
       "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/net.glimta.Glimta.png"
   done
-  install -Dm644 packaging/icons/svg/icon-teal.svg \
+  install -Dm644 glimta/web/static/app-icon.svg \
     "$pkgdir/usr/share/icons/hicolor/scalable/apps/net.glimta.Glimta.svg"
 }

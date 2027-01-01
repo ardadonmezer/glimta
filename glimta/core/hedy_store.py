@@ -205,11 +205,22 @@ class Conversation:
             pending_request=_object_or_none(data["pending_request"], "pending_request"),
             last_credit=_object_or_none(data["last_credit"], "last_credit"),
             last_daily=_object_or_none(data["last_daily"], "last_daily"),
-            measurement=_object_or_none(data.get("measurement"), "measurement"),
+            measurement=_measurement(data.get("measurement")),
             pending_result=_object_or_none(data.get("pending_result"), "pending_result"),
             card_maps=card_maps,
             schema_version=data["schema_version"],
         )
+
+
+def _measurement(value) -> dict | None:
+    """The series being measured: what its progress is worked out from is
+    there and of its kind."""
+    found = _object_or_none(value, "measurement")
+    if found is not None and not (
+            isinstance(found.get("session_id"), str) and isinstance(found.get("count"), int)
+            and isinstance(found.get("interval_s"), (int, float))):
+        raise ValueError("measurement is malformed")
+    return found
 
 
 def _from_dict_strict(data: dict) -> Conversation:
@@ -271,7 +282,7 @@ def list_conversations(root: Path | None = None) -> list[dict]:
             conversation = load(stem, root=folder)
         except (ConversationUnreadable, ConversationNotFound) as exc:
             code = exc.code if isinstance(exc, ConversationUnreadable) else "record_missing"
-            log.warning("hedy conversation %s is unreadable: %s", stem, exc)
+            log.warning("hedy conversation %s is unreadable: %s", stem, code)
             bad.append({"id": stem, "broken": True, "code": code})
             continue
         good.append({

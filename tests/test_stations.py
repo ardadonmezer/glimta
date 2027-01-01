@@ -257,7 +257,7 @@ def test_the_real_scanner_names_the_station_dump_command_when_its_text_cannot_be
         assert raised.value.command == STATION_COMMAND
         assert raised.value.command != scanner.link_source_label(IF)
         (line,) = [r.getMessage() for r in caplog.records if r.name.startswith("glimta")]
-        assert line == f"the output of {STATION_COMMAND} could not be read: ValueError: a parser failure"
+        assert line.startswith("the output of iw could not be read: ValueError at glimta.core.scanner.iwtext:")
         detail = run_error(raised.value).detail
         assert detail == f"`{STATION_COMMAND}` failed: ValueError: a parser failure"
 

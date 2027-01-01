@@ -34,7 +34,8 @@ class Bitrate:
     `mark` and `cut` are for a rate whose fields were worked out from its Mbps:
     how firm the answer is, one of glimta.core.rates.MARKS, and whether it was
     found by reading the rate as cut rather than rounded. None means that
-    nothing was worked out - today always - and to_dict() then omits the key.
+    nothing was worked out - with the Linux scanner always - and to_dict() then
+    omits the key. The mark is of `mcs`, `nss` and `width_mhz`, never of `mbps`.
     """
 
     mbps: float | None = None
@@ -45,6 +46,11 @@ class Bitrate:
     raw: str | None = None
     mark: str | None = None
     cut: bool | None = None
+
+    @property
+    def approximate(self) -> bool:
+        """Whether MCS, streams and width are worked out rather than reported."""
+        return self.mark == "approximate"  # vocabulary.RATE_APPROXIMATE
 
     def to_dict(self) -> dict:
         data = {
@@ -84,6 +90,12 @@ class ConnectionIdentity:
         return tuple(self.link_bssids) or ((self.bssid,) if self.bssid else ())
 
     @property
+    def unnamed_links(self) -> tuple[LinkPart, ...]:
+        """The links the system names and whose address is not known. A
+        stored row has none: it does not say that there was one."""
+        return ()
+
+    @property
     def link_unknown(self) -> bool:
         """A multi-link connection of which nothing says which link its
         signal, rates and counters belong to: it has no BSSID, frequency,
@@ -102,7 +114,8 @@ class ConnectionIdentity:
 class LinkPart:
     """One link of a multi-link connection, as the system names it."""
 
-    bssid: str
+    #: None when the system names the link and not its address.
+    bssid: str | None
     #: None when the system gives no id.
     link_id: int | None = None
     freq_mhz: int | None = None
@@ -155,6 +168,13 @@ class Link(ConnectionIdentity):
     # Converting it to ms would be derived data, so the raw unit is kept.
     beacon_int_tu: int | None = None
 
+    # A counter of retries that is not this connection's: what it counts is
+    # said by its basis (vocabulary.RETRY_COUNTER_BASES). Never read as
+    # Station.tx_retries. Both None where the system gives none - always on
+    # Linux, whose station entry counts the connection's own retries.
+    retry_counter: int | None = None
+    retry_counter_basis: str | None = None
+
     # A multi-link connection only (ConnectionIdentity, LinkPart). `links` is
     # empty when the system names none.
     mld_address: str | None = None
@@ -165,9 +185,31 @@ class Link(ConnectionIdentity):
         default_factory=lambda: datetime.now(timezone.utc).isoformat(timespec="seconds")
     )
 
+    def __post_init__(self) -> None:
+        if self.retry_counter is None:
+            self.retry_counter_basis = None
+
     @property
     def link_bssids(self) -> tuple[str, ...]:
-        return tuple(part.bssid for part in self.links)
+        """The BSSID of every link, as a record keeps them. Empty, like a
+        connection whose links are not named, when one of them is not known:
+        a part of the set would read as the whole of it, and as a change of
+        links beside a reading that has them all."""
+        found = tuple(part.bssid for part in self.links)
+        return () if None in found else found
+
+    @property
+    def bssids(self) -> tuple[str, ...]:
+        return tuple(part.bssid for part in self.links if part.bssid) or ((self.bssid,) if self.bssid else ())
+
+    @property
+    def unnamed_links(self) -> tuple[LinkPart, ...]:
+        return tuple(part for part in self.links if part.bssid is None)
+
+    def retry_counter_keys(self) -> dict:
+        if self.retry_counter is None:
+            return {}
+        return {"retry_counter": self.retry_counter, "retry_counter_basis": self.retry_counter_basis}
 
     def of_links(self, mld_address: str, links: Iterable[LinkPart]) -> Link:
         """This reading as that of a multi-link connection: `mld_address` is
@@ -188,7 +230,8 @@ class Link(ConnectionIdentity):
         )
 
     def to_dict(self) -> dict:
-        """The two multi-link keys only for a multi-link connection."""
+        """The two multi-link keys only for a multi-link connection, the two
+        of the retry counter only where there is one."""
         multi = {} if self.mld_address is None else {
             "mld_address": self.mld_address, "links": [part.to_dict() for part in self.links]}
         return {
@@ -214,5 +257,6 @@ class Link(ConnectionIdentity):
             "bss_flags": self.bss_flags,
             "dtim_period": self.dtim_period,
             "beacon_int_tu": self.beacon_int_tu,
+            **self.retry_counter_keys(),
             **multi,
         }

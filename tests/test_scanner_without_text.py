@@ -174,7 +174,7 @@ def test_a_failing_card_bands_leaves_the_bands_unknown_with_one_log_line(caplog)
     (record,) = [r for r in caplog.records if r.name.startswith("glimta")]
     assert record.name == "glimta.core.scanner.base" and record.levelno == logging.WARNING
     assert not record.exc_info
-    assert record.getMessage() == "card bands could not be read: ScanFailed()"
+    assert record.getMessage() == "card bands could not be read: ScanFailed (scan_failed)"
 
 
 def test_any_other_exception_of_card_bands_passes_through():

@@ -99,6 +99,21 @@ def test_a_recipe_for_a_quote_the_guide_dropped_is_refused():
         build(guide_text=text)
 
 
+def test_a_renamed_label_keeps_its_old_name_until_the_guide_drops_it(tmp_path, monkeypatch):
+    """The list may hold only what the guide still quotes and no screen says.
+    The guide has no such label now, so this one is the test's own."""
+    old = {lang: f"The old name ({lang})" for lang in ui_names.load_locales()}
+    monkeypatch.setattr(ui_names, "RENAMED", {"The old name": old})
+    text = GUIDE.read_text(encoding="utf-8")
+    assert build(guide_text=text + '- "The old name"\n')["tr"]["The old name"] == old["tr"]
+    locales = _locales_copy(tmp_path)
+    _relabel(locales, "en", "web.import_label", "The old name")
+    with pytest.raises(UiNamesError, match="'The old name': listed as renamed"):
+        build(guide_text=text + '- "The old name"\n', locales_dir=locales)
+    with pytest.raises(UiNamesError, match="no longer has: \\['The old name'\\]"):
+        build(guide_text=text)
+
+
 def test_a_missing_key_in_a_locale_is_refused(tmp_path):
     locales = _locales_copy(tmp_path)
     path = locales / "sv.json"

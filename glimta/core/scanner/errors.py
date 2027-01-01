@@ -45,6 +45,7 @@ NEUTRAL_REASON_IDS = frozenset({
     "scan_results_unread",
     "ambiguous_interface",
     "ambiguous_link_interface",
+    "link_interface_unread",
     "unknown_interface",
     "fixture_interface_mismatch",
     "no_wireless_hardware",
@@ -122,6 +123,17 @@ class ScannerError(Exception):
         is raised: a field can be completed after the raise
         (AmbiguousInterface's listing). Not stored on the instance."""
         return {}
+
+    @property
+    def log_facts(self) -> tuple[str, ...]:
+        """What a log line may say of this failure beside its class
+        (glimta.core.logline.kind_of): the reason, when it is one of
+        REASON_IDS, and a command's exit code. The fields and str() are not
+        for the log: they can hold a card's name, a path, or a text heard
+        over the air."""
+        reason, code = self.reason_id, getattr(self, "exit_code_from_iw", None)
+        return ((reason,) if isinstance(reason, str) and reason in REASON_IDS else ()) + (
+            (f"exit code {code:d}",) if isinstance(code, int) else ())
 
     def __str__(self) -> str:
         shown = ", ".join(f"{name}={getattr(self, name)!r}" for name in self.fields)
@@ -237,6 +249,14 @@ class AmbiguousLinkInterface(_Candidates):
     """
 
     reason_id = "ambiguous_link_interface"
+
+
+class LinkInterfaceUnread(InterfaceError):
+    """Several cards, none known to be connected, and the connection of at
+    least one could not be read: which one the link view should follow is not
+    known, and "none is connected" would be a claim."""
+
+    reason_id = "link_interface_unread"
 
 
 class UnknownInterface(InterfaceError):

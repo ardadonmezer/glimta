@@ -18,7 +18,7 @@
 #   --presigned  PRESIGNED_DIR  optional: rpm files signed by an earlier run, see below
 #   FORCE_RESIGN=1              ignore PRESIGNED_DIR and sign every rpm again
 #   SUITE                       apt suite name (default: stable)
-#   APT_ARCHES                  Release "Architectures:" (default: all amd64 arm64)
+#   APT_ARCHES                  Release "Architectures:" (default: all amd64 arm64 i386)
 #
 # Output:
 #   apt/dists/<suite>/{InRelease,Release,Release.gpg}
@@ -62,7 +62,7 @@ REPO_URL=${REPO_URL:-}
 PRESIGNED_DIR=${PRESIGNED_DIR:-}
 FORCE_RESIGN=${FORCE_RESIGN:-0}
 SUITE=${SUITE:-stable}
-APT_ARCHES=${APT_ARCHES:-all amd64 arm64}
+APT_ARCHES=${APT_ARCHES:-all amd64 arm64 i386}
 COMPONENT=main
 
 fail() { echo "build_repo: $*" >&2; exit 1; }
@@ -127,7 +127,9 @@ for arch in $APT_ARCHES; do
 done
 
 # The packages are Architecture: all. Their index is binary-all/Packages;
-# the other architectures named in Release get an empty one. Paths in
+# the other architectures named in Release get an empty one. i386 is there for
+# amd64 machines that also have i386 enabled: without its index, every
+# apt update on them prints a notice about this repository. Paths in
 # Packages are relative to the repository root, hence the cd.
 (cd "$APT" && apt-ftparchive packages "$POOL") > "$DIST/$COMPONENT/binary-all/Packages"
 for arch in $APT_ARCHES; do

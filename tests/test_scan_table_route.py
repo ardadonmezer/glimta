@@ -146,7 +146,7 @@ def test_the_warning_is_logged_once_per_process(caplog):
         s.scan(IFACE)
     (line,) = warnings_of(caplog)
     assert "scan results are read from the text iw prints" in line
-    assert "socket: made up" in line
+    assert "TableUnusable (socket)" in line and "made up" not in line
     assert IFACE not in line and "example" not in line
 
 

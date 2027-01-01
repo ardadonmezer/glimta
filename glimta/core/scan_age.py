@@ -5,8 +5,9 @@ updated its entry for it from a received frame. "Last heard", here and in the
 texts, means that; it does not say that this scan heard the network.
 This module is the one place that decides how an age is counted for a reader,
 which entry is old, and when most of a scan is. The page and the command line
-both ask it. It reads networks and changes nothing: no record, export or
-payload carries what it answers.
+both ask it, and what is sent for an analysis carries its verdict on the scan
+(freshness). It reads networks and changes nothing: no record and no export
+has what it answers.
 """
 
 from __future__ import annotations
@@ -15,12 +16,22 @@ from collections.abc import Iterable
 from typing import NamedTuple
 
 from glimta.core.models.network import Network
+from glimta.core.models.vocabulary import (
+    HEARD_TIME_KINDS,
+    SCAN_FRESH,
+    SCAN_FRESHNESS_UNKNOWN,
+    SCAN_STALE,
+)
 
 #: An entry last updated longer ago than this, in seconds, is old.
 OLD_AFTER_S = 15
 
 #: A scan with fewer entries to judge than this is never called mostly old.
 MOSTLY_OLD_MIN_ENTRIES = 3
+
+#: Networks whose "last heard" times are all this close together, in seconds,
+#: got them from one delivery of a list: a card hears its networks over seconds.
+ONE_DELIVERY_S = 0.010
 
 SECONDS = "seconds"
 MINUTES = "minutes"
@@ -58,5 +69,45 @@ def is_mostly_old(networks: Iterable[Network]) -> bool:
     """Whether more than half of a scan's entries are old, of at least
     MOSTLY_OLD_MIN_ENTRIES with a known age that are not the connected one:
     the card may not have scanned."""
-    judged = [is_old(network) for network in networks if _is_judged(network)]
+    judged = _verdicts(networks)
     return len(judged) >= MOSTLY_OLD_MIN_ENTRIES and 2 * sum(judged) > len(judged)
+
+
+def _verdicts(networks: Iterable[Network]) -> list[bool]:
+    """Of every entry that is judged, whether it is old."""
+    return [is_old(network) for network in networks if _is_judged(network)]
+
+
+def is_delivery(networks: Iterable[Network], kind: str | None, basis: str | None) -> bool:
+    """Whether the "last heard" times of a record from outside are of the
+    moment the system handed the list over, so that its ages say nothing of
+    the hearing.
+
+    `basis` is what the record says of itself ("heard", "delivered"), and it
+    settles it. Without one: the times of two networks or more, all within
+    ONE_DELIVERY_S - unless the scan is of a scanner whose times are of the
+    hearing (`kind`, one of HEARD_TIME_KINDS), where two networks of one
+    access point can be that close. A single time cannot be told."""
+    if basis is not None:
+        return basis == "delivered"
+    if kind in HEARD_TIME_KINDS:
+        return False
+    times = [network.last_seen_boottime_s for network in networks if network.last_seen_boottime_s is not None]
+    # Rounded as a package rounds them: the difference of two floats is not exact.
+    return len(times) >= 2 and round(max(times) - min(times), 6) <= ONE_DELIVERY_S
+
+
+def freshness(networks: Iterable[Network], kind: str | None) -> str:
+    """The verdict on a whole scan, one of vocabulary.SCAN_FRESHNESS. `kind`
+    is the kind of scanner it came from (anonymise.source_kind).
+
+    "stale" is is_mostly_old, whatever the kind: the page warns then, and an
+    entry handed over long ago was heard no later. "fresh" takes as many
+    known ages as that verdict does, and a scanner whose ages are of the
+    hearing (HEARD_TIME_KINDS); everything else is "unknown"."""
+    networks = list(networks)
+    if is_mostly_old(networks):
+        return SCAN_STALE
+    if kind not in HEARD_TIME_KINDS or len(_verdicts(networks)) < MOSTLY_OLD_MIN_ENTRIES:
+        return SCAN_FRESHNESS_UNKNOWN
+    return SCAN_FRESH

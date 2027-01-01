@@ -16,11 +16,14 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from glimta.core.hedy_payload import build_scan_payload
+from glimta.core.recording import write_scan
 from glimta.i18n import t
 from glimta.core.scanner.errors import AmbiguousLinkInterface
 from glimta.core.scanner.mock import MockScanner
@@ -167,7 +170,7 @@ def test_the_link_and_the_history_are_absent_until_the_link_view_is_read(app):
     assert "link" not in payload
     assert "rssi" not in payload
     # Findings are there regardless - the rules run without a link too.
-    assert set(payload) == {"payload_version", "source_kind", "networks", "findings"}
+    assert set(payload) == {"payload_version", "source_kind", "networks", "findings", "scan_freshness"}
 
 
 def test_a_disconnected_link_is_present_with_nulls_in_it():
@@ -236,7 +239,7 @@ def test_the_payload_keys_are_a_closed_list(payload):
     the list that is actually reachable from outside, and a route that wrapped
     or enriched the payload would pass the other test and fail this one."""
     assert set(payload) == {
-        "payload_version", "source_kind", "networks", "link", "rssi", "findings",
+        "payload_version", "source_kind", "networks", "link", "rssi", "findings", "scan_freshness",
     }
     # The export-contract fields are deliberately NOT here: payload_version
     # already versions this shape, and the payload is intentionally
@@ -250,7 +253,7 @@ def test_the_payload_keys_are_a_closed_list(payload):
         "band", "channel", "channel_source", "freq_mhz", "width_mhz",
         "center_freq_mhz", "center_freq2_mhz", "center_source", "signal_dbm",
         "encrypted", "security", "generation", "generation_basis",
-        "station_count", "channel_utilisation_pct",
+        "station_count", "channel_utilisation_pct", "age_s",
     }
     assert set(payload["link"]) == {
         "connected", "token", "ap", "hidden", "vendor", "vendor_basis",
@@ -302,7 +305,7 @@ def test_the_link_counters_do_not_reach_the_endpoint(payload):
 def test_the_history_arrives_as_a_summary_not_a_timeline(payload):
     """A timestamped series says whether someone was walking around."""
     assert payload["rssi"]["samples"] >= 1
-    assert "age_s" not in json.dumps(payload)
+    assert "age_s" not in json.dumps(payload["rssi"])
 
 
 # --- the claim itself, over HTTP --------------------------------------------
@@ -427,3 +430,27 @@ def test_the_panel_is_not_populated_at_load_time(script):
     assert "loadPayload();\nstartLinkPolling" not in script
     # Two calls: opening the panel, and a scan finishing under an open one.
     assert script.count("loadPayload();") == 2
+
+
+# --- the kind of scanner a record came from -----------------------------------
+
+
+@pytest.mark.parametrize("source, kind", [
+    ("iw:card 1", "iw"), ("mock:scan.txt", "mock"), ("wlanapi:card 1", "wlanapi"),
+    ("wifimanager:api37", "wifimanager"), ("another:card 1", None)])
+def test_every_listed_scanner_keeps_its_kind_in_all_three_places(tmp_path, source, kind):
+    """What is sent for an analysis, the preview of it, and the anonymised
+    file beside a record. A scanner that is not listed is not known."""
+
+    class Elsewhere(MockScanner):
+        def scan(self, requested=None):
+            return replace(super().scan(requested), source=source)
+
+    result = Elsewhere().scan()
+    assert build_scan_payload(result.networks, source=result.source)[0]["source_kind"] == kind
+    with TestClient(create_app(Elsewhere())) as c:
+        c.get("/api/scan")
+        assert c.get("/api/anonymised").json()["source_kind"] == kind
+    write_scan(tmp_path, 1, result, ["anon-json"])
+    (path,) = tmp_path.glob("*.anon.json")
+    assert json.loads(path.read_text(encoding="utf-8"))["source_kind"] == kind

@@ -12,7 +12,7 @@ the traffic is not known. Its links are the subject's members
 
 from __future__ import annotations
 
-from glimta.core.connections import members_of
+from glimta.core.connections import members_of, record_unclear
 from glimta.core.models import Network
 from glimta.core.models.link import Link
 from glimta.core.network_name import name_state
@@ -33,7 +33,9 @@ def find_subject(
     - Connected: the BSS is looked up by the link's BSSID. If the scan does not
       list it, the subject still exists - the link supplies band, channel and
       signal - but nothing the scan alone knows (width, generation, BSS Load).
-      A multi-link connection with several links has members and no BSS.
+      A multi-link connection with several links has members and no BSS. One
+      whose BSSID the scan lists more than once, none of them marked, has
+      neither: which record is the connected BSS is not known.
     - Own network: every BSS with the link's SSID, on every band, plus the
       connected BSS itself (the scan may list it without an SSID). An own
       network without a name has nothing to match on, so the connected BSS -
@@ -46,6 +48,7 @@ def find_subject(
     if link is not None and link.connected:
         members = members_of(networks, link)
         bss = next((n for n in members if n.bssid == link.bssid), None)
+        unclear = record_unclear(networks, link)
         if link.hidden or link.ssid is None:
             hidden = link.hidden or any(n.hidden for n in members)
             return Subject(
@@ -55,9 +58,11 @@ def find_subject(
                 own=members,
                 own_basis=OWN_BASIS_LINK,
                 own_nameless=nameless_reason(name_state(None, hidden)),
+                record_unclear=unclear,
             )
         own = [n for n in networks if n.ssid == link.ssid or any(n is m for m in members)]
-        return Subject(bss=bss, link=link, members=members, own=own, own_ssid=link.ssid, own_basis=OWN_BASIS_LINK)
+        return Subject(bss=bss, link=link, members=members, own=own, own_ssid=link.ssid,
+                       own_basis=OWN_BASIS_LINK, record_unclear=unclear)
 
     if picked_ssid is not None:
         own = [n for n in networks if n.ssid == picked_ssid]

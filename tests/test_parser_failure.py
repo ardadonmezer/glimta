@@ -21,6 +21,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from glimta import cli
+from glimta.core.logline import one_line
 from glimta.core.scanner import errors, iwtext
 from glimta.core.scanner.mock import MockScanner
 from glimta.web.app import create_app
@@ -44,8 +45,9 @@ def test_parsed_turns_a_parser_exception_into_a_scan_failure(caplog):
     assert isinstance(error.__cause__, ValueError)
     record = caplog.records[-1]
     assert record.exc_info is None
-    assert record.getMessage() == ("the output of iw:wlp2s0 could not be read: "
-                                   "ValueError: invalid literal for int() with base 10: '²'")
+    # The log says what kind and where; the text of the exception is in the error alone.
+    assert record.getMessage().startswith("the output of iw could not be read: ValueError at glimta.core.scanner.iwtext:")
+    assert "invalid literal" not in caplog.text and "wlp2s0" not in caplog.text
 
 
 def test_parsed_lets_a_scanner_error_through_and_bounds_the_detail():
@@ -69,44 +71,47 @@ def _failing_with(text):
     return parser
 
 
-def _logged(caplog, text) -> logging.LogRecord:
+def _logged(caplog, text, source="test:card") -> logging.LogRecord:
     """The one record parsed() writes for a parser raising ValueError(text)."""
     caplog.set_level(logging.DEBUG)
     caplog.clear()
     with pytest.raises(errors.IwOutputUnreadable):
-        iwtext.parsed(_failing_with(text), "", "test:card")
+        iwtext.parsed(_failing_with(text), "", source)
     (record,) = [r for r in caplog.records if r.name.startswith("glimta")]
     return record
 
 
-def test_parsed_logs_one_line_without_a_traceback_carrying_the_parsers_text(caplog):
-    record = _logged(caplog, "no frequency in 'synthetic'")
+@pytest.mark.parametrize("text", ["no frequency in 'synthetic'", "synthetic\nsecond", "synthetic\u2028x", "synthetic" * 500])
+def test_parsed_logs_one_line_without_the_parsers_text(caplog, text):
+    record = _logged(caplog, text)
     assert record.levelno == logging.ERROR
     assert record.exc_info is None and record.stack_info is None
-    assert record.getMessage() == ("the output of test:card could not be read: "
-                                   "ValueError: no frequency in 'synthetic'")
+    message = record.getMessage()
+    assert message.startswith("the output of iw could not be read: ValueError at glimta.core.scanner.iwtext:")
+    assert "synthetic" not in message and len(message.splitlines()) == 1 and len(message) < 200
 
 
-@pytest.mark.parametrize("brk", ["\n", "\r\n", "\r", " "], ids=["lf", "crlf", "cr", "line-separator"])
-def test_a_line_break_in_the_parsers_text_is_folded(caplog, brk):
-    message = _logged(caplog, f"first part{brk}second part").getMessage()
-    assert message == "the output of test:card could not be read: ValueError: first part second part"
-    assert len(message.splitlines()) == 1
+@pytest.mark.parametrize("source", [
+    "iw:synth0", "iw phy", "/opt/somebody/iw dev synth0 station dump", "/opt/some body/iw dev synth0 link",
+    "some body:synth0", "mock:recording.txt", ""])
+def test_the_log_says_iw_and_nothing_of_the_source(caplog, source):
+    record = _logged(caplog, "synthetic", source)
+    assert record.getMessage().startswith("the output of iw could not be read: ValueError at glimta.")
+    assert "body" not in record.getMessage() and "synth" not in record.getMessage()
 
 
-def test_a_long_parser_text_is_bounded_in_the_log_line(caplog):
-    detail = _logged(caplog, "9" * 5000).getMessage().split(" could not be read: ", 1)[1]
-    assert detail == ("ValueError: " + "9" * 5000)[:200] + "..."
+@pytest.mark.parametrize("brk", ["\n", "\r\n", "\r", "\u2028"], ids=["lf", "crlf", "cr", "line-separator"])
+def test_one_line_folds_a_line_break(brk):
+    assert one_line(f"first part{brk}second part") == "first part second part"
 
 
-def test_the_log_line_is_folded_before_it_is_bounded(caplog):
+def test_one_line_folds_before_it_bounds():
     # "x\r\n" is three characters before folding and two after: bounded
     # first and folded after, the line would come out shorter than the
     # bound and with its "..." in the wrong place.
     text = "x\r\n" * 150
-    detail = _logged(caplog, text).getMessage().split(" could not be read: ", 1)[1]
-    assert detail == " ".join(f"ValueError: {text}".splitlines())[:200] + "..."
-    assert len(detail) == 203
+    assert one_line(text) == " ".join(text.splitlines())[:200] + "..."
+    assert one_line("9" * 5000) == "9" * 200 + "..."
 
 
 def test_the_raised_error_keeps_the_parsers_text_as_it_was():
@@ -185,7 +190,7 @@ def test_each_parse_path_logs_one_error_under_the_scanner_logger(monkeypatch, ca
                                                                 logged):
     """Where a parse failure is logged is part of what the server prints
     (its log line carries the logger name): one ERROR line without a
-    traceback, carrying the parser's own text, under this logger name, on
+    traceback, saying the kind and the place, under this logger name, on
     each path - except card_bands(), which raises the same error with no
     record at all: its callers decide whether the failure is worth a line."""
     monkeypatch.setattr(iwtext, parser, _boom)
@@ -203,9 +208,9 @@ def test_each_parse_path_logs_one_error_under_the_scanner_logger(monkeypatch, ca
     (record,) = records
     assert record.name == "glimta.core.scanner.iwtext"
     assert record.levelno == logging.ERROR
-    assert record.msg == "the output of %s could not be read: %s"
+    assert record.msg == "the output of iw could not be read: %s"
     assert record.exc_info is None
-    assert record.getMessage().endswith(": ValueError: invalid literal for int() with base 10: '²'")
+    assert ": ValueError at glimta." in record.getMessage() and "invalid literal" not in record.getMessage()
 
 
 @pytest.mark.parametrize("target, call", [

@@ -56,7 +56,9 @@ def available() -> list[str]:
     languages = []
     for path in sorted(LOCALES_DIR.glob("*.json")):
         if _read(path) is None:
-            log.warning("locale file %s is not a JSON object and is ignored", path.name)
+            from glimta.core.logline import locale_file  # here: only a damaged file needs it
+
+            log.warning("a locale file is not a JSON object and is ignored: %s", locale_file(path.name))
         else:
             languages.append(path.stem)
     return languages
@@ -134,7 +136,9 @@ def windows_ui_languages() -> list[str]:
         import ctypes
         from ctypes import wintypes
 
-        function = ctypes.WinDLL("kernel32", use_last_error=True).GetUserPreferredUILanguages
+        from glimta.core.windll import system_dll
+
+        function = system_dll("kernel32", use_last_error=True).GetUserPreferredUILanguages
         function.argtypes = [wintypes.DWORD, ctypes.POINTER(wintypes.ULONG),
                              wintypes.LPWSTR, ctypes.POINTER(wintypes.ULONG)]
         function.restype = wintypes.BOOL

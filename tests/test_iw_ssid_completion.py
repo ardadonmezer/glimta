@@ -4,8 +4,8 @@ ssid line gets its network name from its own `iw dev <if> link`.
 Measured on kernel 7.0 with iw 6.17: an associated iwlwifi card printed
 type and channel in `iw dev` but no ssid line, while `iw dev <if> link` said
 connected - so the card list, the capability object and the autoscan note
-called it not connected. WirelessInterface.connected stays "ssid is not
-None"; the scanner fills the name in from the link reading.
+called it not connected. The scanner fills the name in from the link reading,
+and a link without a name is a connection too (WirelessInterface.associated).
 
 Pinned here command by command with a recording fake iw: which cards are
 asked (managed, no ssid line, not known to be down), what is written, that a
@@ -27,6 +27,7 @@ from glimta.core.scanner.iface import parse_iw_dev
 from glimta.core.scanner.link_parser import parse_link
 from glimta.core.scanner.mock import MockScanner
 from glimta.core.scanner.real import SCAN_VIA_DIRECT, RealScanner
+from glimta.messages import describe_interfaces
 from glimta.web.app import create_app
 
 COMPLETION_LOG = "glimta.core.scanner.iwtext"
@@ -132,6 +133,37 @@ def test_a_card_without_its_ssid_line_takes_the_name_from_its_link(sysfs):
     assert iw.link_calls() == [["dev", "wlp3s0", "link"]]
     # Only the name: the rest of the card is still what `iw dev` printed.
     assert (card.channel, card.freq_mhz, card.width_mhz) == (36, 5180, 80)
+
+
+HIDDEN = {"empty": "", "zeros": "\\x00\\x00\\x00"}
+
+
+@pytest.mark.parametrize("ssid", HIDDEN.values(), ids=HIDDEN)
+def test_a_card_on_a_network_that_hides_its_name_is_connected(sysfs, ssid):
+    iw = Iw(_block("wlp3s0", 0, OWN_A) + _block("wlx0", 1, OWN_B, channel=False),
+            {"wlp3s0": _connected("wlp3s0", AP_A, ssid)})
+    scanner = _scanner(iw, sysfs)
+    cards = scanner.interfaces()
+    assert [(c.connected, c.ssid) for c in cards] == [(True, None), (False, None)]
+    assert "associated" not in cards[0].to_dict() and cards[0].to_dict()["ssid"] is None
+    assert scanner.resolve_link_interface() == "wlp3s0"
+    with TestClient(create_app(scanner)) as client:
+        body = client.get("/api/link").json()
+        adapters = client.get("/api/capabilities").json()["adapters"]
+    assert body["connected"] is True and body["interfaces"]["connected"] == ["wlp3s0"]
+    assert [a["connected"] for a in adapters] == [True, False]
+    lines = describe_interfaces(cards).splitlines()
+    assert any("wlp3s0" in line and "not connected" not in line and "connected" in line for line in lines)
+    assert any("wlx0" in line and "not connected" in line for line in lines)
+
+
+def test_the_mock_says_the_same_of_a_network_that_hides_its_name(tmp_path):
+    dev, link = tmp_path / "dev.txt", tmp_path / "link.txt"
+    dev.write_text(_block("wlp3s0", 0, OWN_A), encoding="utf-8")
+    for answer, connected in ((_connected("wlp3s0", AP_A, ""), True), (NOT_CONNECTED, False)):
+        link.write_text(answer, encoding="utf-8")
+        (card,) = MockScanner(dev_fixture=dev, link_fixture=link).interfaces()
+        assert (card.connected, card.ssid) == (connected, None)
 
 
 def test_a_card_whose_link_says_not_connected_stays_not_connected(sysfs):

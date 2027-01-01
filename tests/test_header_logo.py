@@ -297,7 +297,9 @@ def test_a_write_failure_is_logged_and_the_opening_still_plays(monkeypatch, capl
     assert response.status_code == 200
     assert _boot(response.text) == SPLASH
     assert _intro_file() is None
-    assert any("Read-only file system" in record.getMessage() for record in caplog.records)
+    # The kind of failure, not its text: that can name a path.
+    (line,) = [record.getMessage() for record in caplog.records if record.name == "glimta.core.intro"]
+    assert line.endswith(": OSError (EROFS)") and "Read-only" not in line
 
 
 def test_reading_never_raises_and_writing_returns_whether_it_worked(tmp_path):
@@ -360,7 +362,8 @@ def _logo_prelude(header_intro: bool) -> str:
         "const wait = (ms) => new Promise((r) => setTimeout(r, ms));\n"
         # load()'s surroundings, stubbed as the boot-gate tests stub them
         "const SLOW_SCAN_S = 15;\n"
-        "let DATA = null; let scanDiagnostic = null; let scanExitCode = null; let scanInFlight = false;\n"
+        "const CARD_LIST_WAIT_MS = 500;\n"
+        "let DATA = null; let scanDiagnostic = null; let scanExitCode = null; let scanInFlight = false; let scanBlock = null;\n"
         "let chosenInterface = null; let scanInterface = null; let INTERFACES = [{ name: 'wlp2s0' }];\n"
         "let pendingAutoscanScan = false;\n"
         "function renderScanControls() {} function renderScanDiagnostic() {} function renderScanExitCode() {}\n"
@@ -488,7 +491,7 @@ def _eval_splash(scenario: str, *, splash: bool = True, budget: int = 3000, args
     )
     js = prelude + "".join(_whole_function(src, name) + "\n" for name in _SPLASH_FUNCS)
     js += ("(async () => { try {" + scenario + "} catch (e) { document.getElementById('o').textContent = 'ERR ' + e; } })();")
-    out = _launch(page_html=f"<!doctype html><body><pre id=o></pre><script>{js}</script>",
+    out = _launch(page_html=f"<!doctype html><meta charset=utf-8><body><pre id=o></pre><script>{js}</script>",
                   args=args, budget=budget, timeout=90).stdout
     found = re.search(r'<pre id="o">(.*?)</pre>', out, re.S)
     assert found, out[:500]

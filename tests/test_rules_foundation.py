@@ -65,6 +65,7 @@ def test_reason_codes_are_the_specs_closed_list():
         "own_network_unnamed",
         "signal_unknown",
         "width_unknown",
+        "width_approximate",
         "generation_unknown",
         "no_bss_load",
         "field_not_recorded",
@@ -107,7 +108,7 @@ def test_the_output_shape_is_section_1():
     networks, link = scan_and_link("F2")
     out = evaluate_scan(networks, link).to_dict()
     assert set(out) == {"rules_version", "subject", "results"}
-    assert out["rules_version"] == 5
+    assert out["rules_version"] == 6
     assert set(out["subject"]) == {"own_token", "own_basis", "connected_ap", "connected_band"}
     assert out["subject"]["own_basis"] == "link"
     assert out["subject"]["connected_band"] == "5"

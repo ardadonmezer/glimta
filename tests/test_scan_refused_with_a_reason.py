@@ -50,7 +50,7 @@ def test_the_page_says_that_location_access_is_off_and_the_capability_keeps_its_
         response = client.get("/api/scan")
         measurement = client.get("/api/capabilities").json()["tools"]["new_measurement"]
     assert response.status_code == 503
-    assert response.json() == {"error": PAGE, "exit_code": 3}
+    assert response.json() == {"error": PAGE, "exit_code": 3, "blocked": "location_off"}
     assert (measurement["available"], measurement["reason"]) == (False, "location_off")
 
 

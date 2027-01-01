@@ -628,3 +628,37 @@ def test_the_link_keys_are_a_closed_list_too(payload):
         "tx_mbps", "tx_mcs", "tx_nss", "tx_width_mhz", "dtim_period",
         "beacon_int_tu",
     }
+
+
+# --- the two texts a scan file brings ---------------------------------
+
+
+@pytest.mark.parametrize("source, kind", [
+    ("iw:wlp2s0", "iw"), ("mock:/home/someone/scan.txt", "mock"), ("wlanapi:Card 1", "wlanapi"),
+    ("wifimanager:api37", "wifimanager"), ("iw", "iw"),
+    ("any other words: and more", None), ("wlan:Card 1", None), ("IW:x", None), (" iw:x", None), ("", None), (None, None)])
+def test_the_source_kind_is_one_of_a_closed_list_or_not_known(source, kind):
+    assert anonymise([], source=source)[0]["source_kind"] == kind
+
+
+@pytest.mark.parametrize("vendor, sent", [
+    ("TP-Link Systems Inc", "TP-Link Systems Inc"),
+    ("Hon Hai Precision Ind. Co.,Ltd.", "Hon Hai Precision Ind. Co.,Ltd."),
+    ("One\nTwo\r\tThree\u2028Four", "One Two  Three Four"),
+    ("Es\x1b[31mcape\x00\x7f\x9b\u202e", "Es[31mcape"),
+    ("x" * 5000, "x" * 128),
+    ("\x00\n", None), ("", None), (None, None)])
+def test_a_maker_s_name_is_sent_as_one_bounded_line(vendor, sent):
+    network = Network(bssid="02:00:00:00:00:01", ssid="n", vendor=vendor, vendor_basis="oui")
+    link = Link(connected=True, bssid=network.bssid, ssid="n")
+    payload, _ = anonymise([network], link=link)
+    assert payload["networks"][0]["vendor"] == payload["link"]["vendor"] == sent
+
+
+def test_a_name_of_the_address_registry_loses_no_visible_character():
+    from glimta.core.anonymise import VENDOR_TEXT_MAX, vendor_text
+    from glimta.core.vendor import load_table
+    names = set(load_table().values())
+    assert max(map(len, names)) <= VENDOR_TEXT_MAX
+    invisible = re.compile("[\u200b-\u200f]")     # two entries of the registry carry some
+    assert [name for name in names if vendor_text(name) != invisible.sub("", name).strip()] == []

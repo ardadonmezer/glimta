@@ -1,4 +1,4 @@
-# Glimta client <-> server contract, v1.15 (public edition)
+# Glimta client <-> server contract, v1.19 (public edition)
 
 The contract between the Glimta client and the Glimta server: the
 endpoints, the request and response shapes, the error codes and the
@@ -9,7 +9,7 @@ its number and says so.
 ## 1. General
 
 - Base: `https://<host>/v1/...`; the production domain is set at
-  launch. The document version (v1.15) is not part of the path; the path
+  launch. The document version (v1.19) is not part of the path; the path
   stays `/v1`.
 - JSON, UTF-8. Every response carries `server_version` (short git hash of
   the deployed server), error bodies included:
@@ -164,7 +164,9 @@ Fields added in v1.6, next to the ones above:
   key.
 - For a promo license, `plan` is `"promo"`. Its status after
   `promo_ends_at`: section 3.
-Errors: `unauthorized`.
+Errors: `unauthorized`, `rate_limited`.
+- `rate_limited` (listed in 5.3 to 5.6 since v1.17): 429, section 6. The
+  client keeps the activation and the license state it has stored.
 
 ### 5.4 `GET /v1/activations` - list (Bearer)
 
@@ -172,7 +174,7 @@ Errors: `unauthorized`.
 "activated_at", "last_seen_at", "this_device": bool } ], "server_version" }`
 `activated_at` and `last_seen_at` are dates (`YYYY-MM-DD`, UTC); no finer
 time is kept. `this_device` is true for the calling device.
-Errors: `unauthorized`.
+Errors: `unauthorized`, `rate_limited` (5.3).
 
 ### 5.5 `DELETE /v1/activations/{device_id}` - remove (Bearer)
 
@@ -182,7 +184,7 @@ this device invalidates its token at once.
 each in the 5.4 shape with `this_device` relative to the calling device.
 When the calling device removed itself, every remaining record has
 `this_device: false`, and the list may be empty.
-Errors: `unauthorized`, `device_not_found`.
+Errors: `unauthorized`, `device_not_found`, `rate_limited` (5.3).
 
 ### 5.6 `PATCH /v1/activations/{device_id}` - rename (Bearer)
 
@@ -190,7 +192,8 @@ Request: `{ "device_label" }`.
 200: the single record in the 5.4 shape, with `this_device`, at the top
 level next to `server_version`.
 Errors: `unauthorized`, `invalid_request` (label empty, over 64
-characters or containing control characters), `device_not_found`.
+characters or containing control characters), `device_not_found`,
+`rate_limited` (5.3).
 
 ### 5.7 `POST /v1/hedy` - one Hedy turn (Bearer)
 
@@ -276,8 +279,8 @@ conversation's one token mapping.
   not known. Per-scan times inside a session are relative.
 - `card`: the capability object's token of the adapter that took the
   record, or null when not known.
-- `findings.rules_version` is in every block with findings. It is 5
-  since v1.15; what each version changed is said below.
+- `findings.rules_version` is in every block with findings. It is 6
+  since v1.16; what each version changed is said below.
 - A network whose name is not known (v1.14): every entry of `networks`,
   `session.aps`, `snapshot.aps` and a walk test's
   `surroundings.networks` has `"unnamed": true` when no name was heard
@@ -334,8 +337,23 @@ conversation's one token mapping.
     `walk.ping_pong`, name one access point, `ap`: where it is null
     because the link is not known, `aps` lists the connection's links.
     With exactly one link `ap` is that link and there is no `aps`.
+  - A walk-test event of the kind `link_change` (v1.16): the same
+    connection went on over another set of links. It is not a `roam`, not
+    a `drop` and not a `reconnect`, and stands beside them in `events` at
+    the first sample that names the new links. It has both sides
+    (`from_ap` / `to_ap`, `from_aps` / `to_aps`) like a roam, and
+    `from_bands` / `to_bands`: the band of each link in the order of the
+    side's links, null for one whose band is not known. Where the
+    addresses of a side's links are not known (v1.18), its `from_aps` /
+    `to_aps` is empty and the bands alone say what it was. Until v1.15 such
+    a change was a `reconnect`, or was not reported. No rule reads the
+    event.
   - A rule that needs to know which link answers `unknown` with the
-    reason `connected_link_unknown`: the device is connected. Five
+    reason `connected_link_unknown`: the device is connected. The same
+    answer is given (v1.19, a description, not a change) where the
+    connection has one link, but the scan has more than one record with
+    its BSSID and marks none of them as the one in use; that connection
+    has none of the keys above. Five
     rules since `rules_version` 3: `band.better_option`,
     `band.weak_high_band_tradeoff`, `width.narrow_high_band`,
     `overlap.width_24_40`, `load.connected`. Four more since
@@ -347,6 +365,49 @@ conversation's one token mapping.
   connection as a whole is not an access point: it is not sent and has
   no token. (`connected_aps` of a session's scans is older: every
   access point marked as connected in that scan.)
+- `link.retry_counter` and `link.retry_counter_basis` (v1.16): a counter
+  of frames that needed a retry which the card keeps by itself.
+  `retry_counter_basis` says what it counts, a closed list with one value:
+  `"card_phy_total"`, everything the card sends on that band since a start
+  that is not known, not this connection alone. Both keys are absent where
+  the card gives no such counter (on Linux always). No rule reads it, and
+  a walk test's block does not have it.
+- `link.rx_mark` / `link.tx_mark` (v1.16): how firm `rx_mcs`, `rx_nss` and
+  `rx_width_mhz` (`tx_...`) are; the rate itself (`rx_mbps`) is the
+  system's own. A closed list: `"measured"`, `"calculated"`,
+  `"approximate"`. `"approximate"`: the system did not report the three
+  and they were worked out from the rate. The key is absent where the
+  system reported them (on Linux always). With an approximate width
+  `link.width_vs_advertised` is `unknown` with the reason
+  `width_approximate` (`rules_version` 6).
+- How old a scan is (v1.18). A system can hand out a list it did not
+  refresh, and a network's age says when it was last heard.
+  - `age_s`, on an entry of `networks` in a single scan and in a session
+    (there `networks` is the last scan): how long before the scan was
+    read the network was last heard, in whole seconds, rounded down. The
+    key is absent where the scanner does not report it, and in a
+    snapshot, whose `networks` are of several scans.
+  - `scan_freshness`, at the top level of the same two blocks: the
+    client's own verdict on that scan, the one that decides the warning
+    on its page. A closed list: `"stale"`, more than half of the
+    networks whose age is known were last heard longer ago than
+    `stale_after_s`, so the card may not have scanned; `"fresh"`, that
+    is not so; `"unknown"`, fewer than three ages are known, or the
+    source gives the moment it delivered the list and not that of the
+    hearing (Android). The network the device is connected to is left
+    out of the verdict, whatever its age. `"fresh"` does not say that
+    every entry is.
+  - `stale_after_s`, beside `"stale"` only: the age in seconds that the
+    warning names. It is the limit, not a measured age.
+  - `scans_by_freshness`, `{ "fresh": n, "stale": n, "unknown": n }`,
+    where a block is built from several scans: in `session` (they add up
+    to `scan_count`), in `snapshot` (the scans that `n` counts, without
+    the reference scan before them) and in a walk test's `surroundings`
+    (its `scans`; the key is absent where the closing scans could not be
+    read).
+  - No rule reads them, and `rules_version` does not change. A block
+    without `scan_freshness` is of an older client and says nothing of
+    its age.
 - The server does not validate a data block beyond it being a JSON
   object.
 

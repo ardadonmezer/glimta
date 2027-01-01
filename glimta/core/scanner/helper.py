@@ -57,6 +57,13 @@ DEV_TIMEOUT_S = 15.0
 SCAN_TIMEOUT_S = 90.0
 
 
+def _say(stream, text: str) -> None:
+    """Write to a stream the process may not have. Here and not from
+    glimta.core.streams: this program loads no module it can do without."""
+    if stream is not None:
+        stream.write(text)
+
+
 def find_iw(candidates=IW_CANDIDATES, exists=os.path.exists) -> str | None:
     """The first candidate that is actually there, or None."""
     for path in candidates:
@@ -93,23 +100,23 @@ def main(argv: list[str] | None = None, runner=None, iw_path: str | None = None)
     run = runner or _run
     iw = iw_path or find_iw()
     if iw is None:
-        sys.stderr.write(" ".join(IW_CANDIDATES) + "\n")
+        _say(sys.stderr, " ".join(IW_CANDIDATES) + "\n")
         return EXIT_NO_IW
 
     code, out, err = run([iw, "dev"], DEV_TIMEOUT_S)
     if code != 0:
-        sys.stderr.write(err or out)
+        _say(sys.stderr, err or out)
         return EXIT_IW_FAILED
     if not is_scannable(interface, out):
-        sys.stderr.write(interface + "\n")
+        _say(sys.stderr, interface + "\n")
         return EXIT_BAD_INTERFACE
 
     run = runner or functools.partial(_run, keep_cr=True)
     code, out, err = run([iw, "dev", interface, "scan"], SCAN_TIMEOUT_S)
     if code != 0:
-        sys.stderr.write(err or out)
+        _say(sys.stderr, err or out)
         return EXIT_IW_FAILED
-    sys.stdout.write(out)
+    _say(sys.stdout, out)
     return EXIT_OK
 
 

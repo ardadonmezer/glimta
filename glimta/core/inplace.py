@@ -40,6 +40,8 @@ import time
 from pathlib import Path
 from typing import Callable, TypeVar
 
+from glimta.core.logline import own_name
+
 log = logging.getLogger(__name__)
 
 T = TypeVar("T")
@@ -196,7 +198,7 @@ def put_in_place(tmp: Path | str, target: Path | str) -> None:
     use (see the module docstring); elsewhere exactly one os.replace call."""
     _retry_while_in_use(
         lambda: os.replace(tmp, target),
-        f"replacing {target}",
+        f"replacing {own_name(Path(target).name)}",
         windows=sys.platform == "win32",
     )
 
@@ -209,7 +211,7 @@ def read_text(path: Path | str, encoding: str = "utf-8") -> str:
     error, if any, is the caller's as it always was."""
     with _open_retrying(
         lambda: open(path, encoding=encoding),
-        f"reading {path}",
+        f"reading {own_name(Path(path).name)}",
         windows=sys.platform == "win32",
     ) as fh:
         return fh.read()
@@ -220,7 +222,7 @@ def read_bytes(path: Path | str) -> bytes:
     the same retry as read_text on Windows only."""
     with _open_retrying(
         lambda: open(path, "rb", buffering=0),
-        f"reading {path}",
+        f"reading {own_name(Path(path).name)}",
         windows=sys.platform == "win32",
     ) as fh:
         return fh.read()
@@ -237,7 +239,7 @@ def remove_tree(path: Path | str) -> None:
     def again(func, name, exc):
         if getattr(func, "__name__", "") not in ("unlink", "remove") or not _in_use(exc):
             raise exc
-        _retry_after(exc, lambda: func(name), f"deleting {name}")
+        _retry_after(exc, lambda: func(name), f"deleting {own_name(Path(name).name)}")
 
     if sys.version_info >= (3, 12):
         shutil.rmtree(path, onexc=again)
@@ -250,4 +252,4 @@ def remove_file(path: Path) -> None:
     is in use is tried again the same way as put_in_place; elsewhere exactly
     the one unlink call. A missing file raises FileNotFoundError at once on
     every platform, as unlink does - the callers that expect one catch it."""
-    _retry_while_in_use(path.unlink, f"deleting {path}", windows=sys.platform == "win32")
+    _retry_while_in_use(path.unlink, f"deleting {own_name(Path(path).name)}", windows=sys.platform == "win32")
